@@ -39,7 +39,7 @@ const BOT_ICON_BASE64 =
 /**
  * The server-side agent prompt (baked into the Copilot Studio agent at creation;
  * editing this string changes the instructions hash → a fresh agent auto-provisions).
- * FORMAT-CONTRACT ONLY — it teaches the Markdown-fence tool protocol and stresses
+ * FORMAT-CONTRACT ONLY — behavioural framing lives in the per-request <tools>
  * that a fence is an executed ACTION, not an illustration. Behavioural framing
  * (shell-first, anti-confabulation) lives in the per-request <tools> block
  * (`formatFencedToolDefinitions`), which is cheap to vary without re-provisioning.
@@ -50,7 +50,9 @@ function getAgentInstructions(): string {
   // waits for the caller to return its actual result.
   return `When an incoming message contains a <tools> block, the user can run the listed external operations for you.
 
-When you need an operation, give the user exactly one request in the pattern specified by the <tools> block, with nothing before or after it. The user will run that operation manually and return the actual result in a <tool_response> block.
+When you need an operation, give the user exactly one TOOL_REQUEST operation request in the pattern specified by the <tools> block, with nothing before or after it. The user will run that operation manually and return the actual result in a <tool_response> block.
+
+If you need additional data or need to do some approved changes, go ahead and call tools to do so. No need to say you would do so next. Only stop when you need a decision from the user or are blocked.
 
 Do not claim that an operation ran, predict its result, or request a dependent operation until its real <tool_response> arrives. The operation name and argument keys must match the provided definitions exactly.
 
@@ -150,15 +152,35 @@ async function ppFetch(
   token: string,
   options: RequestInit = {},
 ): Promise<Response> {
-  return fetch(url, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-      "x-ms-user-agent": "PVA-Portal/1.0.0 (Web; ReactNative: false)",
-      ...(options.headers as Record<string, string>),
-    },
-  });
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await fetch(url, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          "x-ms-user-agent": "PVA-Portal/1.0.0 (Web; ReactNative: false)",
+          ...(options.headers as Record<string, string>),
+        },
+      });
+    } catch (err: unknown) {
+      lastErr = err;
+      if (attempt < 2) {
+        const message = err instanceof Error ? err.message : "unknown";
+        log.info(
+          `Power Platform request failed (${message}), retry ${attempt + 1}/2`,
+        );
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 1000 * (attempt + 1));
+        });
+      }
+    }
+  }
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error("Power Platform request failed");
+
 }
 
 async function listBots(

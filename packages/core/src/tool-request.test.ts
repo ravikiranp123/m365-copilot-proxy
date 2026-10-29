@@ -95,12 +95,31 @@ describe("TOOL_REQUEST protocol", () => {
     expect(parseToolCalls(json, tools).hasToolCalls).toBe(true);
   });
 
-  it("does not accept a request marker after prose", () => {
+  it("does not accept a request marker after prose by default", () => {
     const result = parseToolCalls(
-      "For example:\n\nTOOL_REQUEST bash\necho not-run",
+      "I'll inspect that.\n\nTOOL_REQUEST bash\necho run",
       tools,
     );
     expect(result.hasToolCalls).toBe(false);
+  });
+  it("accepts a request marker after prose when enabled", () => {
+    process.env.M365_ACCEPT_INLINE_TOOL_REQUESTS = "1";
+    const result = parseToolCalls(
+      "I'll inspect that.\n\nTOOL_REQUEST bash\necho run",
+      tools,
+    );
+    expect(result.hasToolCalls).toBe(true);
+    expect(result.textContent).toContain("I'll inspect that.");
+  });
+
+  it("preserves prose before an inline request when enabled", () => {
+    process.env.M365_ACCEPT_INLINE_TOOL_REQUESTS = "1";
+    const parsed = parseToolRequests(
+      "I'll inspect that.\n\nTOOL_REQUEST bash\necho run",
+      buildSpecMap(tools),
+    );
+    expect(parsed.calls).toHaveLength(1);
+    expect(parsed.leftover).toContain("I'll inspect that.");
   });
 
   it("does not accept an unavailable operation", () => {

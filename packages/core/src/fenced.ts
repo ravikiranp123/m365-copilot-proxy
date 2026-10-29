@@ -1410,46 +1410,49 @@ export interface FencedParseResult {
   leftover: string;
 }
 
-const TOOL_REQUEST_LINE = /^TOOL_REQUEST[ \t]+([A-Za-z0-9_.-]+)[ \t]*(?:\r?\n|$)/;
+const TOOL_REQUEST_LINE = /(?:^|\r?\n)TOOL_REQUEST[ \t]+([A-Za-z0-9_.-]+)[ \t]*(?:\r?\n|$)/;
 
 /**
- * Parse a collision-free delegated request.
+ * Parse a delegated request.
  *
- * TOOL_REQUEST must be the first non-whitespace content in the reply. Its
- * schema-aware body continues to EOF, so Markdown fences cannot terminate it.
+ * TOOL_REQUEST may appear anywhere in the reply. Everything before it is
+ * preserved as leftover text; everything after the discriminator is protocol
+ * payload.
  */
 export function parseToolRequests(
   text: string,
   specs: Map<string, FencedToolSpec>,
 ): FencedParseResult {
-  const trimmed = text.trimStart();
-  const leadingLength = text.length - trimmed.length;
-  const match = TOOL_REQUEST_LINE.exec(trimmed);
+  const match = process.env.M365_ACCEPT_INLINE_TOOL_REQUESTS
+    ? TOOL_REQUEST_LINE.exec(text)
+    : /^TOOL_REQUEST[ \t]+([A-Za-z0-9_.-]+)[ \t]*(?:\r?\n|$)/.exec(text.trimStart());
   if (!match) return { calls: [], leftover: text };
 
   const spec = specs.get(match[1]);
   if (!spec) return { calls: [], leftover: text };
 
-  // Everything after the discriminator is protocol payload. In particular,
-  // a free-form body runs to EOF and keeps its final newlines/spaces exactly.
-  const inner = trimmed.slice(match[0].length);
+  const inner = text.slice(match.index + match[0].length);
   const args = parseFencedInner(spec, inner);
   if (!args) return { calls: [], leftover: text };
 
   return {
     calls: [makeCall(spec.name, args)],
-    leftover: text.slice(0, leadingLength),
+    leftover: process.env.M365_ACCEPT_INLINE_TOOL_REQUESTS
+      ? text.slice(0, match.index)
+      : "",
   };
 }
 
-/** Locate an accepted whole-response TOOL_REQUEST. */
 export function findToolRequest(
   text: string,
   specs: Map<string, FencedToolSpec>,
 ): { start: number; end: number } | null {
-  return parseToolRequests(text, specs).calls.length > 0
-    ? { start: 0, end: text.length }
-    : null;
+  const parsed = parseToolRequests(text, specs);
+  if (parsed.calls.length === 0) return null;
+  const match = process.env.M365_ACCEPT_INLINE_TOOL_REQUESTS
+    ? TOOL_REQUEST_LINE.exec(text)
+    : /^TOOL_REQUEST[ \t]+([A-Za-z0-9_.-]+)[ \t]*(?:\r?\n|$)/.exec(text.trimStart());
+  return match ? { start: process.env.M365_ACCEPT_INLINE_TOOL_REQUESTS ? match.index : 0, end: text.length } : null;
 }
 
 // A model that notices its own call came out malformed sometimes writes it
