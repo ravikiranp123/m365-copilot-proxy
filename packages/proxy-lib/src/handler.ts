@@ -454,10 +454,17 @@ export async function handleChatCompletion(
     }
   }
   conv.pendingNote = null; // one turn only: consumed above, or stale
+  const rawToolNames = body.tools?.map((t) => t.function.name) ?? [];
+  const allToolNames = rawToolNames.join(", ");
+  const shortToolReminder = hasTools && allToolNames
+    ? "(Reminder: Tools are available. If work remains and you can continue, emit exactly one TOOL_REQUEST now without prior explanation or planning prose. Wait for the real tool response before deciding dependent steps.)"
+    : "";
+  function promptWithReminder(p: string): string {
+    return shortToolReminder && !p.endsWith(shortToolReminder)
+      ? `${p}\n\n${shortToolReminder}`
+      : p;
+    }
 
-  function rebuildPrompt(variant = framingVariant): string {
-    return formatMessages(body.messages, body.tools, body.tool_choice, session.conversationId, variant);
-  }
 
   log.debug("Formatted prompt:", trunc(text, 1000));
 
@@ -529,7 +536,7 @@ export async function handleChatCompletion(
         // The agent overrides `tone` (forces GPT-5), so tool-less requests must
         // skip it to reach the model the tone selects (e.g. Claude). See
         // ModelSession.run / docs H8.6.
-        copilotStream = await session.run(text, model, signal, useToolAgent, inputImages, waitForBudget);
+        copilotStream = await session.run(promptWithReminder(text), model, signal, useToolAgent, inputImages, waitForBudget);
       } catch (err: any) {
         if (err instanceof TurnBudgetHold) return { error: turnBudgetHoldResponse(err) };
         return { error: jsonResponse(502, { error: { message: err.message, type: "upstream_error" } }) };

@@ -1410,36 +1410,50 @@ export interface FencedParseResult {
   leftover: string;
 }
 
-const TOOL_REQUEST_LINE = /(?:^|\r?\n)TOOL_REQUEST[ \t]+([A-Za-z0-9_.-]+)[ \t]*(?:\r?\n|$)/;
+const TOOL_REQUEST_LINE = /^TOOL_REQUEST[ \t]+([A-Za-z0-9_.-]+)[ \t]*(?:\r?\n|$)/;
+const INLINE_TOOL_REQUEST_LINE = /(?:^|\r?\n)TOOL_REQUEST[ \t]+([A-Za-z0-9_.-]+)[ \t]*(?:\r?\n|$)/;
 
 /**
- * Parse a delegated request.
- *
- * TOOL_REQUEST may appear anywhere in the reply. Everything before it is
- * preserved as leftover text; everything after the discriminator is protocol
- * payload.
- */
++ * Parse a collision-free delegated request.
++ */
 export function parseToolRequests(
   text: string,
   specs: Map<string, FencedToolSpec>,
 ): FencedParseResult {
-  const match = process.env.M365_ACCEPT_INLINE_TOOL_REQUESTS
-    ? TOOL_REQUEST_LINE.exec(text)
-    : /^TOOL_REQUEST[ \t]+([A-Za-z0-9_.-]+)[ \t]*(?:\r?\n|$)/.exec(text.trimStart());
-  if (!match) return { calls: [], leftover: text };
+  const trimmed = text.trimStart();
+  const leadingLength = text.length - trimmed.length;
+  const match = TOOL_REQUEST_LINE.exec(trimmed);
+  if (match) {
+    const spec = specs.get(match[1]);
+    if (!spec) return { calls: [], leftover: text };
 
-  const spec = specs.get(match[1]);
-  if (!spec) return { calls: [], leftover: text };
+    const inner = trimmed.slice(match[0].length);
+    const args = parseFencedInner(spec, inner);
+    if (!args) return { calls: [], leftover: text };
 
-  const inner = text.slice(match.index + match[0].length);
-  const args = parseFencedInner(spec, inner);
+    return {
+      calls: [makeCall(spec.name, args)],
+      leftover: text.slice(0, leadingLength),
+    };
+  }
+
+  if (!process.env.M365_ACCEPT_INLINE_TOOL_REQUESTS) {
+    return { calls: [], leftover: text };
+  }
+
+  const inlineMatch = INLINE_TOOL_REQUEST_LINE.exec(text);
+  if (!inlineMatch) return { calls: [], leftover: text };
+
+  const inlineSpec = specs.get(inlineMatch[1]);
+  if (!inlineSpec) return { calls: [], leftover: text };
+
+  const inner = text.slice(inlineMatch.index + inlineMatch[0].length);
+  const args = parseFencedInner(inlineSpec, inner);
   if (!args) return { calls: [], leftover: text };
 
   return {
-    calls: [makeCall(spec.name, args)],
-    leftover: process.env.M365_ACCEPT_INLINE_TOOL_REQUESTS
-      ? text.slice(0, match.index)
-      : "",
+    calls: [makeCall(inlineSpec.name, args)],
+    leftover: text.slice(0, inlineMatch.index),
   };
 }
 
@@ -1447,12 +1461,21 @@ export function findToolRequest(
   text: string,
   specs: Map<string, FencedToolSpec>,
 ): { start: number; end: number } | null {
-  const parsed = parseToolRequests(text, specs);
-  if (parsed.calls.length === 0) return null;
-  const match = process.env.M365_ACCEPT_INLINE_TOOL_REQUESTS
-    ? TOOL_REQUEST_LINE.exec(text)
-    : /^TOOL_REQUEST[ \t]+([A-Za-z0-9_.-]+)[ \t]*(?:\r?\n|$)/.exec(text.trimStart());
-  return match ? { start: process.env.M365_ACCEPT_INLINE_TOOL_REQUESTS ? match.index : 0, end: text.length } : null;
+  const trimmed = text.trimStart();
+  if (TOOL_REQUEST_LINE.exec(trimmed)) {
+    return parseToolRequests(text, specs).calls.length > 0
+      ? { start: 0, end: text.length }
+      : null;
+  }
+
+  if (process.env.M365_ACCEPT_INLINE_TOOL_REQUESTS) {
+    const match = INLINE_TOOL_REQUEST_LINE.exec(text);
+    if (match && parseToolRequests(text, specs).calls.length > 0) {
+      return { start: match.index, end: text.length };
+    }
+  }
+
+  return null;
 }
 
 // A model that notices its own call came out malformed sometimes writes it
