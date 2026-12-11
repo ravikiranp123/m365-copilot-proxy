@@ -6,6 +6,21 @@ import { checkAccess, corsHeaders, corsPolicy } from "./access.js";
 import { RequestBodyError, readRequestText } from "./request-body.js";
 
 export { SessionPool, handleChatCompletion } from "./handler.js";
+export {
+  DEFAULT_PROFILES_FILE,
+  localProfileName,
+  loadProfileRegistry,
+  profileNames,
+  profilePort,
+  profilesFilePath,
+  resolveDataDir,
+  splitProfileModel,
+  withProfileModels,
+  type ModelEntry,
+  type ModelsPayload,
+  type ProfileConfig,
+  type ProfileRegistry,
+} from "./profiles.js";
 export { RequestBodyError, readRequestJson } from "./request-body.js";
 export { ImageGenerationRequest, handleImageGeneration, orientationForSize } from "./images.js";
 export { ChatCompletionRequest, ChatMessage, ToolCall, ToolDefinition } from "./schemas.js";
@@ -72,7 +87,7 @@ export async function buildModelsPayload() {
     ...extra,
   });
   return {
-    object: "list",
+    object: "list" as const,
     data: [
       ...getAvailableModels().map((id) => entry(id, CONTEXT_WINDOW_TOKENS)),
       ...listModelEntries(backends, catalog).map((m) =>
