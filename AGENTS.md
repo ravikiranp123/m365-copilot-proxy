@@ -31,6 +31,62 @@ promote it out of the notebook into the right reference doc so it isn't lost:
   what backfires) → [`docs/prompt-engineering.md`](docs/prompt-engineering.md).
 Leave a one-line pointer + evidence reference behind in the notebook.
 
+## Fork branches and Orca worktrees
+
+This repository keeps the fork's `main` as a **pristine mirror of upstream**.
+
+- `origin/main` is the upstream project baseline.
+- `fork/main` must match `origin/main`. Do not commit local features, experiments,
+  documentation, integration work, or checkpoints directly to `fork/main`.
+- When upstream advances, fast-forward the local/fork `main` to `origin/main` and
+  push that update to the fork.
+- Develop each independently testable change on its own feature branch.
+- Combine accepted local features on a separate integration branch. The integration
+  branch is where features coexist and are validated together; it does **not** merge
+  back into `fork/main`.
+- After an upstream update, rebase active feature branches onto the new pristine
+  `fork/main`, then refresh the integration branch from those updated features.
+- Avoid long-lived merge commits from upstream inside feature branches when a clean
+  rebase is practical. The goal is to keep each local feature's delta from upstream
+  easy to inspect, test, discard, or rebuild.
+- Plans, experiments, and temporary checkpoints belong on their own branches, never
+  on `fork/main`.
+
+### Creating worktrees
+
+Use **Orca-managed worktrees**, not raw `git worktree add`, for new feature work.
+
+- The repository's Orca default base ref is `fork/main`. Independent worktrees should
+  start from that pristine baseline.
+- For an independent feature, create a top-level Orca worktree with `--no-parent` and
+  let Orca use the configured repository base ref. Do not pass the current feature
+  branch as the Git base.
+- Use `--parent-worktree active` only when the new work is intentionally related to
+  the current workspace.
+- A parent relationship records Orca workspace lineage; it does not imply that the
+  child should branch from the parent's Git branch.
+- Use an explicit `--base-branch` only when the task deliberately needs a different
+  Git base, such as truly stacked feature work.
+- When starting an agent in the new worktree, use Orca's `worktree create --agent`
+  flow so the checkout, workspace metadata, setup hooks, and agent session stay
+  associated.
+- Do not manually create a Git worktree and then try to retrofit Orca state unless
+  there is a specific reason to adopt an existing checkout.
+
+Typical independent worktree:
+
+```sh
+orca worktree create --name <feature-name> --no-parent --agent <agent> --prompt "<task>" --json
+```
+
+Typical intentionally related child workspace:
+
+```sh
+orca worktree create --name <feature-name> --parent-worktree active --agent <agent> --prompt "<task>" --json
+```
+
+The repository base ref, not whichever feature branch happens to be checked out in
+the caller's terminal, is the default Git starting point for independent worktrees.
 ## Operating principles (read first)
 
 Hard-won defaults for working on this proxy. Internalize these before touching anything.
