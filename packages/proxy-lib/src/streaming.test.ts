@@ -11,7 +11,7 @@ const scripted: {
   /** Text of every run() call, in order. */
   texts: string[];
   /** Per-call overrides, consumed front-first (e.g. a Disengaged turn, then an answer). */
-  queue: Array<{ fullText: string; onRun?: (signal?: AbortSignal) => void; messageType?: string | null; contentOrigin?: string; apology?: boolean; result?: { value: string; errorCode?: string; message?: string }; metering?: Record<string, number>; throttle?: { current: number; max: number } | null; turnState?: string; reasoning?: string[] }>;
+  queue: Array<{ fullText: string; onRun?: (signal?: AbortSignal) => void; gate?: Promise<void>; messageType?: string | null; contentOrigin?: string; apology?: boolean; result?: { value: string; errorCode?: string; message?: string }; metering?: Record<string, number>; throttle?: { current: number; max: number } | null; turnState?: string; reasoning?: string[] }>;
   /** The model argument of every run() call, in order. */
   models: string[];
   /** The `useAgent` argument of every run() call, in order. */
@@ -72,6 +72,7 @@ vi.mock("@m365-copilot/core", async (importActual) => {
       const isPart = /^\[(?:Earlier conversation, part|This message is too long to send at once)/.test(text);
       const next: (typeof scripted.queue)[number] | undefined = isPart ? (scripted.partQueue.shift() ?? { fullText: "OK" }) : scripted.queue.shift();
       next?.onRun?.(signal);
+      if (next?.gate) await next.gate;
       const deltas = next ? (next.fullText ? [next.fullText] : []) : scripted.deltas;
       // The chain of thought arrives ahead of the answer, as the real session hands it on.
       const thoughts = next ? (next.reasoning ?? []) : scripted.reasoning;
@@ -141,6 +142,7 @@ const runtimeClosed: string[] = [];
 const servedBy: number[] = [];
 
 const { handleChatCompletion, SessionPool, ChatCompletionRequest } = await import("./index.js");
+const { ProseSupervisor } = await import("./prose-supervisor.js");
 const { resetAgentRoutes, resetPriorityAccessState, noteRequestOutcome, isDegradationBackoff, TurnBudgetHold, noteWebSearchOverflow, toneUsesWebSearch, resetWebSearchOverflow } = await import("@m365-copilot/core");
 
 // The proxy remembers a priority-access wall and degradation backoff for the
@@ -311,6 +313,276 @@ describe("priority-access exhaustion on the streaming path", () => {
     expect(errors).toHaveLength(0);
     expect(contents.join("")).toBe("Your code has a bug.");
   });
+});
+
+describe("terminal prose supervisor", () => {
+  const tools = [{ function: { name: "bash", parameters: { type: "object", properties: { command: { type: "string" } } } } }];
+  const task = { role: "user", content: "Append one marker to the file, then check the line count." };
+  const mutation = "echo marker >> journal.txt";
+  const fence = (command: string) => `\`\`\`bash\n${command}\n\`\`\``;
+  const executed = [task,
+    { role: "assistant", tool_calls: [{ id: "real-call", function: { name: "bash", arguments: JSON.stringify({ command: mutation }) } }] },
+    { role: "tool", tool_call_id: "real-call", content: "append succeeded (exit 0)" },
+  ];
+  const premature = "That is all for this task.";
+  const verdict = (unexpected_stop: boolean) => JSON.stringify({ unexpected_stop, reason: "scripted verdict" });
+  const judgeReplies: Array<string | Error | (() => Promise<string>)> = [];
+  type JudgeMessage = { role: "system" | "user" | "assistant"; content: string };
+  const judgeRequests: JudgeMessage[][] = [];
+  function scriptTask(...replies: string[]) { scripted.queue = replies.map((fullText) => ({ fullText })); }
+  function scriptJudge(...replies: Array<string | Error | (() => Promise<string>)>) { judgeReplies.push(...replies); }
+  async function sendJudge(messages: JudgeMessage[]) {
+    judgeRequests.push(structuredClone(messages));
+    const next = judgeReplies.shift();
+    if (next instanceof Error) throw next;
+    if (typeof next === "function") return await next();
+    if (typeof next !== "string") throw new Error("No scripted judge reply");
+    return next;
+  }
+  function latestCase(index: number) {
+    return JSON.parse(judgeRequests[index].at(-1)!.content);
+  }
+  function makePool() {
+    const pool = new SessionPool();
+    pool.proseSupervisor = new ProseSupervisor({}, sendJudge);
+    return pool;
+  }
+  function send(messages: unknown[] = [task], pool = makePool(), stream = false) {
+    return handleChatCompletion(ChatCompletionRequest.parse({ model: "gpt-5.5-think-deeper", messages, tools, stream }), pool);
+  }
+  async function message(response: Promise<Response>) {
+    return (await (await response).json()).choices[0].message;
+  }
+
+  beforeEach(() => {
+    vi.stubEnv("M365_PROSE_SUPERVISOR", "recover");
+    vi.stubEnv("M365_NO_CONFAB_RETRY", "1");
+    scripted.texts = [];
+    scripted.convs = [];
+    scripted.agentFlags = [];
+    scripted.newConversations = 0;
+    scripted.result = null;
+    scripted.fullText = undefined;
+    scripted.reasoning = [];
+    scripted.gate = null;
+    judgeReplies.length = 0;
+    judgeRequests.length = 0;
+  });
+  afterEach(() => { vi.unstubAllEnvs(); scripted.queue = []; });
+
+  it("defaults off and does not pay for a judge turn", async () => {
+    vi.stubEnv("M365_PROSE_SUPERVISOR", undefined);
+    scriptTask(premature);
+    expect((await message(send())).content).toBe(premature);
+    expect(scripted.texts).toHaveLength(1);
+  });
+
+  it("observes unexpected stops without recovery and reuses an independent warm judge for OK prose", async () => {
+    vi.stubEnv("M365_PROSE_SUPERVISOR", "observe");
+    const explanation = "A pipe connects one command's output to the next command's input.";
+    scriptTask(premature, explanation);
+    scriptJudge(verdict(true), verdict(false));
+    const pool = makePool();
+    expect((await message(send([task], pool))).content).toBe(premature);
+    expect((await message(send([{ role: "user", content: "Explain a shell pipe without running anything." }], pool))).content).toBe(explanation);
+    expect(scripted.convs).toHaveLength(2);
+    expect(judgeRequests).toHaveLength(2);
+    expect(judgeRequests[0]).toHaveLength(2);
+    expect(judgeRequests[1]).toHaveLength(4);
+    expect(latestCase(1)).toMatchObject({ candidate: explanation });
+    expect(judgeRequests[1][1].content).toContain(premature);
+    expect(scripted.newConversations).toBe(0);
+  });
+
+  it("accepts legitimate final prose after real tools and gives the judge the client results", async () => {
+    const answer = "The marker was appended. The file now has one line.";
+    const checked = [...executed,
+      { role: "assistant", tool_calls: [{ id: "check", function: { name: "bash", arguments: '{"command":"wc -l journal.txt"}' } }] },
+      { role: "tool", tool_call_id: "check", content: "1 journal.txt" },
+    ];
+    scriptTask(answer);
+    scriptJudge(verdict(false));
+    expect((await message(send(checked))).content).toBe(answer);
+    expect(latestCase(0).recent_transcript).toContainEqual({ role: "tool", tool_call_id: "check", content: "1 journal.txt" });
+    expect(scripted.newConversations).toBe(0);
+  });
+
+  it.each(["malformed verdict", "unavailable judge"])("fails open on %s", async (failure) => {
+    scriptTask(premature);
+    scriptJudge(failure === "malformed verdict"
+      ? '{"unexpected_stop":"true","reason":"wrong type"}'
+      : new Error("judge unavailable"));
+    expect((await message(send())).content).toBe(premature);
+    expect(scripted.texts).toHaveLength(1);
+    expect(scripted.newConversations).toBe(0);
+  });
+
+  it("fails open on a Luna boolean/reason contradiction without poisoning history", async () => {
+    vi.stubEnv("M365_PROSE_SUPERVISOR", "observe");
+    scriptTask(premature);
+    scriptJudge(JSON.stringify({
+      unexpected_stop: false,
+      reason: "No tool call was made and no result is available, so the stop is unexpected.",
+    }));
+    const pool = makePool();
+    expect((await message(send([task], pool))).content).toBe(premature);
+    expect(judgeRequests).toHaveLength(1);
+    expect(judgeRequests[0]).toHaveLength(2);
+  });
+
+  it("bypasses the judge for a valid fenced tool call", async () => {
+    scriptTask(fence(mutation));
+    const msg = await message(send());
+    expect(JSON.parse(msg.tool_calls[0].function.arguments)).toEqual({ command: mutation });
+    expect(scripted.texts).toHaveLength(1);
+  });
+
+  it("judges the terminal candidate only after a deterministic fence re-ask", async () => {
+    const candidate = "This example is not a call.\n```bash\nls";
+    scriptTask(candidate, "That was a shell example.");
+    scriptJudge(verdict(false));
+    expect((await message(send())).content).toBe(candidate);
+    expect(scripted.texts[1]).toContain("closing ``` never came");
+    expect(latestCase(0).candidate).toBe(candidate);
+  });
+
+  it("streams reasoning but no candidate prose before judging and emits the recovered tool call whole", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    scripted.queue = [
+      { fullText: premature, reasoning: ["Considering the request."] },
+      { fullText: fence(mutation) },
+    ];
+    let judging!: () => void;
+    const judgingStarted = new Promise<void>((resolve) => { judging = resolve; });
+    scriptJudge(() => {
+      judging();
+      return gate.then(() => verdict(true));
+    });
+    const res = await send([task], makePool(), true);
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    const read = async () => decoder.decode((await reader.read()).value);
+    const role = await read();
+    const reasoning = await read();
+    expect(role).toContain('"role":"assistant"');
+    expect(reasoning).toContain('"reasoning_content":"Considering the request."');
+    await judgingStarted;
+    const pending = read();
+    let emitted = false;
+    void pending.then(() => { emitted = true; });
+    try {
+      await Promise.resolve();
+      expect(emitted).toBe(false);
+    } finally { release(); }
+    let rest = await pending;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      rest += decoder.decode(value);
+    }
+    expect(rest).not.toContain(premature);
+    const calls = rest.split("\n").filter((line) => line.startsWith("data: {")).flatMap((line) => JSON.parse(line.slice(6)).choices[0]?.delta?.tool_calls ?? []);
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(calls[0].function.arguments)).toEqual({ command: mutation });
+  });
+
+  it("replays only the known-good request in a fresh conversation and recovers at most once", async () => {
+    const second = "This is the end of my response.";
+    scriptTask(premature, second);
+    scriptJudge(verdict(true), verdict(true));
+    expect((await message(send())).content).toBe(second);
+    expect(scripted.newConversations).toBe(1);
+    expect(scripted.convs[1]).not.toBe(scripted.convs[0]);
+    expect(scripted.texts[1]).toContain(task.content);
+    expect(scripted.texts[1]).not.toContain(premature);
+    expect(scripted.texts[1]).not.toBe("Please continue.");
+    expect(latestCase(1).candidate).toBe(second);
+  });
+
+  it.each([false, true])("withholds post-tool recovery in %s streaming mode even when the next append is semantically equivalent", async (stream) => {
+    // A proposed replay of printf would append the marker a second time despite
+    // being textually different from the executed echo command. Never open it.
+    scriptTask(premature, fence("printf '%s\\n' marker >> journal.txt"));
+    scriptJudge(verdict(true));
+    const response = await send(executed, makePool(), stream);
+    if (stream) {
+      const chunks = (await response.text()).split("\n")
+        .filter((line) => line.startsWith("data: {"))
+        .map((line) => JSON.parse(line.slice(6)));
+      expect(chunks.flatMap((chunk) => chunk.choices?.[0]?.delta?.content ?? []).join("")).toBe(premature);
+      expect(chunks.flatMap((chunk) => chunk.choices?.[0]?.delta?.tool_calls ?? [])).toHaveLength(0);
+    } else {
+      const msg = (await response.json()).choices[0].message;
+      expect(msg.content).toBe(premature);
+      expect(msg.tool_calls).toBeUndefined();
+    }
+    expect(judgeRequests).toHaveLength(1);
+    expect(latestCase(0).candidate).toBe(premature);
+    expect(scripted.texts).toHaveLength(1);
+    expect(scripted.newConversations).toBe(0);
+  });
+
+  it.each([
+    ["assistant call without a result", [task, executed[1]]],
+    ["assistant call before another user request", [task, executed[1], { role: "user", content: "Continue and check the file." }]],
+    ["standalone tool result", [task, { role: "tool", tool_call_id: "missing-call", content: "append succeeded (exit 0)" }]],
+  ])("withholds replay when history contains %s", async (_case, history) => {
+    scriptTask(premature, fence(mutation));
+    scriptJudge(verdict(true));
+    const msg = await message(send(history));
+    expect(msg.content).toBe(premature);
+    expect(msg.tool_calls).toBeUndefined();
+    expect(judgeRequests).toHaveLength(1);
+    expect(scripted.texts).toHaveLength(1);
+    expect(scripted.newConversations).toBe(0);
+  });
+
+  it("accepts a correct Luna verdict with a verbose reason and bounds stored history", async () => {
+    vi.stubEnv("M365_PROSE_SUPERVISOR", "observe");
+    const longReason = "The requested mutation has not executed, so stopping is premature. " + "Evidence remains incomplete. ".repeat(15);
+    scriptJudge(JSON.stringify({ unexpected_stop: true, reason: longReason }), verdict(false));
+    const supervisor = new ProseSupervisor({}, sendJudge, () => false);
+    const body = ChatCompletionRequest.parse({ model: "gpt-5.5-think-deeper", messages: [task], tools });
+
+    await expect(supervisor.judge(body, premature)).resolves.toMatchObject({
+      unexpected_stop: true,
+      reason: longReason.trim(),
+    });
+    await expect(supervisor.judge(body, "A later final answer.")).resolves.toMatchObject({
+      unexpected_stop: false,
+    });
+
+    expect(judgeRequests[1]).toHaveLength(4);
+    const stored = JSON.parse(judgeRequests[1][2].content);
+    expect(stored.unexpected_stop).toBe(true);
+    expect(stored.reason.length).toBeLessThanOrEqual(420);
+  });
+
+  it("returns a completed rolling-history verdict instead of racing it to null", async () => {
+    vi.stubEnv("M365_PROSE_SUPERVISOR", "observe");
+    scriptJudge(verdict(true));
+    const supervisor = new ProseSupervisor({}, sendJudge, () => false);
+    const body = ChatCompletionRequest.parse({ model: "gpt-5.5-think-deeper", messages: [task], tools });
+    await expect(supervisor.judge(body, premature)).resolves.toMatchObject({ unexpected_stop: true });
+    expect(judgeRequests).toHaveLength(1);
+  });
+
+  it("resends rolling history and resets it after 40 judgments", async () => {
+    vi.stubEnv("M365_PROSE_SUPERVISOR", "observe");
+    scriptJudge(...Array.from({ length: 41 }, () => verdict(false)));
+    const supervisor = new ProseSupervisor({}, sendJudge);
+    const body = ChatCompletionRequest.parse({ model: "gpt-5.5-think-deeper", messages: [task], tools });
+    for (let i = 0; i < 41; i++) {
+      expect(await supervisor.judge(body, "final answer " + i)).toMatchObject({ unexpected_stop: false });
+    }
+    expect(judgeRequests).toHaveLength(41);
+    expect(judgeRequests[0]).toHaveLength(2);
+    expect(judgeRequests[1]).toHaveLength(4);
+    expect(judgeRequests[39]).toHaveLength(80);
+    expect(judgeRequests[40]).toHaveLength(2);
+  });
+
 });
 
 describe("a tool call the proxy can't read", () => {

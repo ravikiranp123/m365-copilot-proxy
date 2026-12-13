@@ -62,6 +62,7 @@ import {
   type ParsedToolCall,
 } from "@m365-copilot/core";
 import { ChatCompletionRequest } from "./schemas.js";
+import { ProseSupervisor, hasPriorToolWork, supervisorMode } from "./prose-supervisor.js";
 import { toolTurnNarration } from "./narration.js";
 import { chatImageDir, renderImagesMarkdown, withoutInlineImages } from "./chat-images.js";
 import { maxTurnParts, planFullPrompt, planText, turnChunkBytes } from "./replay.js";
@@ -304,8 +305,11 @@ export class SessionPool {
    *  kept, and when that was last seen. */
   private unkeptOpenings = new Map<string, { chars: number; at: number }>();
 
+  readonly proseSupervisor: ProseSupervisor;
+
   constructor(sessionOptions: ModelSessionOptions = {}) {
     this.sessionOptions = sessionOptions;
+    this.proseSupervisor = new ProseSupervisor(sessionOptions);
   }
 
   /** The longest turn M365 has been seen not to keep for `model` (§46 F125).
@@ -1508,7 +1512,7 @@ export async function handleChatCompletion(
   // out the whole (up to ~160s) M365 turn and risking a read-timeout.
   type Produced =
     | { kind: "error"; resp: Response }
-    | { kind: "text"; text: string }
+    | { kind: "text"; text: string; fromCall?: boolean }
     | { kind: "tools"; toolCalls: ReturnType<typeof parseToolCalls>["toolCalls"]; narration?: string | null };
 
   // `onDelta` streams text to the client live (non-tool path only — see produce's
@@ -1531,8 +1535,9 @@ export async function handleChatCompletion(
     }
     return { kind: "error", resp };
   };
-  // When tools are present, buffer full response to detect tool calls
-  if (hasTools) {
+  // Both the original attempt and any semantic replay go through the same
+  // deterministic repair, parsing, and tool normalization.
+  async function toolAttempt(): Promise<Produced> {
     // A <tool_response> the model wrote itself is a stop sequence: everything
     // after it is an invented result (see truncateAtFabricatedToolResponse).
     // `cutFabricated` reflects the attempt whose text is finally used.
@@ -1707,7 +1712,7 @@ export async function handleChatCompletion(
           replyText = fullText;
         }
         log.info("Reply tool detected, converting to text response");
-        return { kind: "text", text: replyText };
+        return { kind: "text", text: replyText, fromCall: true };
       }
 
       if (realToolCalls.length > 0) {
@@ -1759,6 +1764,42 @@ export async function handleChatCompletion(
       return { kind: "tools", toolCalls: fixed, narration };
     }
     return { kind: "text", text: plainFileNames(fullText) };
+  }
+
+  if (hasTools) {
+    const first = await toolAttempt();
+    const mode = supervisorMode();
+    if (mode === "off") return first;
+    const judge = async (p: Produced) => {
+      if (p.kind !== "text" || p.fromCall) return null;
+      const verdict = await pool.proseSupervisor.judge(body, p.text, opts.signal);
+      if (verdict) log.info(`Prose supervisor (${mode}): unexpected_stop=${verdict.unexpected_stop} — ${JSON.stringify(verdict.reason)}`);
+      return verdict;
+    };
+    const verdict = await judge(first);
+    if (mode !== "recover" || !verdict?.unexpected_stop || opts.signal?.aborted) return first;
+    // A prior call may have mutated external state even if its result is missing.
+    // There is no safe command-equivalence test for a fresh replay after tool work.
+    if (hasPriorToolWork(body.messages)) return first;
+
+    // M365 has already kept the rejected reply. Rewind to client truth, not
+    // the upstream branch: no rejected prose or hidden retries are replayed.
+    session.newConversation();
+    conv.sentMessageCount = 0;
+    text = formatWhole(framingVariant);
+    inputAttachments = attachmentUrls(body.messages);
+    const recovered = await toolAttempt();
+    if (recovered.kind === "error") {
+      // The client will see the first answer, which is not on this branch.
+      session.newConversation();
+      conv.sentMessageCount = 0;
+      conv.pendingNote = null;
+      conv.chain = null;
+      return first;
+    }
+    // Every terminal prose candidate is judged, but there is no second replay.
+    await judge(recovered);
+    return recovered;
   } else {
     // No tools — stream deltas live (onDelta) while buffering for the retry logic.
     const result = await runBuffered(onDelta);

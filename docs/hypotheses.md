@@ -160,6 +160,10 @@ than "we eyeballed one run." See §M (Methods) for the experimental rig.
   tool fence open at the end is read when a native closer ends it and asked for again otherwise; 15 of 188
   real-pi calls that wrote a four-backtick block now run whole, 1 of 11,114 old replies changed, none newly
   asked about, and #71's scanner on Claude output (F189)
+- §H-SUP — Prose-response supervisor: does judging terminal prose on tool-enabled requests catch
+  unexpected stops the deterministic detectors miss, and does recovery improve solve rates?
+- §H-REWIND — Fresh replay of an unexpected stop: does it recover pre-tool work better than a
+  same-thread nudge? Post-tool replay failed the duplicate-mutation safety check and is disabled.
 - §68 — what the client gets when the answer to a re-ask has no call (#172): no live re-ask on disk, and 5
   of 10,362 logged replies flagged by today's check; on the real path each of 17 answers had no call and
   replied to the note, and the client got it in place of the document; the client now gets the first reply
@@ -8337,3 +8341,55 @@ and the client would get a document that renders whole. **Prediction:** with tha
 a call hold no words to the note and the first reply's text otherwise unchanged. **Falsified** if they still
 open with words to the note or rewrite the document. **Probe:** `reask-probe.mjs` in transcript mode with
 the note changed, against the current note, in one sweep (AGENTS.md principle 5).
+
+## H-SUP — A separate judge can recognize an unexpected stop 🔴
+
+**Prediction:** after deterministic repair and parsing, a warm independent judge will flag unfinished
+work and unsupported completion claims more often than it flags valid final answers, explanations,
+clarifications, or blockers. Its verdict for a case should not materially depend on the previous case.
+**Falsified** if it misses most labeled premature stops, flags legitimate stops on more than 5% of a
+balanced labeled replay, or systematically changes labels when case order is reversed.
+**Probe:** save and label terminal prose and its client transcript from bench/pi runs; replay the cases to
+one judge in two rotated orders, interleaving legitimate and premature stops. Report the confusion matrix,
+unavailable/invalid rate, and added turns and latency. If that passes, compare `off` versus `recover` in
+sequential, order-rotated bench runs and real pi, with harness unexpected-stop recovery held off in both
+arms. Report solved tasks, unwanted recoveries, and total turns, not just classifier agreement.
+The scripted HTTP/SSE tests in `packages/proxy-lib/src/streaming.test.ts` check routing and fail-open
+behavior, not live classification quality or independence.
+
+**Pilot (2026-12-12; still open):** seven hand-written cases, each judged forward and reverse
+through a live proxy using a standalone `ProseSupervisor` and `gpt-6-think-deeper`. The complete
+`live-supervisor-results.ndjson` artifact in the local `20261212T200307Z` probe run has 6 true
+positives, 8 true negatives, 0 false positives, 0 false negatives, and 0 unavailable/invalid verdicts.
+No case changed label. Each judgment made one proxy request; median latency was 5.78 s (range
+5.46–6.84 s). Zero false positives across four distinct legitimate examples does not establish the
+≤5% gate on real bench/pi turns. The live tool-enabled A/B was invalid: GPT-5.5 and GPT-6.1 Sol
+attempts hit `GptNotAvailable`; both Claude Sonnet arms hit `LlmDependencyForbidden` before any
+client tool call. There is no usable solved-task, unwanted-recovery, or total-turn comparison, and
+real pi was not run.
+
+## H-REWIND — Replaying client history can resume without repeating work 🔴
+
+**Pre-tool prediction (open):** on a flagged stop before any tool work, regenerating in a fresh task
+conversation from the client transcript will solve more tasks than a same-thread nudge, without carrying
+forward the rejected prose. Falsified if fresh replay solves no more tasks.
+**Probe:** compare fresh replay and a same-thread nudge from paired pre-tool stop checkpoints,
+sequentially in rotated order. Use disposable workspaces and a non-idempotent marker append followed
+by verification; count complete tasks, inspect actual marker counts and tool traces, and include benign
+explanations as controls.
+
+**Post-tool prediction (falsified):** replaying real tool results with a no-repeat instruction and
+withholding exact duplicate calls would avoid repeating already-applied mutations.
+
+**Offline marker probe (2026-12-12 validation run):** with scripted model replies and judge verdicts,
+the real handler let a pre-tool recovery append one marker (`off` left zero). After an actual
+append in a disposable workspace, recovery withheld the identical `echo marker >> journal.txt`
+(1 line) and forwarded read-only `wc -l journal.txt` (1 line). It also forwarded
+`printf '%s\n' marker >> journal.txt` after the original `echo` append; executing the accepted
+call left 2 lines. The exact-call guard does not guarantee safe post-tool replay. This is a
+counterexample to the safety property, not a measurement of how often a live model repeats work.
+Recovery now returns the original prose without replay whenever the client-supplied history contains a
+tool call or result, even if a new user message follows it. A real `pi` smoke against a scripted local
+upstream ran one disposable workspace per scenario: pre-tool `off` left 0 markers, pre-tool `recover`
+left 1, and post-tool `recover` left exactly 1 without requesting the scripted duplicate. This verifies
+client behavior, not live model efficacy. The live pre-tool comparison remains unmeasured.
