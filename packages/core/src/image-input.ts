@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import sharp from "sharp";
 import { createLogger } from "./log.js";
 import type { Message } from "./tools.js";
 
@@ -23,7 +24,17 @@ export interface ImageAnnotation {
 export async function uploadImage(token: string, conversationId: string, dataUrl: string): Promise<ImageAnnotation> {
   const type = /^data:image\/([a-z0-9.+-]+);base64,/i.exec(dataUrl)?.[1]?.toLowerCase();
   if (!type) throw new Error("not a base64 image data URL");
-  const form = new URLSearchParams({ scenario: "UploadImage", conversationId, FileBase64: dataUrl });
+  // OMP sends screenshots as WebP. The M365 UploadFile endpoint rejects
+  // those data URIs with InvalidFileDataUri, so upload them as PNG instead.
+  let uploadUrl = dataUrl;
+  let uploadType = type;
+  if (type === "webp") {
+    const payload = dataUrl.slice(dataUrl.indexOf(",") + 1);
+    const png = await sharp(Buffer.from(payload, "base64")).png().toBuffer();
+    uploadUrl = `data:image/png;base64,${png.toString("base64")}`;
+    uploadType = "png";
+  }
+  const form = new URLSearchParams({ scenario: "UploadImage", conversationId, FileBase64: uploadUrl });
   for (const o of ["cwcgptvsan", "flux_v3_gptv_enable_upload_multi_image_in_turn_wo_ch"]) form.append("optionsSets", o);
   const res = await fetch(UPLOAD_URL, {
     method: "POST",
@@ -42,7 +53,7 @@ export async function uploadImage(token: string, conversationId: string, dataUrl
   let docId: string | undefined;
   try { docId = JSON.parse(body).docId; } catch {}
   if (!docId) throw new Error(`UploadFile returned no docId: ${body.slice(0, 200)}`);
-  const fileType = type === "jpeg" ? "jpg" : type.replace(/\+.*$/, "");
+  const fileType = uploadType === "jpeg" ? "jpg" : uploadType.replace(/\+.*$/, "");
   log.info(`Uploaded ${fileType} image (${dataUrl.length} chars) → docId ${docId}`);
   return {
     id: docId,

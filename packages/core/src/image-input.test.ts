@@ -26,6 +26,43 @@ describe("uploadImage", () => {
   });
 });
 
+
+describe("WebP compatibility", () => {
+  it("converts WebP to PNG before uploading", async () => {
+    const sharp = (await import("sharp")).default;
+    const webp = await sharp({
+      create: {
+        width: 2,
+        height: 2,
+        channels: 3,
+        background: "#ff0000",
+      },
+    }).webp().toBuffer();
+
+    const fetch = vi.fn(async () =>
+      new Response(JSON.stringify({ docId: "converted-1" }), { status: 200 })
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await uploadImage(
+      "tok",
+      "conv",
+      `data:image/webp;base64,${webp.toString("base64")}`,
+    );
+
+    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    const form = new URLSearchParams(String(init.body));
+    const uploaded = form.get("FileBase64")!;
+
+    expect(uploaded.startsWith("data:image/png;base64,")).toBe(true);
+    const png = Buffer.from(uploaded.split(",")[1], "base64");
+
+    expect((await sharp(png).metadata()).format).toBe("png");
+    expect(result.messageAnnotationMetadata.fileType).toBe("png");
+    expect(result.messageAnnotationType).toBe("ImageFile");
+  });
+});
+
 describe("imageUrls", () => {
   it("collects image parts in order and ignores text-only messages", () => {
     expect(imageUrls([
