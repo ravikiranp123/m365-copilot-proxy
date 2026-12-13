@@ -29,7 +29,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import YAML from "yaml";
 
 import {
@@ -563,8 +563,98 @@ async function modelsFor(name: string, profile: ProfileConfig): Promise<string[]
   return ids.filter((id) => (allow ? allow.has(id) : true));
 }
 
+function piAgentDir(): string {
+  const configured = process.env.M365_PI_AGENT_DIR?.trim();
+  if (configured) return resolve(configured);
+  const codingAgentDir = process.env.PI_CODING_AGENT_DIR?.trim();
+  if (codingAgentDir) return resolve(codingAgentDir);
+  const home = process.env.HOME?.trim() || homedir();
+  return join(home, ".pi", "agent");
+}
+
+function validateGatewayDiscoveryModels(ids: string[], registry: ProfileRegistry): string[] {
+  const allowed = new Set(Object.entries(registry.profiles).flatMap(([profile, config]) =>
+    (config.models ?? []).flatMap((model) => [model, `${profile}/${model}`]),
+  ));
+  return [...new Set(ids.filter((id) => allowed.has(id)))];
+}
+
+async function gatewayModels(registry: ProfileRegistry): Promise<{ baseUrl: string; ids: string[] }> {
+  const port = registry.routing?.port;
+  if (!port) throw new Error("managed gateway routing.port is not configured");
+  const baseUrl = `http://localhost:${port}/v1`;
+  const accessEnv = { ...projectDotenvEnv(), ...process.env };
+  const apiKey = accessEnv.M365_PI_PROXY_KEY?.trim() || accessEnv.M365_PROXY_KEY?.trim() ||
+    (() => {
+      const configuredPath = accessEnv.M365_PI_PROXY_KEY_FILE?.trim() || accessEnv.M365_PROXY_KEY_FILE?.trim();
+      if (!configuredPath) return undefined;
+      const path = isAbsolute(configuredPath) ? configuredPath : resolve(ROOT, configuredPath);
+      return readFileSync(path, "utf8").trim();
+    })();
+  if (!apiKey) throw new Error("authenticated gateway discovery requires M365_PI_PROXY_KEY, M365_PROXY_KEY, or a configured key file");
+  const headers = { authorization: `Bearer ${apiKey}` };
+  const response = await fetch(`${baseUrl}/models`, { headers, signal: AbortSignal.timeout(4000) });
+  if (!response.ok) throw new Error(`gateway model discovery returned ${response.status} ${response.statusText}`);
+  const payload = await response.json() as { data?: Array<{ id?: unknown }> };
+  const discovered = (payload.data ?? []).flatMap((model) =>
+    typeof model.id === "string" ? [model.id] : [],
+  );
+  const ids = validateGatewayDiscoveryModels(discovered, registry);
+  if (ids.length === 0) throw new Error("gateway returned no models allowed by the configured profiles");
+  return { baseUrl, ids };
+}
+
+function writePiModels(agentDir: string, baseUrl: string, ids: string[]): void {
+  const models = ids.map((id) => ({ id, name: id }));
+  const target = join(agentDir, "models.json");
+  mkdirSync(agentDir, { recursive: true });
+  const existing = existsSync(target) ? JSON.parse(readFileSync(target, "utf8")) : {};
+  const providers = existing.providers && typeof existing.providers === "object" && !Array.isArray(existing.providers)
+    ? existing.providers
+    : {};
+  writeFileSync(target, `${JSON.stringify({
+    ...existing,
+    providers: {
+      ...providers,
+      m365: {
+        api: "openai-completions",
+        apiKey: "$M365_PROXY_KEY",
+        baseUrl,
+        compat: {
+          supportsDeveloperRole: false,
+          supportsReasoningEffort: false,
+          supportsUsageInStreaming: false,
+        },
+        models,
+      },
+    },
+  }, null, 2)}\n`);
+}
+
+async function cmdSyncPi(registry: ProfileRegistry): Promise<void> {
+  const discovery = await gatewayModels(registry);
+  const agentDir = piAgentDir();
+  const extensionInstaller = join(ROOT, "scripts/install-pi-extension.sh");
+  execFileSync("bash", [extensionInstaller], {
+    cwd: ROOT,
+    env: { ...process.env, PIHOME: dirname(dirname(agentDir)), PI_CODING_AGENT_DIR: agentDir },
+    stdio: "pipe",
+  });
+  writePiModels(agentDir, discovery.baseUrl, discovery.ids);
+  console.log(`wrote ${discovery.ids.length} gateway model(s) to ${join(agentDir, "models.json")}`);
+}
+
 async function cmdSync(args: Args): Promise<void> {
   const registry = readRegistry();
+  if (registry.routing) {
+    try {
+      await cmdSyncPi(registry);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+    return;
+  }
+  if (boolFlag(args, "pi-only")) fail("Pi gateway sync requires managed routing configuration");
   const states = await profileStates(registry);
   const only = flagAll(args, "profile");
   const selected = only.length
@@ -824,7 +914,7 @@ Commands:
   start <name|all> [--foreground] Start the profile proxy(ies) in the background.
   stop <name|all>               Stop them.
   status                        Health check every profile.
-  sync [--gateway URL] [--profile name]  Write one pi/OMP/opencode provider per running profile/port.
+  sync [--pi-only] [--gateway URL] [--profile name]  Managed: sync Pi through gateway; legacy: sync all harnesses.
   env <name>                    Print the environment the launcher uses.
 
 Model IDs are namespaced per profile: ato/gpt-6.1-sol, h2564/gpt-6.1-sol.
