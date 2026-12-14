@@ -2,7 +2,7 @@ import { type ModelSessionOptions, enabledBackends, formatModelId, getAvailableM
 import { ChatCompletionRequest } from "./schemas.js";
 import { SessionPool, handleChatCompletion } from "./handler.js";
 import { ImageGenerationRequest, handleImageGeneration } from "./images.js";
-import { checkAccess, corsHeaders, corsPolicy } from "./access.js";
+import { checkAccess, checkLegacyProxyKey, corsHeaders, corsPolicy } from "./access.js";
 import { RequestBodyError, readRequestText } from "./request-body.js";
 
 export {
@@ -98,6 +98,7 @@ export {
 } from "./harness.js";
 export {
   checkAccess,
+  checkLegacyProxyKey,
   corsHeaders,
   corsPolicy,
   type AccessDecision,
@@ -231,13 +232,14 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
     const { pathname } = new URL(req.url);
     const method = req.method.toUpperCase();
     const origin = req.headers.get("origin");
-    const cors = corsHeaders(corsPolicy(), origin);
+    const cors = corsHeaders(corsPolicy(), origin, true);
     const withCors = (res: Response): Response => {
       for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
       return res;
     };
 
-    const access = checkAccess({ origin });
+    const originAccess = checkAccess({ origin });
+    const access = originAccess.kind === "deny" ? originAccess : checkLegacyProxyKey(method, pathname, req.headers.get("authorization"), req.headers.get("x-api-key"));
     if (access.kind === "deny") {
       return withCors(json(access.status, { error: { message: access.message, type: "invalid_request_error" } }));
     }

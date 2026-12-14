@@ -1,4 +1,4 @@
-import { checkAccess, corsHeaders, corsPolicy } from "@m365-copilot/proxy-lib";
+import { checkAccess, checkLegacyProxyKey, corsHeaders, corsPolicy } from "@m365-copilot/proxy-lib";
 import { managedRuntime } from "../lib/managed-runtime";
 
 /**
@@ -21,7 +21,7 @@ export default defineEventHandler((event) => {
       return { error: { message: "Managed requests require a loopback peer and matching local Host and Origin.", type: "permission_error" } };
     }
   }
-  for (const [k, v] of Object.entries(corsHeaders(corsPolicy(), origin))) setResponseHeader(event, k, v);
+  for (const [k, v] of Object.entries(corsHeaders(corsPolicy(), origin, runtime.role === "legacy"))) setResponseHeader(event, k, v);
   if (runtime.role === "worker") return;
 
   const pathname = getRequestURL(event).pathname;
@@ -39,7 +39,10 @@ export default defineEventHandler((event) => {
     if (runtime.role === "gateway") return;
   }
 
-  const access = checkAccess({ origin });
+  const originAccess = checkAccess({ origin });
+  const access = originAccess.kind === "allow" && runtime.role === "legacy"
+    ? checkLegacyProxyKey(event.method, pathname, getRequestHeader(event, "authorization") ?? null, getRequestHeader(event, "x-api-key") ?? null)
+    : originAccess;
   if (access.kind === "deny") {
     setResponseStatus(event, access.status);
     return { error: { message: access.message, type: "invalid_request_error" } };

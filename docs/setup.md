@@ -42,7 +42,7 @@ pnpm install
 pnpm build
 ```
 
-Then start the **legacy direct proxy** on port 4143 (copilot-api takes 4141). It listens on 127.0.0.1 unless `HOST` says otherwise. The direct proxy does not authenticate callers; keep it on loopback. The managed multi-profile gateway is also unauthenticated and loopback-only. Do not expose the proxy, gateway or workers to another machine. See [README: Managed multi-profile gateway](../README.md#managed-multi-profile-gateway-local-operator).
+Then start the **legacy direct proxy** on port 4143 (copilot-api takes 4141). It listens on 127.0.0.1 unless `HOST` says otherwise. To require a key, set `M365_PROXY_KEY` (or `M365_PROXY_KEY_FILE`) and configure the same value in copilot-api. The managed gateway and workers are keyless and loopback-only. See [README: Managed multi-profile gateway](../README.md#managed-multi-profile-gateway-local-operator).
 
 Windows (PowerShell):
 
@@ -162,7 +162,7 @@ node dist/main.js start --port 4141
 
 It listens on 127.0.0.1 by default. Models appear as `m365/<model id>`, and any ID the proxy knows
 routes, listed here or not: `curl -s http://127.0.0.1:4141/v1/models` should show them.
-If copilot-api has `auth.apiKeys`, use one of its keys wherever the steps below say `not-needed`; those keys authenticate to copilot-api, not to the M365 proxy or managed gateway.
+If you set a key for the direct proxy in step 2, put it in the provider's `apiKey` (copilot-api sends it as a bearer token). If copilot-api has `auth.apiKeys`, use one of its keys wherever the steps below say `not-needed`; those keys authenticate to copilot-api, not to the M365 proxy or managed gateway.
 
 To run a model on Cowork or Code (Copilot's agent runtime: longer turns, charged to your Copilot
 credits; [Backends](../README.md#backends-chat-cowork-and-code)), pick its ID: the proxy offers all three

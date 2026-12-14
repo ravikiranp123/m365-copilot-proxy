@@ -42,6 +42,33 @@ in
       description = "TCP port the proxy listens on.";
     };
 
+    host = lib.mkOption {
+      type = lib.types.str;
+      default = "127.0.0.1";
+      description = ''
+        Address to bind. Defaults to localhost — the proxy fronts a paid M365
+        account, so set {option}`apiKeyFile` before exposing it to any network.
+      '';
+    };
+
+    apiKeyFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      example = "/run/secrets/m365-proxy-key";
+      description = ''
+        File holding an API key every client must send as `Authorization: Bearer <key>`
+        or `x-api-key` (`/health` stays open). Null means no key. Delivered via
+        systemd LoadCredential like {option}`secretsFile`, so it stays out of the Nix store.
+        Browser clients additionally need `M365_CORS_ORIGIN` in {option}`environment`.
+      '';
+    };
+
+    openFirewall = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Open {option}`port` in the firewall. Leave off unless you have a trusted-network reason.";
+    };
+
     chromium = lib.mkOption {
       type = lib.types.package;
       default = pkgs.chromium;
@@ -71,10 +98,9 @@ in
       default = { };
       example = { M365_TRACE = "1"; };
       description = ''
-        Extra environment variables for the service. The listener always binds
-        to loopback; `HOST` and `NITRO_HOST` values cannot override it.
+        Extra environment variables for the service.
 
-        Set `M365_DEBUG = "1" for truncated debug logging, or `M365_TRACE = "1"`
+        Set `M365_DEBUG = "1"` for truncated debug logging, or `M365_TRACE = "1"`
         for full, untruncated logging (every WS frame, prompt, and response) —
         useful for reverse engineering failures. Both write to a debug file at
         `$STATE_DIRECTORY/.config/opencode-m365/debug.log`
@@ -85,6 +111,8 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
+
     systemd.tmpfiles.rules = [ "d ${cfg.imageDir} 1777 root root ${cfg.imageRetention}" ];
 
     systemd.services.m365-copilot-proxy = {
@@ -96,16 +124,14 @@ in
       environment = {
         HOME = "%S/m365-copilot-proxy";
         PORT = toString cfg.port;
+        HOST = cfg.host;
         CHROMIUM_PATH = "${cfg.chromium}/bin/chromium";
         # Headless automated login still runs; only the interactive (visible-browser)
         # fallback is refused — so a bad/expired credential fails loudly instead of hanging.
         M365_NO_INTERACTIVE = "1";
         PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";
         M365_IMAGE_DIR = cfg.imageDir;
-      } // cfg.environment // {
-        HOST = "127.0.0.1";
-        NITRO_HOST = "127.0.0.1";
-      };
+      } // cfg.environment;
 
       serviceConfig = {
         ExecStartPre = pkgs.writeShellScript "m365-copilot-proxy-pre" ''
@@ -115,9 +141,17 @@ in
           # so the plaintext is never persisted into the state directory on disk.
           ln -sf "$CREDENTIALS_DIRECTORY/secrets.json" "$HOME/.config/opencode-m365/secrets.json"
         '';
-        ExecStart = "${cfg.package}/bin/m365-copilot-proxy";
+        # The key's path only exists at runtime ($CREDENTIALS_DIRECTORY); systemd
+        # doesn't expand %d in Environment= for every unit type, so export it here.
+        ExecStart =
+          if cfg.apiKeyFile == null then "${cfg.package}/bin/m365-copilot-proxy"
+          else pkgs.writeShellScript "m365-copilot-proxy-start" ''
+            export M365_PROXY_KEY_FILE="$CREDENTIALS_DIRECTORY/proxy-key"
+            exec ${cfg.package}/bin/m365-copilot-proxy
+          '';
 
-        LoadCredential = [ "secrets.json:${cfg.secretsFile}" ];
+        LoadCredential = [ "secrets.json:${cfg.secretsFile}" ]
+          ++ lib.optional (cfg.apiKeyFile != null) "proxy-key:${cfg.apiKeyFile}";
 
         DynamicUser = true;
         StateDirectory = "m365-copilot-proxy";
