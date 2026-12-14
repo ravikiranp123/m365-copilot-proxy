@@ -85,16 +85,20 @@ export function resolveFixedModelsPayload(
   return { ...payload, data };
 }
 
-/** Build auto-mode discovery: explicit profile IDs plus bare models for new threads. */
+/**
+ * Build auto-mode discovery: bare model IDs only. The gateway auto-places a
+ * bare model on a ready profile and keeps the thread sticky, so the namespaced
+ * `<profile>/<model>` IDs would only duplicate the picker. They still route
+ * (resolveModelRoute pins them), they are just not advertised in auto mode.
+ */
 export function resolveAutoModelsPayload(
   payload: ModelsPayload,
   registry: ProfileRegistry,
 ): ModelsPayload {
-  const fixed = resolveFixedModelsPayload(payload, registry);
   const catalog = new Map(payload.data
     .filter((model) => !model.id.includes("("))
     .map((model) => [model.id, model]));
-  const data = [...fixed.data];
+  const data: ModelsPayload["data"] = [];
   for (const id of resolveAutoModelIds(registry, [...catalog.keys()])) {
     const model = catalog.get(id);
     if (model) data.push(model);
