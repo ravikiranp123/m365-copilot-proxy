@@ -43,6 +43,8 @@ export interface TurnOptions {
   /** Called with each piece of the model's chain of thought as it arrives (Chat), and on the agent
    *  runtime (Cowork, Code) with a line for each tool call its agent starts. */
   onReasoning?: (delta: string) => void;
+  /** Disable automatic reconnect after initial dispatch for a gateway-owned turn. */
+  managed?: boolean;
 }
 
 /**
@@ -180,14 +182,22 @@ export class ModelSession implements TurnSession {
     const wantAgent = this.useAgent && useAgent;
 
     // Resolve agent ID lazily (persists across resets), only when wanted.
+    // M365_AGENT_ID bypasses auto-provisioning and attaches to an existing
+    // published Copilot Studio agent.
     if (wantAgent && this.cachedAgentId === undefined) {
-      try {
-        this.cachedAgentId = await getOrCreateAgent();
-        if (this.cachedAgentId) log.info(`Using agent: ${this.cachedAgentId}`);
-        else log.info("No agent available");
-      } catch (error) {
-        if (error instanceof CachePersistenceError) throw error;
-        this.cachedAgentId = null;
+      const configuredAgentId = process.env.M365_AGENT_ID?.trim();
+      if (configuredAgentId) {
+        this.cachedAgentId = configuredAgentId;
+        log.info(`Using configured agent: ${configuredAgentId}`);
+      } else {
+        try {
+          this.cachedAgentId = await getOrCreateAgent();
+          if (this.cachedAgentId) log.info(`Using agent: ${this.cachedAgentId}`);
+          else log.info("No agent available");
+        } catch (error) {
+          if (error instanceof CachePersistenceError) throw error;
+          this.cachedAgentId = null;
+        }
       }
     }
     const agentForTurn = wantAgent ? (this.cachedAgentId ?? undefined) : undefined;
@@ -207,7 +217,7 @@ export class ModelSession implements TurnSession {
     // the tool-calling agent path — image optionsSets are agent-less, and we don't
     // want the image tool competing with fenced tool-call emission. Opt out with
     // M365_NO_IMAGE_GEN for a pure-text agent-less turn.
-    const turnOpts = { generateImages: !agentForTurn && !process.env.M365_NO_IMAGE_GEN, images: annotations, onReasoning: turn.onReasoning };
+    const turnOpts = { generateImages: !agentForTurn && !process.env.M365_NO_IMAGE_GEN, images: annotations, onReasoning: turn.onReasoning, managed: turn.managed };
 
     try {
       return await this.copilotSession.chat(token, text, model, signal, turnOpts);
@@ -215,6 +225,7 @@ export class ModelSession implements TurnSession {
       // Session might be stale — reconnect with same IDs
       log.info("Session error, reconnecting:", err.message);
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      if (turn.managed) throw err;
       if (/EAI_AGAIN|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENETUNREACH/.test(String(err?.message))) {
         await reconnectDelay(signal);
       }
@@ -243,6 +254,11 @@ export class ModelSession implements TurnSession {
    */
   async refreshAgent(): Promise<boolean> {
     if (!this.useAgent) return false;
+
+    // A configured agent is pinned: never refresh it out from under the caller.
+    const configuredAgentId = process.env.M365_AGENT_ID?.trim();
+    if (configuredAgentId) return false;
+
     try {
       const fresh = await getOrCreateAgent({ forceRefresh: true });
       if (fresh !== this.cachedAgentId) {

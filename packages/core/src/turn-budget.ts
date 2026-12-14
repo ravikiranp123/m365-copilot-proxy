@@ -105,7 +105,7 @@ export function budgetConfig(env: Record<string, string | undefined> = process.e
     maxWaitMin: num(env.M365_BUDGET_MAX_WAIT_MIN, 15),
     enabled: !!env.M365_AVOID_THROTTLING && env.M365_AVOID_THROTTLING !== "0",
     dirs: [
-      CONFIG_DIR,
+      ...(env.M365_ROLE === "worker" ? [] : [CONFIG_DIR]),
       ...(env.M365_LOG_FILE ? [resolve(CONFIG_DIR, env.M365_LOG_FILE)] : []),
       ...(env.M365_BUDGET_LOGS ?? "").split(":").filter(Boolean),
     ],

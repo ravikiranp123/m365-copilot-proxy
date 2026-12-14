@@ -1,6 +1,7 @@
 import {
   ModelSession,
   AetherSession,
+  IncompleteUpstreamTurnError,
   type ModelSessionOptions,
   type TurnSession,
   type CopilotStream,
@@ -217,6 +218,28 @@ interface ConversationState {
   runtime: boolean;
   /** Requests running in it now: the pool doesn't drop it for idleness meanwhile. */
   activeRequests: number;
+  managedModel?: string;
+  managedBackend?: Backend;
+  managedSessionId?: string;
+  managedConversationId?: string;
+  managedUnavailable?: boolean;
+}
+
+export interface ManagedThreadKey {
+  threadId: string;
+}
+
+/** The actual worker-local upstream identity bound to a managed thread. */
+export interface ManagedThreadSessionDescriptor extends ManagedThreadKey {
+  sessionId: string;
+  conversationId: string;
+}
+
+export class ManagedThreadSessionError extends Error {
+  constructor(readonly code: "managed_thread_unavailable" | "managed_thread_identity_conflict") {
+    super(code);
+    this.name = "ManagedThreadSessionError";
+  }
 }
 
 /** What a client echoes back of a reply in its next request: the tool-call ids
@@ -297,6 +320,9 @@ export class SessionPool {
    *  "merhaba", parallel subagents given one prompt, a session resumed after
    *  another started the same way. */
   private conversations = new Map<string, ConversationState[]>();
+  /** Managed state is keyed by stable thread ID, never by a prompt fingerprint. */
+  private managedThreads = new Map<string, ConversationState>();
+  private managedUnavailable = new Set<string>();
   private sessionOptions: ModelSessionOptions;
   /** Runs evictStale while the pool holds runtime conversations (RUNTIME_SWEEP_MS). */
   private runtimeSweep: ReturnType<typeof setInterval> | null = null;
@@ -310,6 +336,85 @@ export class SessionPool {
   constructor(sessionOptions: ModelSessionOptions = {}) {
     this.sessionOptions = sessionOptions;
     this.proseSupervisor = new ProseSupervisor(sessionOptions);
+  }
+
+  /** Allocate or retrieve the exact local upstream identity without contacting M365. */
+  prepareManagedThread(key: ManagedThreadKey, model: string, backend: Backend = "chat"): ManagedThreadSessionDescriptor {
+    if (!validManagedIdentity(key?.threadId) || !model.trim() ||
+      (backend !== "chat" && backend !== "cowork" && backend !== "code")) {
+      throw new TypeError("Managed thread and model identifiers must be non-empty and bounded");
+    }
+
+    this.evictStale();
+    const storageKey = key.threadId;
+    const existing = this.managedThreads.get(storageKey);
+    if (this.managedUnavailable.has(storageKey)) throw new ManagedThreadSessionError("managed_thread_unavailable");
+    if (existing) {
+      if (existing.managedUnavailable) throw new ManagedThreadSessionError("managed_thread_unavailable");
+      if (existing.managedModel !== model || existing.managedBackend !== backend) {
+        throw new ManagedThreadSessionError("managed_thread_identity_conflict");
+      }
+      if (existing.session.sessionId !== existing.managedSessionId ||
+        existing.session.conversationId !== existing.managedConversationId) {
+        existing.managedUnavailable = true;
+        this.managedUnavailable.add(storageKey);
+        throw new ManagedThreadSessionError("managed_thread_unavailable");
+      }
+      return { threadId: key.threadId, sessionId: existing.session.sessionId, conversationId: existing.session.conversationId };
+    }
+
+    const runtime = backend !== "chat";
+    const session = runtime ? new AetherSession({ mode: backend }) : new ModelSession(this.sessionOptions);
+    const state: ConversationState = {
+      session,
+      sentMessageCount: 0,
+      pendingNote: null,
+      chain: null,
+      lastReply: null,
+      lastAccessedAt: Date.now(),
+      openingChars: 0,
+      openingAnswered: false,
+      replayNext: false,
+      runtime,
+      activeRequests: 0,
+      managedModel: model,
+      managedBackend: backend,
+      managedSessionId: session.sessionId,
+      managedConversationId: session.conversationId,
+    };
+    this.managedThreads.set(storageKey, state);
+    this.scheduleRuntimeSweep();
+    return { threadId: key.threadId, sessionId: session.sessionId, conversationId: session.conversationId };
+  }
+
+  /** Resolve a managed thread only when its local worker state and both upstream IDs still match. */
+  resolveManagedThread(descriptor: ManagedThreadSessionDescriptor, model: string, backend: Backend = "chat"): ConversationState {
+    if (!validManagedIdentity(descriptor?.threadId) ||
+      !validManagedIdentity(descriptor?.sessionId) || !validManagedIdentity(descriptor?.conversationId)) {
+      throw new ManagedThreadSessionError("managed_thread_identity_conflict");
+    }
+    this.evictStale();
+    if (backend !== "chat" && backend !== "cowork" && backend !== "code") {
+      throw new ManagedThreadSessionError("managed_thread_identity_conflict");
+    }
+    const storageKey = descriptor.threadId;
+    const state = this.managedThreads.get(storageKey);
+    if (!state) {
+      this.managedUnavailable.add(storageKey);
+      throw new ManagedThreadSessionError("managed_thread_unavailable");
+    }
+    if (state.managedUnavailable || this.managedUnavailable.has(storageKey)) throw new ManagedThreadSessionError("managed_thread_unavailable");
+    if (state.managedModel !== model || state.managedBackend !== backend ||
+      state.managedSessionId !== descriptor.sessionId || state.managedConversationId !== descriptor.conversationId) {
+      throw new ManagedThreadSessionError("managed_thread_identity_conflict");
+    }
+    if (state.session.sessionId !== state.managedSessionId || state.session.conversationId !== state.managedConversationId) {
+      state.managedUnavailable = true;
+      this.managedUnavailable.add(storageKey);
+      throw new ManagedThreadSessionError("managed_thread_unavailable");
+    }
+    state.lastAccessedAt = Date.now();
+    return state;
   }
 
   /** The longest turn M365 has been seen not to keep for `model` (§46 F125).
@@ -444,13 +549,22 @@ export class SessionPool {
       if (live.length) this.conversations.set(key, live);
       else this.conversations.delete(key);
     }
+    for (const [key, state] of this.managedThreads) {
+      const managedTtl = state.runtime ? runtimeTtl : ttl;
+      if (state.activeRequests > 0 || now - state.lastAccessedAt <= managedTtl) continue;
+      this.managedUnavailable.add(key);
+      state.session.close?.();
+      this.managedThreads.delete(key);
+      log.info(`Evicting idle managed conversation ${key}`);
+    }
     this.scheduleRuntimeSweep();
   }
 
   /** Sweeps for idle runtime conversations while there are any, so they're
    *  deleted on time even when no request comes (runtimeConversationTtlMs). */
   private scheduleRuntimeSweep() {
-    const any = [...this.conversations.values()].some((bucket) => bucket.some((s) => s.runtime));
+    const any = [...this.conversations.values()].some((bucket) => bucket.some((s) => s.runtime)) ||
+      [...this.managedThreads.values()].some((state) => state.runtime);
     if (any && !this.runtimeSweep) {
       this.runtimeSweep = setInterval(() => this.evictStale(), RUNTIME_SWEEP_MS);
       this.runtimeSweep.unref?.();
@@ -462,7 +576,7 @@ export class SessionPool {
 
   /** Makes room for a new conversation; a request for a pooled one never evicts. */
   private evictOverflow() {
-    const total = this.size;
+    const total = this.conversationsSize;
     if (total < MAX_CONVERSATIONS) return;
     const all: Array<{ key: string; state: ConversationState }> = [];
     for (const [key, bucket] of this.conversations) {
@@ -482,11 +596,23 @@ export class SessionPool {
     }
   }
 
-  get size(): number {
+  markManagedThreadUnavailable(descriptor: ManagedThreadKey): void {
+    this.managedUnavailable.add(descriptor.threadId);
+  }
+
+  private get conversationsSize(): number {
     let n = 0;
     for (const bucket of this.conversations.values()) n += bucket.length;
     return n;
   }
+
+  get size(): number {
+    return this.conversationsSize + this.managedThreads.size;
+  }
+}
+
+function validManagedIdentity(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= 512;
 }
 
 function simpleHash(str: string): string {
@@ -648,7 +774,15 @@ export function formatDeltaMessages(messages: ParsedMessage[], history: ParsedMe
 export async function handleChatCompletion(
   request: ChatBody,
   pool: SessionPool,
-  opts: { signal?: AbortSignal; userAgent?: string | null } = {},
+  opts: {
+    signal?: AbortSignal;
+    userAgent?: string | null;
+    /** Trusted worker identity and the exact upstream IDs reserved for its thread. */
+    managedThread?: ManagedThreadSessionDescriptor;
+    /** Fires once when meaningful model output is emitted to the caller:
+     * text, reasoning, or a tool call. Role/keepalive chunks do not count. */
+    onFirstOutput?: () => void;
+  } = {},
 ): Promise<Response> {
   // copilot-api's Codex tool tips contradict the shell routing; Claude Code's and
   // Codex's identity lines and reminders read as injections (M365_HARNESS_PROMPT,
@@ -670,8 +804,31 @@ export async function handleChatCompletion(
   // Chat's throttle, priority-access budgets, tool agent and Bing plugin don't apply to the agent runtime.
   const chat = route.backend === "chat";
   const noteOutcome = (throttled: boolean, cid: string) => { if (chat) noteRequestOutcome(throttled, cid); };
-  const conv = pool.resolve(body.messages, body.tools, body.prompt_cache_key ?? body.user, route.backend);
+  let conv: ConversationState;
+  try {
+    conv = opts.managedThread
+      ? pool.resolveManagedThread(opts.managedThread, route.model, route.backend)
+      : pool.resolve(body.messages, body.tools, body.prompt_cache_key ?? body.user, route.backend);
+  } catch (error) {
+    if (error instanceof ManagedThreadSessionError) return managedThreadErrorResponse(error.code);
+    throw error;
+  }
   const { session } = conv;
+  const managed = conv.managedModel !== undefined;
+  const markManagedUnavailable = () => {
+    if (!managed) return;
+    conv.managedUnavailable = true;
+    if (opts.managedThread) pool.markManagedThreadUnavailable(opts.managedThread);
+  };
+  const reseedConversation = () => {
+    if (managed) {
+      markManagedUnavailable();
+      throw new ManagedThreadSessionError("managed_thread_unavailable");
+    }
+    session.newConversation();
+  };
+  let managedDispatchStarted = false;
+  let managedRetryableResponse = false;
   // The harness saved a long command to a script (longCommandAsScript); run it.
   const last = body.messages[body.messages.length - 1];
   const run = conv.chain && last?.role === "tool" && last.tool_call_id === conv.chain.writeId ? conv.chain.run : null;
@@ -699,9 +856,15 @@ export async function handleChatCompletion(
   }
   let model = fallbackModel ?? requestedModel;
   if (fallbackModel) log.info(`Priority access exhausted until ${knownExhaustion!.resetsAt.toISOString()} — serving ${requestedModel} with ${fallbackModel} (${PRIORITY_ACCESS_FALLBACK_ENV[requestedBudget!]})`);
+  if (managed && conv.managedModel !== model) {
+    return managedThreadErrorResponse("managed_thread_identity_conflict");
+  }
   if (!run && conv.servedModel && conv.servedModel !== model) {
     // The conversation was being served by another model (e.g. Opus 5.5 before
     // the fallback): continue in a fresh M365 conversation with the full history.
+    if (managed) {
+      return managedThreadErrorResponse("managed_thread_identity_conflict");
+    }
     log.info(`Conversation switches model ${conv.servedModel} → ${model}: fresh conversation, full history`);
     session.newConversation();
     conv.sentMessageCount = 0;
@@ -715,6 +878,10 @@ export async function handleChatCompletion(
   // replay the whole history in a fresh one.
   const unkeptOpeningChars = pool.unkeptOpeningChars(model);
   if (!run && conv.sentMessageCount > 0 && (conv.replayNext || conv.openingChars >= unkeptOpeningChars)) {
+    if (managed) {
+      markManagedUnavailable();
+      return managedThreadErrorResponse("managed_thread_unavailable");
+    }
     log.info(conv.replayNext
       ? "M365 lost this conversation's history last turn: replaying the whole history in a fresh conversation"
       : `This conversation opened with ${conv.openingChars} chars, too long for M365 to keep (${unkeptOpeningChars} wasn't kept): replaying the whole history in a fresh conversation`);
@@ -916,32 +1083,61 @@ export async function handleChatCompletion(
   async function sendParts(parts: string[], carriesHistory: boolean, checkLost: boolean): Promise<PartsOutcome> {
     for (let i = 0; i < parts.length; i++) {
       const label = `part ${i + 1} of ${parts.length + 1}`;
-      // A delta's conversation still holds the whole history until one of its parts goes up.
-      const drop = () => { if (carriesHistory || i > 0) session.newConversation(); };
+      // A failed first part has no acknowledged prefix; a later failure cannot be
+      // resumed safely after earlier parts may have reached M365.
+      const drop = () => {
+        if (managed) {
+          if (i > 0) reseedConversation();
+        } else if (carriesHistory || i > 0) {
+          reseedConversation();
+        }
+      };
       log.info(`Sending ${label} of a long turn (${parts[i].length} chars), cid=${session.conversationId}`);
       try {
         await waitForBudget();
-      } catch (err: any) {
-        drop();
+        } catch (err: unknown) {
+          if (managed && opts.signal?.aborted && !managedDispatchStarted) {
+            return { error: jsonResponse(499, { error: { message: "client closed the request", type: "client_closed", code: "managed_request_aborted_before_dispatch" } }) };
+          }
+          if (managed) {
+            if (i > 0) markManagedUnavailable();
+        } else {
+          drop();
+        }
         if (err instanceof TurnBudgetHold) return { error: turnBudgetHoldResponse(err) };
-        return { error: jsonResponse(502, { error: { message: err.message, type: "upstream_error" } }) };
+        const message = err instanceof Error ? err.message : String(err);
+        return { error: jsonResponse(502, { error: { message, type: "upstream_error" } }) };
       }
       let stream: TurnStream;
+      const dispatchedBefore = managedDispatchStarted;
       try {
         // The final turn's agent-ness: a change of it would open another M365 session (ModelSession.run).
-        stream = await session.run(parts[i], model, opts.signal, useToolAgent, [], waitForBudget, turnOptions);
+        if (opts.managedThread) pool.resolveManagedThread(opts.managedThread, route.model, route.backend);
+        stream = await session.run(parts[i], model, opts.signal, useToolAgent, [], waitForBudget, { ...turnOptions, managed });
+        managedDispatchStarted ||= managed;
         for await (const _ack of stream) { /* acknowledged, not forwarded */ }
-      } catch (err: any) {
-        session.newConversation();
-        if (err instanceof TurnBudgetHold) return { error: turnBudgetHoldResponse(err) };
-        return { error: jsonResponse(502, { error: { message: err.message, type: "upstream_error" } }) };
+        if (managed && !stream.complete) throw new IncompleteUpstreamTurnError();
+      } catch (err) {
+        if (err instanceof ManagedThreadSessionError) throw err;
+        managedDispatchStarted = dispatchedBefore;
+        if (err instanceof TurnBudgetHold) {
+          if (!managed) reseedConversation();
+          return { error: turnBudgetHoldResponse(err) };
+        }
+        if (managed && opts.signal?.aborted && !managedDispatchStarted) {
+          return { error: jsonResponse(499, { error: { message: "client closed the request", type: "client_closed", code: "managed_request_aborted_before_dispatch" } }) };
+        }
+        reseedConversation();
+        const message = err instanceof Error ? err.message : String(err);
+        return { error: jsonResponse(502, { error: { message, type: "upstream_error" } }) };
       }
       if (opts.signal?.aborted) {
-        session.newConversation();
+        reseedConversation();
         return { error: jsonResponse(499, { error: { message: "client closed the request", type: "client_closed" } }) };
       }
       log.info(`Reply to ${label}: ${JSON.stringify(trunc(stream.fullText ?? "", 120))}`);
       if (stream.result?.value === "Throttled") {
+        if (managed && i === 0) managedRetryableResponse = true;
         noteOutcome(true, session.conversationId);
         drop(); // a throttled turn processed nothing
         log.info(`Upstream Throttled on ${label} (${stream.result.errorCode ?? "no errorCode"}) — 429, no retry`);
@@ -1034,10 +1230,14 @@ export async function handleChatCompletion(
         const sent = await sendParts(parts, carriesHistory, !historyResent);
         if (carriesHistory && sent !== "lost" && !(sent && "error" in sent)) partsWentUp = true;
         if (sent === "lost") {
+          if (managed) {
+            markManagedUnavailable();
+            throw new ManagedThreadSessionError("managed_thread_unavailable");
+          }
           historyResent = true;
           if (opening || conv.openingAnswered) pool.noteUnkeptOpening(model, conv.openingChars);
           log.info(`M365 has lost this conversation's history (its longest turn was ${conv.openingChars} chars): re-sending the whole request in a fresh conversation`);
-          session.newConversation();
+          reseedConversation();
           text = formatWhole(framingVariant, forcingPrompt);
           inputAttachments = attachmentUrls(body.messages);
           originalText = text;
@@ -1063,16 +1263,29 @@ export async function handleChatCompletion(
       if (refused) {
         copilotStream = refused.refused;
       } else {
+        const dispatchedBefore = managedDispatchStarted;
         try {
           await waitForBudget();
           // Only attach the tool-calling agent when the request actually has tools.
           // The agent overrides `tone` (forces GPT-5), so tool-less requests must
           // skip it to reach the model the tone selects (e.g. Claude). See
           // ModelSession.run / docs H8.6.
-          copilotStream = await session.run(text, model, signal, useToolAgent, inputAttachments, waitForBudget, { ...turnOptions, onReasoning: reasoningSink() });
-        } catch (err: any) {
-          if (err instanceof TurnBudgetHold) return { error: turnBudgetHoldResponse(err) };
-          return { error: jsonResponse(502, { error: { message: err.message, type: "upstream_error" } }) };
+          if (opts.managedThread) pool.resolveManagedThread(opts.managedThread, route.model, route.backend);
+          copilotStream = await session.run(text, model, signal, useToolAgent, inputAttachments, waitForBudget, { ...turnOptions, managed, onReasoning: reasoningSink() });
+          managedDispatchStarted ||= managed;
+        } catch (err) {
+          if (err instanceof ManagedThreadSessionError) throw err;
+          if (err instanceof TurnBudgetHold) {
+            managedDispatchStarted = dispatchedBefore;
+            return { error: turnBudgetHoldResponse(err) };
+          }
+          if (managed && opts.signal?.aborted && !managedDispatchStarted) {
+            managedDispatchStarted = dispatchedBefore;
+            return { error: jsonResponse(499, { error: { message: "client closed the request", type: "client_closed", code: "managed_request_aborted_before_dispatch" } }) };
+          }
+          managedDispatchStarted ||= managed;
+          const message = err instanceof Error ? err.message : String(err);
+          return { error: jsonResponse(502, { error: { message, type: "upstream_error" } }) };
         }
       }
 
@@ -1110,8 +1323,11 @@ export async function handleChatCompletion(
         if (copilotStream.fullText && copilotStream.fullText.length > fullText.length) {
           fullText = copilotStream.fullText;
         }
-      } catch (err: any) {
-        return { error: jsonResponse(502, { error: { message: err.message, type: "upstream_error" } }) };
+        if (managed && !copilotStream.complete) throw new IncompleteUpstreamTurnError();
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        const code = err instanceof IncompleteUpstreamTurnError ? "incomplete_upstream_turn" : undefined;
+        return { error: jsonResponse(502, { error: { message, type: "upstream_error", ...(code ? { code } : {}) } }) };
       }
 
       // Image gen (§14): the picture arrives on a GraphicArt frame, usually with NO
@@ -1174,6 +1390,7 @@ export async function handleChatCompletion(
       // straight back into the throttle, then a 502 blaming a content filter.
       // Fail fast with a 429 instead, and count it toward the degradation backoff.
       if (copilotStream.result?.value === "Throttled") {
+        if (managed) managedRetryableResponse = true;
         noteOutcome(true, convId);
         log.info(`Upstream Throttled (${copilotStream.result.errorCode ?? "no errorCode"}) — 429, no retry`);
         return { error: throttledResponse(copilotStream.result) };
@@ -1190,9 +1407,13 @@ export async function handleChatCompletion(
         copilotStream.result?.value === "InvalidRequest" &&
         copilotStream.result.errorCode === "InputTokenLimitExceeded"
       ) {
+        if (managed) {
+          markManagedUnavailable();
+          throw new ManagedThreadSessionError("managed_thread_unavailable");
+        }
         webSearchFallbackDone = true;
         noteWebSearchOverflow(tone);
-        session.newConversation();
+        reseedConversation();
         text = formatWhole();
         inputAttachments = attachmentUrls(body.messages);
         originalText = text;
@@ -1206,11 +1427,15 @@ export async function handleChatCompletion(
       // Codex first turn, whose ~40k-character instructions Sonnet takes (§39).
       // Any retry re-sends the same prompt, so fail fast and say what to cut.
       if (copilotStream.result?.value === "InvalidRequest") {
+        if (!chat && managed) {
+          markManagedUnavailable();
+          throw new ManagedThreadSessionError("managed_thread_unavailable");
+        }
         noteOutcome(false, convId);
         // The agent runtime keeps a refused message in the conversation, where it
         // would refuse the client's compacted retry too: start afresh.
         if (!chat) {
-          session.newConversation();
+          reseedConversation();
           conv.sentMessageCount = 0;
           conv.lastReply = null;
         }
@@ -1233,12 +1458,16 @@ export async function handleChatCompletion(
       if (needsMemory && !historyResent && conversationLost(copilotStream)) {
         historyResent = true;
         if (conv.openingAnswered) pool.noteUnkeptOpening(model, conv.openingChars);
+        if (managed) {
+          markManagedUnavailable();
+          throw new ManagedThreadSessionError("managed_thread_unavailable");
+        }
         if (forwarded) {
           conv.replayNext = true;
           log.info(`M365 has lost this conversation's history (it opened with ${conv.openingChars} chars); the reply has already streamed, so the next request replays the whole history`);
         } else {
           log.info(`M365 has lost this conversation's history (it opened with ${conv.openingChars} chars): re-sending the whole request in a fresh conversation`);
-          session.newConversation();
+          reseedConversation();
           text = formatWhole(framingVariant, forcingPrompt);
           inputAttachments = attachmentUrls(body.messages);
           originalText = text;
@@ -1267,9 +1496,13 @@ export async function handleChatCompletion(
         empty
       ) {
         agentFallbackDone = true;
+        if (managed) {
+          markManagedUnavailable();
+          throw new ManagedThreadSessionError("managed_thread_unavailable");
+        }
         noteAgentRouteDead(tone);
         useToolAgent = false;
-        session.newConversation();
+        reseedConversation();
         text = formatWhole();
         inputAttachments = attachmentUrls(body.messages);
         originalText = text;
@@ -1296,13 +1529,17 @@ export async function handleChatCompletion(
         else if (budget || copilotStream.result?.value === "OutOfCredits") notePriorityAccessExhausted(budget ?? model, exhausted);
         const fallback = budget && !priorityFallbackDone && exhausted.scope !== "account" ? priorityAccessFallbackModel(budget) : null;
         if (fallback) {
+          if (managed) {
+            markManagedUnavailable();
+            throw new ManagedThreadSessionError("managed_thread_unavailable");
+          }
           priorityFallbackDone = true;
           log.info(`Priority access exhausted (${exhausted.window}) — re-sending to ${fallback} (${PRIORITY_ACCESS_FALLBACK_ENV[budget!]}) in a fresh conversation`);
           model = fallback;
           tone = getToneForModel(model);
           framingVariant = currentFramingVariant(defaultFramingForModel(model));
           useToolAgent = requestUsesAgent(model, !!hasTools);
-          session.newConversation();
+          reseedConversation();
           text = formatWhole();
           inputAttachments = attachmentUrls(body.messages);
           originalText = text;
@@ -1328,7 +1565,7 @@ export async function handleChatCompletion(
         hasTools && !disengageRetried && !process.env.M365_NO_DISENGAGE_RETRY
       ) {
         disengageRetried = true;
-        session.newConversation();
+        reseedConversation();
         const retryVariant = transcriptStyleForVariant(framingVariant).framingTag === "system" ? "softened" : framingVariant;
         text = formatWhole(retryVariant);
         inputAttachments = attachmentUrls(body.messages);
@@ -1352,6 +1589,10 @@ export async function handleChatCompletion(
       // signal instead. Commonly fires when a heavy tool prompt is paired with a
       // non-default model/agent (e.g. a Claude tone + the declarative agent).
       if (copilotStream.messageType === "Disengaged") {
+        if (managed) {
+          markManagedUnavailable();
+          throw new ManagedThreadSessionError("managed_thread_unavailable");
+        }
         // F22: the default framing's override-shape language occasionally trips Azure
         // Prompt Shields (jailbreak classifier) on benign requests (e.g. "replace X
         // with Y, leave everything else unchanged"). Retry ONCE with the low-override
@@ -1360,7 +1601,7 @@ export async function handleChatCompletion(
         // M365_NO_DISENGAGE_RETRY.
         if (hasTools && !disengageRetried && !process.env.M365_NO_DISENGAGE_RETRY) {
           disengageRetried = true;
-          session.newConversation();
+          reseedConversation();
           // `softened` is the low-override twin of the `<system>`-tagged framings.
           // A variant that deliberately avoids `<system>` tags (Claude Sonnet's
           // `relay`) keeps itself: swapping to `softened` would reintroduce
@@ -1400,8 +1641,12 @@ export async function handleChatCompletion(
         !(chat && isPremiumOnlyModel(model)) &&
         attempt < MAX_RETRIES
       ) {
+        if (managed) {
+          markManagedUnavailable();
+          throw new ManagedThreadSessionError("managed_thread_unavailable");
+        }
         internalErrorFreshRetried = true;
-        session.newConversation();
+        reseedConversation();
         text = formatWhole();
         inputAttachments = attachmentUrls(body.messages);
         originalText = text;
@@ -1414,6 +1659,7 @@ export async function handleChatCompletion(
       // prompt over its input limit (§47 F128), which no "continue" fixes. Not a
       // throttle, so it doesn't feed the degradation backoff.
       if (failed && internalErrorFreshRetried) {
+        if (managed) markManagedUnavailable();
         noteOutcome(false, convId);
         log.info("Turn failed again after a fresh re-send — 502, no more retries");
         const failure = chat
@@ -1462,6 +1708,10 @@ export async function handleChatCompletion(
         return { error: runtimeEmptyResponse(route.backend, copilotStream.agentToolCalls ?? 0) };
       }
       if (attempt < MAX_RETRIES) {
+        if (managed) {
+          markManagedUnavailable();
+          throw new ManagedThreadSessionError("managed_thread_unavailable");
+        }
         // A dead/deleted agent returns an instant empty reply (throttle: null).
         // Re-resolve the agent once before retrying so a long-lived host
         // self-heals from the deleted-agent trap instead of looping on empties.
@@ -1471,6 +1721,10 @@ export async function handleChatCompletion(
         if (!agentRefreshed && useToolAgent) {
           agentRefreshed = true;
           const agentChanged = await session.refreshAgent();
+          if (agentChanged && managed) {
+            markManagedUnavailable();
+            throw new ManagedThreadSessionError("managed_thread_unavailable");
+          }
           if (agentChanged) {
             // The cached agent was stale/deleted and has been re-resolved.
             // Resend the original prompt to the fresh agent — a bare "continue"
@@ -1529,7 +1783,7 @@ export async function handleChatCompletion(
   // copy into the same conversation. Start the next request afresh instead.
   const failedRequest = (resp: Response): Produced => {
     if (partsWentUp) {
-      session.newConversation();
+      reseedConversation();
       conv.sentMessageCount = 0;
       conv.lastReply = null;
     }
@@ -1828,21 +2082,32 @@ export async function handleChatCompletion(
       failed = p.kind === "error";
       if (p.kind !== "error") conv.lastReply = p.kind === "tools" ? p.toolCalls.map((c) => c.id).join(" ") : p.text.trim();
       return p;
+    } catch (error) {
+      if (error instanceof ManagedThreadSessionError) {
+        return { kind: "error", resp: managedThreadErrorResponse(error.code) };
+      }
+      throw error;
     } finally {
       conv.activeRequests--;
       conv.lastAccessedAt = Date.now();
+      if (failed && managed && managedDispatchStarted && !managedRetryableResponse) markManagedUnavailable();
       if (failed && !chat && session.turnCount > 0) {
-        log.info(`Agent runtime (${route.backend}) request failed: the next one starts a fresh conversation`);
-        session.newConversation();
-        conv.sentMessageCount = 0;
-        conv.lastReply = null;
+        if (managed) {
+          markManagedUnavailable();
+        } else {
+          log.info(`Agent runtime (${route.backend}) request failed: the next one starts a fresh conversation`);
+          session.newConversation();
+          conv.sentMessageCount = 0;
+          conv.lastReply = null;
+        }
       }
     }
   }
 
   // --- Render: JSON (non-stream) or an early-flushed SSE stream (stream) ---
   const includeUsage = !!body.stream_options?.include_usage;
-  const errorsAsText = streamErrorsAsText(opts.userAgent);
+  const errorsAsText = !managed && streamErrorsAsText(opts.userAgent);
+
   // Estimated token counts (usage.ts): the whole request as the model reads it,
   // and the reply.
   let promptTokens: number | undefined;
@@ -1859,18 +2124,26 @@ export async function handleChatCompletion(
   const responseModel = () => (model === route.model ? request.model : model);
   const callsText = (calls: { function: { name: string; arguments: string } }[]) =>
     calls.map((c) => `${c.function.name} ${c.function.arguments}`).join("\n");
+  let firstOutputObserved = false;
+  const firstOutput = () => {
+    if (firstOutputObserved) return;
+    firstOutputObserved = true;
+    opts.onFirstOutput?.();
+  };
 
   if (!body.stream) {
     const p = await produceTurn();
     if (p.kind === "error") return p.resp;
     const thought = reasoning ? { reasoning_content: reasoning } : {};
     if (p.kind === "tools") {
+      firstOutput();
       return jsonResponse(200, {
         id: completionId, object: "chat.completion", created, model: responseModel(),
         choices: [{ index: 0, message: { role: "assistant", content: p.narration ?? null, ...thought, tool_calls: p.toolCalls }, finish_reason: "tool_calls" }],
         usage: usage(callsText(p.toolCalls)),
       });
     }
+    firstOutput();
     return jsonResponse(200, {
       id: completionId, object: "chat.completion", created, model: responseModel(),
       choices: [{ index: 0, message: { role: "assistant", content: p.text, ...thought }, finish_reason: outputFinishReason(p.text, chat) }],
@@ -1903,6 +2176,7 @@ export async function handleChatCompletion(
       // The chain of thought goes out as it arrives (pi and opencode read
       // `reasoning_content` as thinking), on tool turns too.
       liveReasoning = (delta: string) => {
+        if (delta) firstOutput();
         try { send({ ...base, choices: [{ index: 0, delta: { reasoning_content: delta }, finish_reason: null }] }); } catch {}
       };
 
@@ -1928,6 +2202,7 @@ export async function handleChatCompletion(
           delta = head; // release everything held so far, in order
         }
         sent += delta;
+        firstOutput();
         try { send({ ...base, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] }); } catch {}
       };
       // A failed turn's text is dropped (runBuffered): the gate starts over for the retry.
@@ -1964,8 +2239,12 @@ export async function handleChatCompletion(
             send({ ...base, error: { message, type, ...(code ? { code } : {}), ...(retryAfter ? { retry_after: Number(retryAfter) } : {}) } });
           }
         } else if (p.kind === "tools") {
-          if (p.narration) send({ ...base, choices: [{ index: 0, delta: { content: p.narration }, finish_reason: null }] });
+          if (p.narration) {
+            firstOutput();
+            send({ ...base, choices: [{ index: 0, delta: { content: p.narration }, finish_reason: null }] });
+          }
           p.toolCalls.forEach((tc, i) => {
+            firstOutput();
             log.debug(`Tool call: ${tc.function.name} ${trunc(tc.function.arguments, 200)}`);
             send({ ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: i, id: tc.id, type: "function", function: { name: tc.function.name, arguments: tc.function.arguments } }] }, finish_reason: null }] });
           });
@@ -1978,7 +2257,10 @@ export async function handleChatCompletion(
           // back to sending nothing more rather than duplicating already-sent bytes.
           const remainder = p.text.startsWith(sent) ? p.text.slice(sent.length) : "";
           if (!p.text.startsWith(sent)) log.info(`Streamed prefix diverged from final text (sent ${sent.length}, final ${p.text.length} chars) — not re-sending to avoid duplication`);
-          if (remainder) send({ ...base, choices: [{ index: 0, delta: { content: remainder }, finish_reason: null }] });
+          if (remainder) {
+            firstOutput();
+            send({ ...base, choices: [{ index: 0, delta: { content: remainder }, finish_reason: null }] });
+          }
           send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: outputFinishReason(p.text, chat) }], ...(includeUsage ? { usage: usage(p.text) } : {}) });
         }
       } catch {
@@ -2056,6 +2338,13 @@ function buildUsage(
 
 // --- Helpers ---
 
+function managedThreadErrorResponse(code: ManagedThreadSessionError["code"]): Response {
+  const status = code === "managed_thread_identity_conflict" ? 409 : 503;
+  const message = code === "managed_thread_identity_conflict"
+    ? "The managed thread's local upstream identity does not match its reservation."
+    : "The managed thread's upstream session is unavailable; refusing to replay or reseed it.";
+  return jsonResponse(status, { error: { message, type: "upstream_error", code } });
+}
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,

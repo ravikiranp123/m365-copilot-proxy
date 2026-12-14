@@ -710,8 +710,8 @@ export function currentFramingVariant(toneDefault?: string): string {
  *  (−19%, p = 7·10⁻⁴) and baseline's 2.15 (19/20; p = 0.42); the same PDF + .docx
  *  pi runs 8/8 with no give-up, 3.4 calls per run vs relay's 5.6.
  *
- *  `Gpt_62_Sol_Reasoning`, `Gpt_62_Astra_Reasoning`, `Gpt_6_Astra_Reasoning` and
- *  `Claude_Fable` default to `relay_batch` too, unbenched: every GPT-6.x sibling
+ *  `Gpt_62_Sol_Reasoning`, `Gpt_62_Astra_Reasoning`, `Gpt_63_Astra_Reasoning`,
+ *  `Gpt_6_Astra_Reasoning` and `Claude_Fable` default to `relay_batch` too, unbenched: every GPT-6.x sibling
  *  benched best on it, and the harness runs used it — Codex on GPT-6.2 Sol 3/3,
  *  Claude Code and Codex on Fable 3/3 each, over StreamHub (docs §45 F123).
  *
@@ -733,6 +733,7 @@ export function defaultFramingForTone(tone?: string): string | undefined {
   if (tone === "Gpt_5_6_Reasoning") return "relay_batch";
   if (tone === "Gpt_62_Sol_Reasoning") return "relay_batch";
   if (tone === "Gpt_62_Astra_Reasoning") return "relay_batch";
+  if (tone === "Gpt_63_Astra_Reasoning") return "relay_batch";
   if (tone === "Gpt_6_Astra_Reasoning") return "relay_batch";
   if (tone === "Claude_Fable") return "relay_batch";
   return undefined;

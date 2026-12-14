@@ -48,6 +48,7 @@ export const ChatMessage = z.object({
   name: z.string().optional(),
 });
 
+export type ParsedChatCompletionRequest = z.output<typeof ChatCompletionRequest>;
 export const ChatCompletionRequest = z.object({
   // Default when the client sends no model. An explicit reasoning tone is a more
   // reliable default than `m365-copilot` (the `magic` auto-router), which is

@@ -41,3 +41,11 @@ scripts/da-app/gui-out/
 scripts/da-app/pkg/
 scripts/da-app/sentinel-agent.zip
 scripts/harness/out/
+
+# Account profiles: the real registry holds per-tenant ports + agent IDs, so it
+# stays out of git. Only config/profiles.example.json (placeholder IDs) is tracked.
+config/profiles.json
+.m365-profiles/**
+.m365-ato/**
+.m365-model-aliases.json
+.diag-out/**

@@ -1,4 +1,6 @@
-import { enabledBackends, getToken, trackRuntimeConversations } from "@m365-copilot/core";
+import { decodeJwt, enabledBackends, getToken, trackRuntimeConversations } from "@m365-copilot/core";
+import { setWorkerAuthReady, setWorkerBudgetAccount } from "../lib/worker-readiness-state";
+import { initializeManagedRuntime } from "../lib/managed-runtime";
 
 /**
  * Authenticate against M365 once, at server startup. A failure here throws and
@@ -10,11 +12,19 @@ import { enabledBackends, getToken, trackRuntimeConversations } from "@m365-copi
  * user's Copilot sidebar (core aether.ts), in the background.
  */
 export default defineNitroPlugin(async () => {
+  const runtime = initializeManagedRuntime();
+  if (runtime.role === "gateway") return;
+
   console.log("Authenticating...");
   try {
-    await getToken();
-  } catch (err: any) {
-    console.error(`Auth failed: ${err.message}`);
+    const token = await getToken();
+    if (runtime.role === "worker") {
+      const { tid, oid } = decodeJwt(token);
+      if (tid && oid) setWorkerBudgetAccount(tid, oid);
+      setWorkerAuthReady(true);
+    }
+  } catch (err: unknown) {
+    console.error(`Auth failed: ${err instanceof Error ? err.message : String(err)}`);
     throw err;
   }
   if (enabledBackends().some((b) => b !== "chat")) {

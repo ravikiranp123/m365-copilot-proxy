@@ -89,6 +89,7 @@ export interface ModelEntry {
 const CHAT_MODELS: ReadonlyArray<{ base: string; window?: number; credits?: boolean }> = [
   { base: "gpt-6.2-sol", window: 272_000 },
   { base: "gpt-6.2-astra", window: 272_000, credits: true },
+  { base: "gpt-6.3-astra", window: 272_000, credits: true },
   { base: "gpt-6.1-sol", window: 272_000 },
   { base: "gpt-6-sol", window: 272_000 },
   { base: "gpt-6-astra", window: 272_000, credits: true },
@@ -121,6 +122,7 @@ const RUNTIME_MODELS: ReadonlyArray<{ base: string; runtimeModel: string; window
   { base: "gpt-6.2-sol-substrate", runtimeModel: "gpt-6.2-sol-substrate", window: 885_000 },
   { base: "gpt-6.2-sol-fast", runtimeModel: "gpt-6.2-sol-fast", window: 885_000 },
   { base: "gpt-6.2-astra", runtimeModel: "gpt-6.2-astra", window: 885_000 },
+  { base: "gpt-6.3-astra", runtimeModel: "gpt-6.3-astra", window: 1_100_000 },
   { base: "gpt-6.1-sol", runtimeModel: "gpt-6.1-sol-substrate", window: 885_000 },
   { base: "gpt-5.5", runtimeModel: "gpt-5.5", window: 885_000 },
   { base: "claude-opus-5.5", runtimeModel: "opus-5.5", window: 640_000 },

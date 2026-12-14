@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ravikiran/m365-copilot-proxy/config/profiles.schema.json",
+  "title": "M365 Copilot proxy account profiles",
+  "type": "object",
+  "required": [
+    "profiles"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "defaultProfile": {
+      "type": "string",
+      "description": "Profile name that `pnpm profiles start/stop/env default` (and `pnpm proxy`) resolve to when no profile is literally named \"default\". Must match a key under \"profiles\"."
+    },
+    "routing": {
+      "type": "object",
+      "required": [
+        "port"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "fixed",
+            "auto"
+          ],
+          "default": "auto",
+          "description": "Default account selection policy for new managed-gateway requests. M365_ROUTING_MODE overrides this value; when omitted here, the default is auto."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Port this managed gateway listens on; must differ from every profile worker port."
+        }
+      },
+      "additionalProperties": false
+    },
+    "profiles": {
+      "type": "object",
+      "description": "One entry per M365 identity. The key is the model-ID prefix (ato/gpt-6.1-sol).",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "port"
+        ],
+        "properties": {
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "Port this profile's proxy listens on."
+          },
+          "dataDir": {
+            "type": "string",
+            "description": "Credentials, MSAL cache, browser profile and logs. ~ is expanded; a relative path resolves against the repo root (not recommended \u2014 secrets end up inside the project tree). Default when unset: ~/.config/opencode-m365/profiles/<name>, always outside the repo. Managed profiles must use canonical non-overlapping data directories."
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Extra environment for the profile's proxy, e.g. M365_AGENT_ID or M365_FRAMING_VARIANT. Values win over .env."
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

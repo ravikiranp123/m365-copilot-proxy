@@ -287,8 +287,8 @@ Point [pi](https://pi.dev/) at it via `~/.pi/agent/models.json`:
 }
 ```
 
-> `apiKey` is a placeholder unless you set `M365_PROXY_KEY` on the proxy, in which case
-> it must match. The proxy binds to `127.0.0.1` and refuses browser origins by default.
+> `apiKey` is a client configuration placeholder; it does not authenticate to the proxy.
+> The proxy binds to `127.0.0.1` and refuses browser origins by default.
 
 To let the model see images — a screenshot, a chart the agent drew, a PNG it `read`s — add
 `"input": ["text", "image"]` to each model entry. pi then sends them as `image_url` parts and the proxy
@@ -314,6 +314,54 @@ This is verified working end-to-end, including multi-tool calls and real file ed
 read the budget from its logs) and it slows the session down instead. Once the budget is down to a
 reserve, it waits before each turn, inside the open stream so pi doesn't time out. See
 [`M365_AVOID_THROTTLING`](#environment-variables).
+
+### Managed multi-profile gateway (local operator)
+
+The steps above start the **legacy direct proxy**. To keep multiple M365 accounts running at once, configure an isolated StreamHub worker per account and one **unauthenticated, loopback-only** managed gateway. This is a single-trusted-operator setup: anyone with local access to the ports can use your accounts and consume quota. The managed gateway does not authenticate callers. The legacy direct proxy optionally requires `M365_PROXY_KEY` or `M365_PROXY_KEY_FILE` (`apiKeyFile` on NixOS), sent as a bearer token or `x-api-key`. Do not expose the proxy, gateway or workers through `HOST=0.0.0.0`, a container port mapping, a tunnel or a reverse proxy. `apiKey: "not-needed"` is merely a client configuration placeholder.
+
+Copy `config/profiles.example.json` to the gitignored `config/profiles.json`, set a distinct `dataDir`, port and `models` allow-list for each profile, and put each account's `secrets.json` in its own data directory (or use `pnpm profiles add <name> --secrets <path> --model <id>`). Configure `routing.port` on a third port, distinct from the worker ports. For example:
+
+```json
+{
+  "routing": { "mode": "fixed", "port": 4140 },
+  "profiles": {
+    "included": { "port": 4141, "dataDir": "~/.config/opencode-m365-profiles/included", "models": ["gpt-5.5"] },
+    "premium": { "port": 4142, "dataDir": "~/.config/opencode-m365-profiles/premium", "models": ["gpt-5.5", "gpt-6.1-sol"] }
+  }
+}
+```
+
+```sh
+pnpm build
+pnpm profiles start all            # start both workers and the gateway on loopback
+pnpm profiles status
+pnpm profiles sync                 # write Pi's gateway model catalog; does NOT supply thread IDs
+curl -s http://127.0.0.1:4140/v1/models
+# Stop one worker without stopping the other, or stop the entire topology:
+pnpm profiles stop premium
+pnpm profiles stop all
+```
+
+`routing.mode` can be `fixed` or `auto` (default if omitted); `M365_ROUTING_MODE=auto|fixed` overrides it. Fixed mode uses explicit IDs such as `included/gpt-5.5` and `premium/gpt-6.1-sol` (`m365/<profile>/<model>` is also accepted); bare model IDs are rejected. Auto mode additionally advertises bare IDs such as `gpt-5.5` and chooses an eligible account for new threads. An explicit prefix selects a specific account. The advertised catalog does not prove M365 entitlement or which deployment a scenario serves.
+
+Set `profiles.<name>.env.M365_SCENARIO` and `profiles.<name>.env.M365_LICENSE_TYPE` in the registry to choose a scenario for that account, for example `OfficeWebIncludedCopilot` and `Starter`. These are worker-wide defaults, not per-request options. Omit them to inherit the launch environment and the proxy's defaults. Restart only the affected worker to load changes; any still-pinned conversations on that worker can become unavailable.
+
+**Every managed chat request must carry `X-M365-Thread-ID`**: requests without it return HTTP 400. Choose a distinct stable ID for each client thread and repeat it on every turn, including tool-result continuations. Changing the explicit profile or model on a bound thread returns a conflict. This ID is a continuity key, **not authentication**; `user`, `prompt_cache_key` and the opening prompt are not substitutes.
+
+With throttle protection enabled, auto placement skips recharging accounts. On a bare-model continuation, the gateway may move an idle, checkpointed thread before sending the turn. It uses the same client thread ID and opens a fresh upstream conversation with the supplied transcript. Send the full transcript in order; the gateway does not replay an in-flight request or hand off immediately after a tool-call response. If a handoff is unsafe or no destination qualifies, it responds with `503 managed_profile_recharging` and `Retry-After`. Recovered accounts accept new placements; moved threads do not switch back automatically. Fixed and explicitly routed requests do not move. An unavailable conversation is not automatically replayed.
+
+Managed workers use their own budget log rather than scanning other profiles' logs. If another proxy uses the same Microsoft account, list its log in that profile's `env.M365_BUDGET_LOGS`; do not include logs from different accounts. The gateway uses the authenticated account identity to avoid rotating between two aliases for the same account.
+
+For a client able to set headers, a minimal request looks like:
+
+```sh
+curl -sS http://127.0.0.1:4140/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H 'X-M365-Thread-ID: my-unique-thread-001' \
+  -d '{"model":"included/gpt-5.5","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+No Pi extension is being added. **Pi model sync does not make Pi send the header**, and Pi managed continuations are unsupported without an adapter that supplies it. Use managed mode through a different API client/system that actually sends a stable per-thread header. If your Pi/OpenClaw configuration cannot do that, keep using the legacy direct proxy above rather than reusing one header for unrelated threads. Managed admin endpoints, if present, are loopback-only read-only diagnostics; change processes/configuration through the local CLI, not public admin mutations. See the [active recovery plan](multi-profile-recovery-plan.md) for continuity and validation gates.
 
 ### 4. Use with OpenClaw
 
@@ -387,9 +435,7 @@ module:
             # JSON with { email, password, mfaSecret } — kept out of the Nix store,
             # delivered via systemd LoadCredential. Manage with sops-nix/agenix.
             secretsFile = "/run/secrets/m365-copilot.json";
-            # port = 4141;          # default
-            # host = "127.0.0.1";   # default — do not expose; unauthenticated, paid account
-            # openFirewall = false;
+            # port = 4141;          # default; listener is loopback-only
           };
         }
       ];
@@ -412,6 +458,7 @@ without NixOS: `nix run github:cramt/m365-copilot-proxy -- 4141`.
 | `gpt-6.1-sol` | Gpt_61_Sol_Reasoning | GPT-6.1 Sol ("GPT-6.1 Sol" in the web UI). Like `gpt-6-sol`: **a premium account** (a non-premium one is refused it by licence), and the tool agent. Defaults to `relay_batch`: 40/40 on the bench, 30/30 driving real pi, at 2.7 turns per bench task with the agent and 2.2 without, and without the agent it keeps out of its sandbox, which `gpt-6-sol` doesn't always (see below). On a premium account tested on 2026-11-28 its StreamHub turns (`M365_TRANSPORT=streamhub`) each spent one from a budget of 40 a day and 75 a week, and its Chathub turns spent none. StreamHub turns report no allowances; `node scripts/metering.mjs` prints what is left ([hypotheses §66](docs/hypotheses.md)) |
 | `gpt-6.2-sol` | Gpt_62_Sol_Reasoning | GPT-6.2 Sol ("GPT-6.2 Sol" in the web UI, since 2026-11-17). Serves on the included scenario. Defaults to `relay_batch`, not yet benched; Codex 3/3 over StreamHub ([hypotheses §45](docs/hypotheses.md)). On a premium account tested on 2026-11-28 each turn spent one from a budget of 40 a day and 75 a week, on Chathub and StreamHub alike; the proxy reports what is left as `usage.x_m365_gpt62sol_daily_remaining` / `x_m365_gpt62sol_weekly_remaining` on Chathub turns (StreamHub turns report none) ([hypotheses §66](docs/hypotheses.md)) |
 | `gpt-6.2-astra` | Gpt_62_Astra_Reasoning | GPT-6.2 Astra (marked "Uses credits" in the web UI): **its turns are charged to the user's Copilot credits.** Serves on the included scenario. Defaults to `relay_batch`, not yet benched |
+| `gpt-6.3-astra` | Gpt_63_Astra_Reasoning | GPT-6.3 Astra route. Passed ATO smoke tests on ChatHub and StreamHub with `OfficeWebIncludedCopilot` / `Starter`. Defaults to `relay_batch`, not yet benched |
 | `gpt-6-astra` | Gpt_6_Astra_Reasoning (paid scenario) | GPT-6 Astra, also charged to Copilot credits. **Needs a paid/premium Copilot seat**: the included scenario gives M365's canned apology. The web UI replaced it with GPT-6.2 Astra on 2026-11-17. Defaults to `relay_batch`, not yet benched |
 | `gpt-5.6-think-deeper` | Gpt_5_6_Reasoning | GPT-5.6 reasoning ("GPT-5.6 Sol Think deeper" in the web client's model selector) — 27/30 on the bench, tied with `gpt-5.5-think-deeper`. Defaults to the `relay_batch` framing, which ends its give-ups in pi ([hypotheses §58](docs/hypotheses.md)) |
 | `gpt-5.6` / `gpt-5.6-quick` | Gpt_5_6_Chat | GPT-5.6 fast ("GPT-5.6 Sol Quick response" in the web client's model selector). **Weak at tool calling** — 7/30 on the bench (see below) |
@@ -945,8 +992,7 @@ not an exemption from your organization's Conditional Access policy.
 | `M365_NO_EARLY_STOP` | Set to `1` to let a tool turn run to its end after the model starts writing its own `<tool_response>`. By default the proxy stops the turn once that invented tail passes `M365_EARLY_STOP_AFTER` chars (the invented part is cut either way), which saves minutes when the model invents the rest of the session (#65) |
 | `M365_EARLY_STOP_AFTER` | How many chars of a model-written `<tool_response>` tail a tool turn may run before the proxy stops it (default `2000`; `0` stops at the tag). M365 keeps a short tail in the conversation and the model seems to follow it: stopping at the tag cost Sonnet 4.6 10% more turns in real pi, the default none measurable ([hypotheses §35](docs/hypotheses.md)) |
 | `M365_STREAM_ERROR_MODE` | How a streaming request that fails after its HTTP 200 is reported: `chunk` (an OpenAI-style `error` chunk) or `text` (the reason as the assistant's message, with `finish_reason: "stop"`). Unset, Claude Code and Codex user-agents get `text` and every other client gets `chunk`. Through copilot-api, an error chunk made Claude Code retry the turn ten times, each retry opening fresh M365 conversations ([docs/claude-code-codex.md](docs/claude-code-codex.md)). |
-| `HOST` / `NITRO_HOST` | Address the standalone `m365-proxy` binds. Default `127.0.0.1`; `0.0.0.0` listens on every interface. Anyone who reaches the port spends your M365 account, so pair that with `M365_PROXY_KEY`. |
-| `M365_PROXY_KEY` / `M365_PROXY_KEY_FILE` | When set, every request except `GET /health` must send the key as `Authorization: Bearer <key>` or `x-api-key: <key>` (401 otherwise). pi and openclaw send their configured `apiKey` that way. The NixOS module's `apiKeyFile` sets the file variant. |
+| `HOST` / `NITRO_HOST` | Legacy direct proxy: bind address (default `127.0.0.1`). The proxy does not authenticate callers; keep it on loopback rather than exposing it on another interface. Managed gateway and workers require loopback and must never be publicly exposed. |
 | `M365_CORS_ORIGIN` | Comma-separated browser origins allowed to call the proxy, or `*` for any. Unset, no CORS headers are sent and any request with an `Origin` header gets a 403, which stops web pages (including DNS-rebinding ones) from driving your account. CLI clients send no `Origin` and are unaffected. |
 | `M365_MAX_REQUEST_BYTES` / `M365_REQUEST_BODY_TIMEOUT_MS` | Limits on a `POST /v1/chat/completions` body: the most bytes the proxy reads (default `33554432`, 32 MiB) and the most time it waits for all of it (default `30000` ms). A longer or slower body gets a 413 or 408; invalid UTF-8 or JSON gets a 400. |
 | `M365_HARNESS_PROMPT` | For Claude Code and Codex user-agents only: `off` (default) sends their prompts as they are; `clean` drops what M365's models read as an injection — Anthropic's billing header, the "You are Claude Code / a Claude agent, built on Anthropic's Claude Agent SDK / a coding agent running in the Codex CLI" lines, and `<system-reminder>` blocks (model ID, token budget, git attribution; the environment and date ones are unwrapped); `lean` also cuts each tool description to ~700 characters. Sonnet 5 in Claude Code went from 0/3 to 3/3 with `lean` ([docs/claude-code-codex.md](docs/claude-code-codex.md), [hypotheses §39](docs/hypotheses.md)). |
