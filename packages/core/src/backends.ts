@@ -122,6 +122,7 @@ const RUNTIME_MODELS: ReadonlyArray<{ base: string; runtimeModel: string; window
   { base: "gpt-6.2-sol-substrate", runtimeModel: "gpt-6.2-sol-substrate", window: 885_000 },
   { base: "gpt-6.2-sol-fast", runtimeModel: "gpt-6.2-sol-fast", window: 885_000 },
   { base: "gpt-6.2-astra", runtimeModel: "gpt-6.2-astra", window: 885_000 },
+  { base: "gpt-6.3-astra", runtimeModel: "gpt-6.3-astra", window: 1_100_000 },
   { base: "gpt-6.1-sol", runtimeModel: "gpt-6.1-sol-substrate", window: 885_000 },
   { base: "gpt-5.5", runtimeModel: "gpt-5.5", window: 885_000 },
   { base: "claude-opus-5.5", runtimeModel: "opus-5.5", window: 640_000 },
