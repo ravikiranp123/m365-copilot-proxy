@@ -1,0 +1,68 @@
+# docs/native-action-openapi.yaml
+#
+# Register this in your Copilot Studio declarative agent as a plugin action.
+# Replace YOUR_PROXY_HOST with the public HTTPS URL of your proxy.
+#
+# Admin steps (once per tenant):
+#   1. In Copilot Studio, open your declarative agent.
+#   2. Add a new Action -> Custom connector -> Import from OpenAPI.
+#   3. Upload this file (replace YOUR_PROXY_HOST first).
+#   4. Grant admin consent in Azure portal:
+#      Azure AD -> Enterprise Applications -> <connector app> -> Permissions -> Grant admin consent.
+#   5. Set M365_NATIVE_ACTION_ENDPOINT=https://YOUR_PROXY_HOST/v1/native-action in proxy env.
+#   6. Restart the proxy. The session.ts ConfirmationCard handler is already wired.
+#
+# One registration per tenant. All profiles on the same tenant share the agent.
+# h2564 (365office.site tenant) needs a separate registration.
+openapi: "3.0.0"
+info:
+  title: "M365 Proxy Tool Executor"
+  description: >
+    Executes developer tools locally on the proxy host. Registered as a
+    Copilot Studio plugin action so M365's orchestrator calls it natively
+    when the model decides to use a tool — no fenced-block prompt engineering.
+  version: "1.0.0"
+servers:
+  - url: "https://YOUR_PROXY_HOST"
+paths:
+  /v1/native-action:
+    post:
+      operationId: "run_tool"
+      summary: "Execute a local tool"
+      description: >
+        Execute a named tool on the proxy host (bash, read_file, write_file,
+        list_directory) and return its output. Called by M365 orchestrator
+        after the model plans a tool use step.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tool, arguments]
+              properties:
+                tool:
+                  type: string
+                  description: "Tool name: bash | read_file | write_file | list_directory"
+                  enum: [bash, read_file, write_file, list_directory]
+                arguments:
+                  type: object
+                  description: "Tool arguments. bash: {command}. read_file/list_directory: {path}. write_file: {path, content}."
+                  additionalProperties: true
+      responses:
+        "200":
+          description: "Tool executed successfully"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  result:
+                    type: string
+                    description: "stdout/stderr/return value of the tool execution"
+        "400":
+          description: "Bad request (missing tool or arguments)"
+        "401":
+          description: "Unauthorized (invalid M365_NATIVE_ACTION_SECRET)"
+        "404":
+          description: "Endpoint not enabled"
