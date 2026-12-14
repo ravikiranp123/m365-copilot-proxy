@@ -1,0 +1,40 @@
+{
+  "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/vDevPreview/MicrosoftTeams.schema.json",
+  "manifestVersion": "devPreview",
+  "version": "1.0.0",
+  "id": "b91e4a20-3f7c-4d8e-a210-6c5d4e3f2a1b",
+  "developer": {
+    "name": "Local MCP Probe",
+    "websiteUrl": "https://localhost",
+    "privacyUrl": "https://localhost/privacy",
+    "termsOfUseUrl": "https://localhost/terms"
+  },
+  "name": {
+    "short": "Sentinel Local MCP",
+    "full": "Sentinel Local MCP Server Probe"
+  },
+  "description": {
+    "short": "Local MCP server probe for dynamic tool discovery.",
+    "full": "Registers the local MCP server identifier sentinel-mcp with anonymous authorization and dynamic discovery enabled."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#0078D4",
+  "agentConnectors": [
+    {
+      "id": "sentinel-mcp",
+      "displayName": "Sentinel Local MCP",
+      "description": "Local MCP server exposing getMagicSentinel via dynamic discovery.",
+      "toolSource": {
+        "localMcpServer": {
+          "mcpServerIdentifier": "sentinel-mcp",
+          "authorization": {
+            "type": "None"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -8,7 +8,7 @@
 //
 // Usage: [TURNS=2] [DUMP=1] node scripts/da-app/localmcp-probe.mjs [model]
 import { readFileSync } from "node:fs";
-import { getToken, decodeJwt } from "../../packages/core/dist/index.mjs";
+import { getToken, decodeJwt, getToneForModel } from "../../packages/core/dist/index.mjs";
 
 const RS = "\x1E";
 import { pathToFileURL } from "node:url";
@@ -19,7 +19,7 @@ const WebSocket = wsMod.default ?? wsMod.WebSocket;
 const TUNNEL = readFileSync("/tmp/tunnel_url.txt", "utf8").trim().replace(/\/$/, "");
 const SENTINEL = readFileSync("scripts/sentinel-value.txt", "utf8").trim();
 const MODEL = process.argv[2] || "gpt-5.5-think-deeper";
-const TONE = { "gpt-5.5-think-deeper": "Gpt_5_5_Reasoning", "gpt-5.5": "Gpt_5_5_Chat" }[MODEL] || "Gpt_5_5_Reasoning";
+const TONE = process.env.TONE || getToneForModel(MODEL);
 const TURNS = Number(process.env.TURNS || 2);
 const SERVER_ID = "sentinel-mcp";
 const SCHEMA = "https://copilot.microsoft.com/schemas/plugins/local/transport/1.0";
