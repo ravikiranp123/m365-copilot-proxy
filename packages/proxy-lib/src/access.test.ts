@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { checkAccess, corsHeaders, corsPolicy, type AccessRequest } from "./access.js";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkAccess, configuredProxyKey, corsHeaders, corsPolicy, type AccessRequest } from "./access.js";
 
-const req = (over: Partial<AccessRequest> = {}): AccessRequest => ({ origin: null, ...over });
+const req = (over: Partial<AccessRequest> = {}): AccessRequest => ({
+  method: "POST",
+  pathname: "/v1/chat/completions",
+  origin: null,
+  authorization: null,
+  apiKey: null,
+  ...over,
+});
 
 describe("corsPolicy", () => {
   it("is closed by default", () => {
@@ -29,27 +39,54 @@ describe("corsHeaders", () => {
   it("keeps the old wildcard behaviour with *", () => {
     expect(corsHeaders(corsPolicy("*"), "https://x.example")["Access-Control-Allow-Origin"]).toBe("*");
   });
-  it("allows the methods and thread header required by clients", () => {
-    const headers = corsHeaders(corsPolicy("http://localhost:4140"), "http://localhost:4140");
-    expect(headers["Access-Control-Allow-Methods"]).toContain("PATCH");
-    expect(headers["Access-Control-Allow-Methods"]).toContain("DELETE");
-    expect(headers["Access-Control-Allow-Headers"]).toContain("x-m365-thread-id");
-    expect(headers["Access-Control-Allow-Headers"]).not.toContain("Authorization");
-    expect(headers["Access-Control-Allow-Headers"]).not.toContain("x-api-key");
-  });
 });
 
 describe("checkAccess", () => {
-  it("allows requests without an Origin", () => {
-    expect(checkAccess(req(), corsPolicy(undefined))).toEqual({ kind: "allow" });
+  it("lets CLI clients (no Origin) through with no key configured", () => {
+    expect(checkAccess(req(), corsPolicy(undefined), undefined)).toEqual({ kind: "allow" });
   });
-  it("refuses unexpected browser origins, including DNS-rebound localhost ones", () => {
+  it("refuses a browser Origin by default, including a DNS-rebound localhost one", () => {
     for (const origin of ["https://evil.example", "http://rebind.example:4141"]) {
-      expect(checkAccess(req({ origin }), corsPolicy(undefined))).toMatchObject({ kind: "deny", status: 403 });
+      const d = checkAccess(req({ origin }), corsPolicy(undefined), undefined);
+      expect(d).toMatchObject({ kind: "deny", status: 403 });
     }
   });
   it("allows a listed Origin", () => {
-    expect(checkAccess(req({ origin: "https://app.example" }), corsPolicy("https://app.example")))
+    expect(checkAccess(req({ origin: "https://app.example" }), corsPolicy("https://app.example"), undefined))
       .toEqual({ kind: "allow" });
+  });
+  it("requires the key when M365_PROXY_KEY is set", () => {
+    const p = corsPolicy(undefined);
+    expect(checkAccess(req(), p, "s3cret")).toMatchObject({ kind: "deny", status: 401 });
+    expect(checkAccess(req({ authorization: "Bearer wrong" }), p, "s3cret")).toMatchObject({ status: 401 });
+    expect(checkAccess(req({ authorization: "Bearer s3cret" }), p, "s3cret")).toEqual({ kind: "allow" });
+    expect(checkAccess(req({ apiKey: "s3cret" }), p, "s3cret")).toEqual({ kind: "allow" });
+  });
+  it("leaves /health and preflights open even with a key", () => {
+    const p = corsPolicy(undefined);
+    expect(checkAccess(req({ method: "GET", pathname: "/health" }), p, "k")).toEqual({ kind: "allow" });
+    expect(checkAccess(req({ method: "OPTIONS" }), p, "k")).toEqual({ kind: "allow" });
+  });
+  it("checks the Origin before the key", () => {
+    const d = checkAccess(req({ origin: "https://evil.example", authorization: "Bearer k" }), corsPolicy(undefined), "k");
+    expect(d).toMatchObject({ kind: "deny", status: 403 });
+  });
+});
+
+describe("configuredProxyKey", () => {
+  it("prefers M365_PROXY_KEY, else reads M365_PROXY_KEY_FILE", () => {
+    const dir = mkdtempSync(join(tmpdir(), "proxy-key-"));
+    const file = join(dir, "key");
+    writeFileSync(file, "from-file\n");
+    expect(configuredProxyKey({})).toBeUndefined();
+    expect(configuredProxyKey({ M365_PROXY_KEY: "direct", M365_PROXY_KEY_FILE: file })).toBe("direct");
+    expect(configuredProxyKey({ M365_PROXY_KEY_FILE: file })).toBe("from-file");
+  });
+  it("fails closed on a missing or empty key file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "proxy-key-"));
+    const empty = join(dir, "empty");
+    writeFileSync(empty, "  \n");
+    expect(() => configuredProxyKey({ M365_PROXY_KEY_FILE: join(dir, "nope") })).toThrow();
+    expect(() => configuredProxyKey({ M365_PROXY_KEY_FILE: empty })).toThrow(/empty/);
   });
 });

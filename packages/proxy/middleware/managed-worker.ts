@@ -1,4 +1,4 @@
-import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
+import type { IncomingHttpHeaders } from "node:http";
 import { verifyManagedWorkerRequest } from "../lib/managed-worker-transport";
 import { managedRuntime } from "../lib/managed-runtime";
 
@@ -7,18 +7,6 @@ function denied(status: number, code: string, message: string): Response {
     status,
     headers: { "content-type": "application/json" },
   });
-}
-
-function loopbackRequest(request: IncomingMessage): boolean {
-  const peer = request.socket.remoteAddress;
-  if (peer !== "127.0.0.1" && peer !== "::ffff:127.0.0.1") return false;
-
-  const port = request.socket.localPort;
-  const host = request.headers.host;
-  if (!port || (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`)) return false;
-
-  const origin = request.headers.origin;
-  return origin === undefined || origin === `http://${host}`;
 }
 
 function requestHeaders(incoming: IncomingHttpHeaders): Headers {
@@ -33,9 +21,6 @@ function requestHeaders(incoming: IncomingHttpHeaders): Headers {
 export default defineEventHandler((event) => {
   const runtime = managedRuntime();
   if (runtime.role === "legacy") return;
-  if (!loopbackRequest(event.node.req)) {
-    return denied(403, "managed_loopback_required", "Managed requests must originate on loopback with a matching local Host and Origin.");
-  }
   if (event.method === "OPTIONS") return;
 
   const path = getRequestURL(event).pathname;

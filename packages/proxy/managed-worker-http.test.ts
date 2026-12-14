@@ -41,14 +41,7 @@ beforeAll(async () => {
     downstreamCalls += 1;
     return Response.json({ ok: true });
   });
-  const listener = h3.toNodeListener(app);
-  server = createServer((request, response) => {
-    if (request.headers["x-test-remote-address"] === "non-loopback") {
-      Object.defineProperty(request.socket, "remoteAddress", { value: "203.0.113.10", configurable: true });
-      response.setHeader("connection", "close");
-    }
-    listener(request, response);
-  });
+  server = createServer(h3.toNodeListener(app));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Expected an ephemeral HTTP port");
@@ -93,21 +86,18 @@ function workerRuntime() {
 }
 
 describe("managed worker HTTP boundary", () => {
-  it.each([
-    ["cross-origin request", { origin: "http://rebind.example" }],
-    ["non-loopback peer", { "x-test-remote-address": "non-loopback" }],
-  ])("rejects %s before worker chat dispatch", async (_description, headers) => {
+  it("rejects cross-origin requests before worker chat dispatch", async () => {
     workerRuntime();
     downstreamCalls = 0;
     const response = await fetch(`${baseUrl}/v1/chat/completions`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
+        origin: "http://rebind.example",
         [MANAGED_WORKER_HEADERS.profile]: "premium",
         [MANAGED_WORKER_HEADERS.threadId]: "thread-a",
         [MANAGED_WORKER_HEADERS.sessionId]: "session-gpt-5.5",
         [MANAGED_WORKER_HEADERS.conversationId]: "conversation-gpt-5.5",
-        ...headers,
       },
       body: JSON.stringify({ model: "gpt-5.5" }),
     });
@@ -115,24 +105,13 @@ describe("managed worker HTTP boundary", () => {
     expect(downstreamCalls).toBe(0);
   });
 
-  it.each([
-    ["non-loopback peer", { "x-test-remote-address": "non-loopback" }],
-  ])("rejects %s before gateway routes", async (_description, headers) => {
-    runtimeState.current = { role: "gateway" };
-    downstreamCalls = 0;
-    const response = await fetch(`${baseUrl}/v1/chat/completions`, { method: "POST", headers, body: "{}" });
-    expect(response.status).toBe(403);
-    expect(downstreamCalls).toBe(0);
-  });
-
-  it("rejects a DNS-rebinding Host before worker and gateway dispatch", async () => {
+  it("allows non-loopback Host headers such as host.docker.internal without Origin", async () => {
     for (const role of ["worker", "gateway"] as const) {
       if (role === "worker") workerRuntime();
       else runtimeState.current = { role: "gateway" };
       downstreamCalls = 0;
-      expect(await requestWithHost("/v1/chat/completions", "rebind.example")).toBe(403);
-      expect(await requestWithHost("/v1/chat/completions", "rebind.example", "OPTIONS")).toBe(403);
-      expect(downstreamCalls).toBe(0);
+      expect(await requestWithHost("/v1/chat/completions", "host.docker.internal:4141")).toBe(200);
+      expect(downstreamCalls).toBe(1);
     }
   });
 
@@ -154,35 +133,15 @@ describe("managed worker HTTP boundary", () => {
     expect(response.status).toBe(403);
   });
 
-  it.each([
-    ["/_internal/readiness", "GET"],
-    ["/_internal/prepare", "POST"],
-  ])("rejects non-loopback peers at %s", async (path, method) => {
-    workerRuntime();
-    const response = await fetch(`${baseUrl}${path}`, {
-      method,
-      headers: {
-        "x-test-remote-address": "non-loopback",
-        "content-type": "application/json",
-        [MANAGED_WORKER_HEADERS.profile]: "premium",
-        [MANAGED_WORKER_HEADERS.threadId]: "thread-a",
-      },
-      ...(method === "POST" ? { body: JSON.stringify({ model: "gpt-5.5" }) } : {}),
-    });
-    expect(response.status).toBe(403);
-  });
-
-  it.each(["worker", "gateway"] as const)("rejects non-loopback preflight requests to %s", async (role) => {
+  it.each(["worker", "gateway"] as const)("rejects cross-origin preflight requests to %s", async (role) => {
     if (role === "worker") workerRuntime();
     else runtimeState.current = { role: "gateway" };
     downstreamCalls = 0;
-    for (const headers of [
-      { origin: "http://rebind.example" },
-      { "x-test-remote-address": "non-loopback" },
-    ]) {
-      const response = await fetch(`${baseUrl}/v1/chat/completions`, { method: "OPTIONS", headers });
-      expect(response.status).toBe(403);
-    }
+    const response = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "OPTIONS",
+      headers: { origin: "http://rebind.example" },
+    });
+    expect(response.status).toBe(403);
     expect(downstreamCalls).toBe(0);
   });
   it("rejects direct chat requests without an internal worker envelope", async () => {
