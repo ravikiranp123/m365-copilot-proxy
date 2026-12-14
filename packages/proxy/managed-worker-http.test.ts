@@ -197,10 +197,10 @@ describe("managed worker HTTP boundary", () => {
     expect(downstreamCalls).toBe(0);
   });
 
-  it("rejects a gateway envelope without a thread identity", async () => {
+  it("accepts a fallback gateway envelope without a thread identity and rejects one with partial descriptors", async () => {
     workerRuntime();
     downstreamCalls = 0;
-    const response = await fetch(`${baseUrl}/v1/chat/completions`, {
+    const fallbackResponse = await fetch(`${baseUrl}/v1/chat/completions`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -208,9 +208,22 @@ describe("managed worker HTTP boundary", () => {
       },
       body: JSON.stringify({ model: "gpt-5.5" }),
     });
-    expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ error: { code: "invalid_worker_envelope" } });
-    expect(downstreamCalls).toBe(0);
+    expect(fallbackResponse.status).toBe(200);
+    expect(downstreamCalls).toBe(1);
+
+    const invalidResponse = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [MANAGED_WORKER_HEADERS.profile]: "premium",
+        [MANAGED_WORKER_HEADERS.sessionId]: "session-gpt-5.5",
+        [MANAGED_WORKER_HEADERS.conversationId]: "conversation-gpt-5.5",
+      },
+      body: JSON.stringify({ model: "gpt-5.5" }),
+    });
+    expect(invalidResponse.status).toBe(400);
+    expect(await invalidResponse.json()).toMatchObject({ error: { code: "invalid_worker_envelope" } });
+    expect(downstreamCalls).toBe(1);
   });
 
   it("accepts dispatch only with its exact prepared identity", async () => {

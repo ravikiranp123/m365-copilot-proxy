@@ -35,6 +35,7 @@ export default defineEventHandler(async (event) => {
   const runtime = managedRuntime();
   if (runtime.role === "gateway") {
     return handleManagedGatewayChat({
+      hasThreadIdHeader: event.node.req.headers["x-m365-thread-id"] !== undefined,
       threadIdHeader: getRequestHeader(event, "x-m365-thread-id") ?? null,
       raw, body, runtime, signal: controller.signal,
       observation: {

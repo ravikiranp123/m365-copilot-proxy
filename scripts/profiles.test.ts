@@ -246,8 +246,6 @@ describe("managed profile launcher", () => {
       });
       expect(provider.models.map((model: { id: string }) => model.id)).toEqual([
         "gpt-5.5",
-        "h2564/gpt-5.5",
-        "h2564/claude-sonnet-4.6",
         "unknown-model",
       ]);
       expect(config.providers.unrelated.baseUrl).toBe("http://example.test/v1");
@@ -262,7 +260,64 @@ describe("managed profile launcher", () => {
     }
   });
 
-  it("launches managed Pi on the gateway with discovered namespaced models and no credential", async () => {
+  it("syncs namespaced gateway models in fixed mode", async () => {
+    const directory = tempDir();
+    const gatewayPort = await freePort();
+    const workerPort = await freePort();
+    const gateway = createHttpServer((request, response) => {
+      if (request.url === "/health") {
+        response.writeHead(200).end("ok");
+        return;
+      }
+      if (request.url !== "/v1/models") {
+        response.writeHead(404).end();
+        return;
+      }
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [
+        { id: "h2564/gpt-5.5" },
+        { id: "h2564/claude-sonnet-4.6" },
+        { id: "other/gpt-6.1-sol" },
+      ] }));
+    });
+    gateway.listen(gatewayPort, "127.0.0.1");
+    await once(gateway, "listening");
+
+    const profilesFile = join(directory, "profiles.json");
+    const agentDir = join(directory, "pi-agent");
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(join(agentDir, "models.json"), "{}");
+    writeFileSync(profilesFile, JSON.stringify({
+      defaultProfile: "h2564",
+      routing: { mode: "fixed", port: gatewayPort },
+      profiles: {
+        h2564: { port: workerPort, dataDir: join(directory, "account"), models: ["gpt-5.5", "claude-sonnet-4.6"] },
+      },
+    }));
+
+    try {
+      await runProcess(process.execPath, ["--import", "tsx", "scripts/profiles.ts", "sync"], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          M365_AVOID_THROTTLING: "1",
+          M365_PROFILES_FILE: profilesFile,
+          M365_PI_AGENT_DIR: agentDir,
+        },
+      });
+
+      const config = JSON.parse(readFileSync(join(agentDir, "models.json"), "utf8"));
+      // Fixed mode keeps the namespaced per-profile IDs and drops the
+      // unknown-profile `other/...`; it has no bare IDs to keep.
+      expect(config.providers.m365.models.map((model: { id: string }) => model.id)).toEqual([
+        "h2564/gpt-5.5",
+        "h2564/claude-sonnet-4.6",
+      ]);
+    } finally {
+      gateway.close();
+    }
+  });
+
+  it("launches managed Pi on the gateway with bare auto-mode models and no credential", async () => {
     const directory = tempDir();
     const [gatewayPort, workerPort] = await Promise.all([freePort(), freePort()]);
     const gatewayRequests: string[] = [];
@@ -318,7 +373,7 @@ describe("managed profile launcher", () => {
 
       const launch = JSON.parse(readFileSync(launchReport, "utf8"));
       expect(launch).toEqual({
-        args: ["--provider", "m365", "--model", "h2564/gpt-5.5", "--fixture-arg"],
+        args: ["--provider", "m365", "--model", "gpt-5.5", "--fixture-arg"],
       });
       expect(gatewayRequests).toEqual(["GET /v1/models "]);
       const agentDir = join(piHome, ".pi", "agent");
@@ -326,7 +381,6 @@ describe("managed profile launcher", () => {
       expect(config.providers.m365.baseUrl).toBe(`http://localhost:${gatewayPort}/v1`);
       expect(config.providers.m365.models.map((model: { id: string }) => model.id)).toEqual([
         "gpt-5.5",
-        "h2564/gpt-5.5",
       ]);
       expect(existsSync(join(agentDir, "extensions", "copilot-thread-id.ts"))).toBe(false);
     } finally {

@@ -38,27 +38,35 @@ const profile = registry.defaultProfile && registry.profiles[registry.defaultPro
 if (!profile || !registry.profiles?.[profile]?.models?.length) {
   throw new Error("managed Pi setup requires a default profile with at least one configured model");
 }
-process.stdout.write(`${profile}|${registry.routing.port}`);
+const mode = registry.routing.mode === "fixed" ? "fixed" : "auto";
+process.stdout.write(`${profile}|${registry.routing.port}|${mode}`);
 ')"
 MANAGED_DEFAULT_PROFILE=""
 MANAGED_GATEWAY_PORT=""
+MANAGED_ROUTING_MODE=""
 if [[ -n "$MANAGED_CONFIG" ]]; then
-  IFS='|' read -r MANAGED_DEFAULT_PROFILE MANAGED_GATEWAY_PORT <<< "$MANAGED_CONFIG"
+  IFS='|' read -r MANAGED_DEFAULT_PROFILE MANAGED_GATEWAY_PORT MANAGED_ROUTING_MODE <<< "$MANAGED_CONFIG"
   PORT="$MANAGED_GATEWAY_PORT"
   BASE="http://localhost:${PORT}/v1"
 fi
 
 if [[ -n "$MANAGED_DEFAULT_PROFILE" ]]; then
   M365_PI_AGENT_DIR="$PIHOME/.pi/agent" pnpm --dir "$ROOT" profiles sync --pi-only
-  MODEL=${MODEL:-$(DEFAULT_PROFILE="$MANAGED_DEFAULT_PROFILE" PI_AGENT_DIR="$PIHOME/.pi/agent" node --input-type=module -e '
+  MODEL=${MODEL:-$(DEFAULT_PROFILE="$MANAGED_DEFAULT_PROFILE" ROUTING_MODE="$MANAGED_ROUTING_MODE" PI_AGENT_DIR="$PIHOME/.pi/agent" node --input-type=module -e '
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 const profile = process.env.DEFAULT_PROFILE;
+const mode = process.env.ROUTING_MODE === "fixed" ? "fixed" : "auto";
 const agentDir = process.env.PI_AGENT_DIR;
 const registry = JSON.parse(readFileSync(process.env.M365_PROFILES_FILE, "utf8"));
 const ids = JSON.parse(readFileSync(join(agentDir, "models.json"), "utf8")).providers?.m365?.models?.map((model) => model.id) ?? [];
-const preferred = `${profile}/${registry.profiles?.[profile]?.models?.[0] ?? ""}`;
-const selected = ids.includes(preferred) ? preferred : ids.find((id) => id.startsWith(`${profile}/`)) ?? ids[0];
+const bare = registry.profiles?.[profile]?.models?.[0] ?? "";
+// Auto mode advertises only bare IDs (sticky auto-placement); fixed mode uses
+// the namespaced `<profile>/<model>` ID to pin the account.
+const preferred = mode === "auto" ? bare : `${profile}/${bare}`;
+const selected = ids.includes(preferred)
+  ? preferred
+  : (mode === "auto" ? ids.find((id) => !id.includes("/")) : ids.find((id) => id.startsWith(`${profile}/`))) ?? ids[0];
 if (!selected) throw new Error("managed gateway discovery returned no Pi models");
 process.stdout.write(selected.trim());
 ')}

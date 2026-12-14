@@ -143,10 +143,12 @@ function startFixture(profile: string) {
         return;
       }
       requests.push({ body, headers: req.headers });
+      const hasThread = typeof req.headers["x-m365-internal-thread-id"] === "string";
+      const hasSession = typeof req.headers["x-m365-internal-session-id"] === "string";
+      const hasConversation = typeof req.headers["x-m365-internal-conversation-id"] === "string";
       if (req.headers["x-m365-internal-profile"] !== profile ||
-          typeof req.headers["x-m365-internal-thread-id"] !== "string" ||
-          typeof req.headers["x-m365-internal-session-id"] !== "string" ||
-          typeof req.headers["x-m365-internal-conversation-id"] !== "string") {
+          (hasThread && (!hasSession || !hasConversation)) ||
+          (!hasThread && (hasSession || hasConversation))) {
         res.writeHead(400, { "content-type": "application/json" });
         res.end(JSON.stringify({ error: { code: "invalid_worker_envelope" } }));
         return;
@@ -425,12 +427,36 @@ describe("managed fixed gateway over built Nitro", () => {
     expect([...workers.values()].reduce((total, worker) => total + worker.requests.length, 0)).toBe(before);
   });
 
-  it("requires a thread ID before contacting a managed worker", async () => {
+  it("rejects an explicitly empty thread ID header and falls back to usual fingerprint routing when omitted", async () => {
     const before = [...workers.values()].reduce((total, worker) => total + worker.requests.length + worker.prepares.length, 0);
     const response = await postChat("gpt-5.5", { "x-m365-thread-id": "" });
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: { code: "managed_thread_id_required" } });
     expect([...workers.values()].reduce((total, worker) => total + worker.requests.length + worker.prepares.length, 0)).toBe(before);
+
+    const fallbackFirst = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-5.5", messages: [{ role: "user", content: "fallback without thread id" }] }),
+    });
+    expect(fallbackFirst.status).toBe(200);
+    const firstJson = await fallbackFirst.json();
+    expect(["included", "premium"]).toContain(firstJson.fixture);
+
+    const fallbackSecond = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-5.5",
+        messages: [
+          { role: "user", content: "fallback without thread id" },
+          { role: "assistant", content: "ok" },
+          { role: "user", content: "follow up" },
+        ],
+      }),
+    });
+    expect(fallbackSecond.status).toBe(200);
+    expect(await fallbackSecond.json()).toMatchObject({ fixture: firstJson.fixture });
   });
 
   it("routes a bare auto model to one eligible worker for a stable thread", async () => {

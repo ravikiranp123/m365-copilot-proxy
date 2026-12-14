@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
+import { getMessageContent } from "@m365-copilot/core";
 import {
   ChatCompletionRequest,
   type ManagedThreadRecord,
   ManagedThreadOwnershipError,
+  type ParsedChatCompletionRequest,
   classifyProfileResponse,
   loadProfileRegistry,
   type ManagedThreadOwnershipStore,
@@ -29,7 +31,7 @@ const MAX_THREAD_ID_LENGTH = 256;
 const ERROR_BODY_LIMIT = 64 * 1024;
 
 type GatewayRuntime = Extract<ManagedRuntime, { role: "gateway" }>;
-type Messages = ReturnType<typeof ChatCompletionRequest.parse>["messages"];
+type Messages = ParsedChatCompletionRequest["messages"];
 
 function transcriptDigest(messages: Messages, count = messages.length): string {
   const hash = createHash("sha256");
@@ -301,7 +303,219 @@ function profileTarget(
   return config ? { port: config.port } : undefined;
 }
 
+interface FallbackConversationBinding {
+  profile: string;
+  sentMessageCount: number;
+  lastAccessedAt: number;
+}
+
+const fallbackConversations = new Map<string, FallbackConversationBinding[]>();
+const FALLBACK_TTL_MS = 24 * 3_600_000;
+
+function fallbackFingerprint(body: ParsedChatCompletionRequest): string {
+  const firstUser = body.messages.find((m) => m.role === "user");
+  const text = firstUser ? getMessageContent(firstUser) : "";
+  const toolNames = [...new Set((body.tools ?? []).map((t) => t.function.name))].sort().join(",");
+  const sessionKey = body.prompt_cache_key ?? body.user ?? "";
+  return createHash("sha256")
+    .update(`${sessionKey}\u0000${toolNames}\n${text}`)
+    .digest("hex");
+}
+
+function lookupFallbackProfile(
+  body: ParsedChatCompletionRequest,
+  registry: ProfileRegistry,
+): { fingerprint: string; existing?: FallbackConversationBinding } {
+  const now = Date.now();
+  for (const [key, list] of fallbackConversations) {
+    const alive = list.filter((b) => now - b.lastAccessedAt <= FALLBACK_TTL_MS && Object.hasOwn(registry.profiles, b.profile));
+    if (alive.length) fallbackConversations.set(key, alive);
+    else fallbackConversations.delete(key);
+  }
+  const fingerprint = fallbackFingerprint(body);
+  const bucket = fallbackConversations.get(fingerprint) ?? [];
+  const candidates = bucket.filter((b) => body.messages.length > b.sentMessageCount);
+  const existing = candidates.at(-1);
+  if (existing) existing.lastAccessedAt = now;
+  return { fingerprint, existing };
+}
+
+function bindFallbackProfile(
+  fingerprint: string,
+  existing: FallbackConversationBinding | undefined,
+  profile: string,
+  messageCount: number,
+): void {
+  const now = Date.now();
+  if (existing) {
+    existing.profile = profile;
+    existing.sentMessageCount = messageCount;
+    existing.lastAccessedAt = now;
+    return;
+  }
+  const bucket = fallbackConversations.get(fingerprint) ?? [];
+  bucket.push({ profile, sentMessageCount: messageCount, lastAccessedAt: now });
+  fallbackConversations.set(fingerprint, bucket);
+}
+
+async function handleFallbackManagedGatewayChat(input: {
+  raw: unknown;
+  body: ParsedChatCompletionRequest;
+  registry: ProfileRegistry;
+  signal: AbortSignal;
+  observation: ManagedChatObservation;
+}): Promise<Response> {
+  const { body, registry } = input;
+  const requestedRoute = resolveFixedModelRoute(body.model, registry);
+  const resolved = requestedRoute.kind === "bare-model"
+    ? { kind: "bare-model" as const }
+    : requestedRoute;
+  const autoBare = registry.routing?.mode === "auto" && resolved.kind === "bare-model";
+  if (resolved.kind !== "route" && !autoBare) {
+    if (resolved.kind === "bare-model") return jsonError(400, "model_selection_required", "Select a model with an explicit profile prefix.");
+    if (resolved.kind === "unknown-profile") {
+      return jsonError(403, "profile_not_allowed", "The requested profile is not available.", "permission_error");
+    }
+  }
+
+  const { fingerprint, existing } = lookupFallbackProfile(body, registry);
+  let profile: string | undefined = existing?.profile ?? (resolved.kind === "route" ? resolved.profile : undefined);
+  let lease: ManagedAutoPlacementLease | undefined;
+  let placementReason: "owned" | "scheduled" | "explicit" = existing ? "owned" : "explicit";
+
+  if (existing && resolved.kind === "route" && existing.profile !== resolved.profile) {
+    profile = resolved.profile;
+    placementReason = "explicit";
+  }
+  if (resolved.kind === "route") {
+    body.model = resolved.model;
+  }
+
+  if (profile && autoBare && existing) {
+    const currentPort = registry.profiles[profile]?.port;
+    if (currentPort) {
+      const readiness = await managedWorkerReadiness.refresh({ profile, port: currentPort });
+      const recharge = readiness.status === "ready" && !readiness.stale ? readiness.recharge : undefined;
+      if (readiness.status !== "ready" || readiness.stale || (recharge && recharge.waitMs > 0)) {
+        const placement = await managedAutoPlacement.placeNewThread({
+          profiles: Object.entries(registry.profiles).map(([name, config]) => ({ profile: name, port: config.port })),
+          model: body.model,
+          ...(recharge?.account ? { excludingAccount: recharge.account } : {}),
+        });
+        if (placement.kind === "selected") {
+          profile = placement.profile;
+          lease = placement.lease;
+          placementReason = "scheduled";
+        }
+      }
+    }
+  }
+
+  if (!profile && autoBare) {
+    const candidates = Object.entries(registry.profiles).map(([name, config]) => ({
+      profile: name,
+      port: config.port,
+    }));
+    const placement = await managedAutoPlacement.placeNewThread({ profiles: candidates, model: body.model });
+    if (placement.kind !== "selected") {
+      return jsonError(503, "no_eligible_profile", "No managed profile is currently eligible for this new thread.", "upstream_error");
+    }
+    profile = placement.profile;
+    lease = placement.lease;
+    placementReason = "scheduled";
+  }
+  if (!profile) return jsonError(400, "model_selection_required", "Select a model with an explicit profile prefix.");
+
+  if (!existing && !managedProfileControls().availableForNewThreads(profile)) {
+    lease?.release();
+    return jsonError(503, "profile_disabled", "The selected managed profile is disabled or draining for new threads.", "upstream_error");
+  }
+  const configured = profileTarget(registry, profile);
+  if (!configured) {
+    lease?.release();
+    return jsonError(existing ? 503 : 502, existing ? "owner_profile_unavailable" : "managed_worker_config", existing ? "The owning managed profile is unavailable." : "The selected managed profile is not configured.", "upstream_error");
+  }
+
+  profileEvents.record({
+    type: "request_started",
+    at: input.observation.startedAt,
+    requestId: input.observation.requestId,
+    profile,
+    model: body.model,
+  });
+  profileEvents.record({ type: "profile_selected", at: Date.now(), requestId: input.observation.requestId, profile, reason: placementReason });
+
+  try {
+    const upstream = await forwardToManagedWorker({
+      profile,
+      port: configured.port,
+      body: JSON.stringify({ ...(input.raw as Record<string, unknown>), model: body.model }),
+      signal: input.signal,
+    }, () => {
+      if (lease) lease.begin();
+      else profileHealth.begin(profile);
+    });
+    if (upstream.ok) {
+      bindFallbackProfile(fingerprint, existing, profile, body.messages.length);
+    }
+    const headers = new Headers();
+    const contentType = upstream.headers.get("content-type");
+    if (contentType) headers.set("Content-Type", contentType);
+    const retryAfter = upstream.headers.get("retry-after");
+    if (retryAfter) headers.set("Retry-After", retryAfter);
+    headers.set("X-M365-Profile", profile);
+    if (!upstream.body) {
+      if (upstream.status >= 500) {
+        profileHealth.fail(profile, profileFailurePolicy.observation("transport"));
+        profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: "transport" });
+      } else {
+        profileHealth.succeed(profile);
+        profileEvents.record({ type: "request_succeeded", at: Date.now(), requestId: input.observation.requestId });
+      }
+      lease?.release();
+      return new Response(null, { status: upstream.status, statusText: upstream.statusText, headers });
+    }
+    const [clientBody, inspectStream] = upstream.body.tee();
+    const eventStream = (contentType ?? "").includes("text/event-stream");
+    const inspection = inspectBody(inspectStream, upstream, input.observation.onFirstOutput, false).then((result) => {
+      const throttled = result.errorCode === "m365_throttled";
+      const failure = classifyProfileResponse({
+        status: throttled ? 429 : upstream.status,
+        errorType: result.errorType,
+        errorCode: result.errorCode,
+        retryAfter: upstream.headers.get("retry-after"),
+      });
+      if (!result.complete || upstream.status >= 500) {
+        profileHealth.fail(profile!, profileFailurePolicy.observation("transport"));
+        profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: "transport" });
+      } else if (result.errorCode === "priority_access_exhausted") {
+        profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: "quota_exhausted" });
+      } else if (failure) {
+        if (failure.failure === "rate_limited" && lease) lease.observeThrottle(failure.retryAfterMs);
+        else profileHealth.fail(profile!, profileFailurePolicy.observation(failure.failure, failure.retryAfterMs));
+        profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: failure.failure });
+      } else {
+        profileHealth.succeed(profile!);
+        profileEvents.record({ type: "request_succeeded", at: Date.now(), requestId: input.observation.requestId });
+      }
+      lease?.release();
+    }).catch(() => {
+      profileHealth.fail(profile!, profileFailurePolicy.observation("transport"));
+      profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: "transport" });
+      lease?.release();
+    });
+    if (!eventStream) await inspection;
+    return new Response(clientBody, { status: upstream.status, statusText: upstream.statusText, headers });
+  } catch {
+    profileHealth.fail(profile, profileFailurePolicy.observation("transport"));
+    profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: "transport" });
+    lease?.release();
+    return jsonError(input.signal.aborted ? 499 : 502, "managed_thread_unavailable", "The selected worker is unavailable for this request.", "upstream_error");
+  }
+}
+
 export async function handleManagedGatewayChat(input: {
+  hasThreadIdHeader?: boolean;
   threadIdHeader: string | null;
   raw: unknown;
   body: unknown;
@@ -310,17 +524,33 @@ export async function handleManagedGatewayChat(input: {
   observation: ManagedChatObservation;
 }): Promise<Response> {
   const threadHeader = input.threadIdHeader;
-  if (!threadHeader || threadHeader.length > MAX_THREAD_ID_LENGTH || threadHeader.trim() !== threadHeader || /[,\u0000-\u001f\u007f]/.test(threadHeader)) {
+  const headerProvided = input.hasThreadIdHeader ?? threadHeader !== null;
+  if (headerProvided && (!threadHeader || threadHeader.length > MAX_THREAD_ID_LENGTH || threadHeader.trim() !== threadHeader || /[,\u0000-\u001f\u007f]/.test(threadHeader))) {
     return jsonError(400, "managed_thread_id_required", "A stable X-M365-Thread-ID header is required for managed requests.");
   }
 
   let registry: ProfileRegistry;
-  let store: ManagedThreadOwnershipStore;
   let body;
   try {
     registry = loadProfileRegistry();
     registry.routing = { ...registry.routing, mode: input.runtime.registry.routing?.mode ?? registry.routing?.mode };
     body = ChatCompletionRequest.parse(input.body);
+  } catch {
+    return jsonError(500, "managed_thread_store_unavailable", "Managed routing or durable thread ownership configuration is unavailable.", "server_error");
+  }
+
+  if (!headerProvided || !threadHeader) {
+    return handleFallbackManagedGatewayChat({
+      raw: input.raw,
+      body,
+      registry,
+      signal: input.signal,
+      observation: input.observation,
+    });
+  }
+
+  let store: ManagedThreadOwnershipStore;
+  try {
     store = managedThreadOwnership();
   } catch {
     return jsonError(500, "managed_thread_store_unavailable", "Managed routing or durable thread ownership configuration is unavailable.", "server_error");

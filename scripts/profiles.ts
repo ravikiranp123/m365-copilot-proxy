@@ -764,10 +764,10 @@ function startEnv(name: string, profile: ProfileConfig): Record<string, string> 
 }
 
 async function cmdStartLegacy(args: Args): Promise<void> {
-  const target = args._[1];
-  if (!target) fail("usage: pnpm profiles start <name|all> [--foreground]");
+  const targets = args._.slice(1);
+  if (targets.length === 0) fail("usage: pnpm profiles start <name...|all> [--foreground]");
   const registry = readRegistry();
-  const names = target === "all" ? Object.keys(registry.profiles) : [target];
+  const names = targets.includes("all") ? Object.keys(registry.profiles) : targets;
   if (names.length === 0) fail("no profiles configured");
 
   const ports = new Map<number, string>();
@@ -840,10 +840,12 @@ async function cmdStartLegacy(args: Args): Promise<void> {
 }
 
 async function cmdStartManaged(args: Args, registry: ProfileRegistry): Promise<void> {
-  const target = args._[1];
-  if (!target) fail("usage: pnpm profiles start <name|gateway|all> [--foreground]");
-  const includeGateway = target === "all" || target === "gateway";
-  const names = target === "all" ? Object.keys(registry.profiles) : target === "gateway" ? [] : [target];
+  const targets = args._.slice(1);
+  if (targets.length === 0) fail("usage: pnpm profiles start <name...|gateway|all> [--foreground]");
+  const includeGateway = targets.includes("all") || targets.includes("gateway") || targets.some((t) => t !== "gateway");
+  const names = targets.includes("all")
+    ? Object.keys(registry.profiles)
+    : targets.filter((t) => t !== "gateway");
   if (names.length === 0 && !includeGateway) fail("no profiles configured");
   if (!existsSync(BUILT_ENTRY)) fail(`missing ${BUILT_ENTRY}. Run \`pnpm build\` first.`);
 
@@ -900,10 +902,10 @@ async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
 }
 
 async function cmdStopLegacy(args: Args): Promise<void> {
-  const target = args._[1];
-  if (!target) fail("usage: pnpm profiles stop <name|all>");
+  const targets = args._.slice(1);
+  if (targets.length === 0) fail("usage: pnpm profiles stop <name...|all>");
   const registry = readRegistry();
-  const names = target === "all" ? Object.keys(registry.profiles) : [target];
+  const names = targets.includes("all") ? Object.keys(registry.profiles) : targets;
   for (let name of names) {
     name = resolveDefaultKeyword(name, registry);
     const profile = registry.profiles[name];
@@ -943,26 +945,24 @@ async function cmdStopLegacy(args: Args): Promise<void> {
 }
 
 async function cmdStop(args: Args): Promise<void> {
-  const target = args._[1];
-  if (!target) fail("usage: pnpm profiles stop <name|gateway|all>");
+  const targets = args._.slice(1);
+  if (targets.length === 0) fail("usage: pnpm profiles stop <name...|gateway|all>");
   const registry = readRegistry();
   if (!registry.routing) {
     await cmdStopLegacy(args);
     return;
   }
 
-  const names = target === "all"
+  const names = targets.includes("all")
     ? Object.keys(registry.profiles)
-    : target === "gateway"
-      ? []
-      : [resolveDefaultKeyword(target, registry)];
+    : targets.filter((t) => t !== "gateway").map((t) => resolveDefaultKeyword(t, registry));
   const entries: Array<{ name: string; port: number; pidPath: string }> = [];
   for (const name of names) {
     const profile = registry.profiles[name];
     if (!profile) fail(`unknown profile "${name}"`);
     entries.push({ name, port: profile.port, pidPath: pidFile(name, profile) });
   }
-  if (target === "all" || target === "gateway") {
+  if (targets.includes("all") || targets.includes("gateway")) {
     entries.push({
       name: "gateway",
       port: registry.routing.port,
@@ -1048,7 +1048,12 @@ async function gatewayModels(registry: ProfileRegistry): Promise<{ baseUrl: stri
   const discovered = (payload.data ?? []).flatMap((model) =>
     typeof model.id === "string" ? [model.id] : [],
   );
-  const ids = validateGatewayDiscoveryModels(discovered, registry);
+  const validated = validateGatewayDiscoveryModels(discovered, registry);
+  // In auto mode bare model IDs drive sticky auto-placement; the namespaced
+  // `<profile>/<model>` IDs are redundant there and only clutter the harness
+  // picker. Fixed mode has no bare IDs, so it keeps the namespaced ones.
+  const mode = resolveProfileRoutingMode(process.env.M365_ROUTING_MODE, registry.routing?.mode);
+  const ids = mode === "auto" ? validated.filter((id) => !id.includes("/")) : validated;
   if (ids.length === 0) throw new Error("gateway returned no usable models");
   return { baseUrl, ids };
 }

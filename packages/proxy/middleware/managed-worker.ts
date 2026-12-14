@@ -69,14 +69,19 @@ export default defineEventHandler((event) => {
     { profile: runtime.profile },
   );
   if (verified.ok === false) return verified.response;
-  if (!verified.threadId) {
-    return denied(400, "invalid_worker_envelope", "Managed worker request envelope is missing its thread identity.");
-  }
-  if (isPrepare && (verified.sessionId || verified.conversationId)) {
-    return denied(400, "invalid_worker_envelope", "Prepare requests must not carry an upstream session descriptor.");
-  }
-  if (!isPrepare && (!verified.sessionId || !verified.conversationId)) {
-    return denied(400, "invalid_worker_envelope", "Chat requests require the prepared upstream session descriptor.");
+  if (isPrepare) {
+    if (!verified.threadId) {
+      return denied(400, "invalid_worker_envelope", "Managed worker request envelope is missing its thread identity.");
+    }
+    if (verified.sessionId || verified.conversationId) {
+      return denied(400, "invalid_worker_envelope", "Prepare requests must not carry an upstream session descriptor.");
+    }
+  } else if (verified.threadId) {
+    if (!verified.sessionId || !verified.conversationId) {
+      return denied(400, "invalid_worker_envelope", "Chat requests require the prepared upstream session descriptor.");
+    }
+  } else if (verified.sessionId || verified.conversationId) {
+    return denied(400, "invalid_worker_envelope", "Chat requests without a thread identity must not carry an upstream session descriptor.");
   }
   event.context.managedWorker = verified;
   return undefined;
