@@ -11,7 +11,7 @@ const scripted: {
   /** Text of every run() call, in order. */
   texts: string[];
   /** Per-call overrides, consumed front-first (e.g. a Disengaged turn, then an answer). */
-  queue: Array<{ fullText: string; onRun?: (signal?: AbortSignal) => void; messageType?: string | null; contentOrigin?: string; apology?: boolean; result?: { value: string; errorCode?: string; message?: string }; metering?: Record<string, number>; throttle?: { current: number; max: number } | null; turnState?: string; reasoning?: string[] }>;
+  queue: Array<{ fullText: string; onRun?: (signal?: AbortSignal) => void; messageType?: string | null; contentOrigin?: string; apology?: boolean; result?: { value: string; errorCode?: string; message?: string }; metering?: Record<string, number>; throttle?: { current: number; max: number } | null; turnState?: string; reasoning?: string[]; complete?: boolean }>;
   /** The model argument of every run() call, in order. */
   models: string[];
   /** The `useAgent` argument of every run() call, in order. */
@@ -36,20 +36,23 @@ const scripted: {
   budgetWaits: Array<(() => Promise<unknown>) | undefined>;
   /** The M365 conversation id of every run() call, in order (unique per conversation). */
   convs: string[];
+  /** The local session id of every run() call, in order. */
+  sessionIds: string[];
   ids: number;
   /** Replies to the parts of a long turn (replay.ts), consumed front-first; past them a part gets "OK". */
-  partQueue: Array<{ fullText: string; messageType?: string | null; contentOrigin?: string; apology?: boolean; result?: { value: string; errorCode?: string; message?: string }; throttle?: { current: number; max: number } | null; turnState?: string; reasoning?: string[] }>;
+  partQueue: Array<{ fullText: string; messageType?: string | null; contentOrigin?: string; apology?: boolean; result?: { value: string; errorCode?: string; message?: string }; throttle?: { current: number; max: number } | null; turnState?: string; reasoning?: string[]; complete?: boolean }>;
   /** The chain of thought a turn without a queue entry hands to `onReasoning`, piece by piece. */
   reasoning: string[];
   /** How many times the handler re-checked the tool agent (refreshAgent). */
   refreshAgents: number;
-} = { reasoning: [], deltas: [], runs: 0, texts: [], queue: [], agentFlags: [], newConversations: 0, models: [], images: [], gate: null, signals: [], stoppedAfter: null, budgetHold: null, awaitTurnBudgetCalls: [], budgetWaits: [], convs: [], ids: 0, partQueue: [], refreshAgents: 0 };
+} = { reasoning: [], deltas: [], runs: 0, texts: [], queue: [], agentFlags: [], newConversations: 0, models: [], images: [], gate: null, signals: [], stoppedAfter: null, budgetHold: null, awaitTurnBudgetCalls: [], budgetWaits: [], convs: [], sessionIds: [], ids: 0, partQueue: [], refreshAgents: 0 };
 
 vi.mock("@m365-copilot/core", async (importActual) => {
   const actual = await importActual<typeof import("@m365-copilot/core")>();
   let sessionsMade = 0;
   class FakeModelSession {
     readonly uid = ++sessionsMade;
+    readonly sessionId = `sid-${this.uid}`;
     turnCount = 0;
     conversationId = `conv-${++scripted.ids}`;
     reset() {}
@@ -66,6 +69,7 @@ vi.mock("@m365-copilot/core", async (importActual) => {
       scripted.runs++;
       scripted.texts.push(text);
       scripted.convs.push(this.conversationId);
+      scripted.sessionIds.push(this.sessionId);
       scripted.agentFlags.push(useAgent);
       servedBy.push(this.uid);
       // A part of a long turn (replay.ts) is acknowledged, as the model does, without using up the queue.
@@ -93,6 +97,7 @@ vi.mock("@m365-copilot/core", async (importActual) => {
         scores: null,
         turnCount: 1,
         turnState: next?.turnState ?? "Completed",
+        complete: next?.complete ?? true,
         reasoning: thoughts.join(""),
         async *[Symbol.asyncIterator]() {
           for (const d of deltas) {
@@ -3135,5 +3140,250 @@ describe("the model's chain of thought as reasoning_content", () => {
     } finally {
       delete process.env.M365_TURN_CHUNK_BYTES;
     }
+  });
+});
+
+describe("first meaningful output observation for profile metrics", () => {
+  afterEach(() => {
+    scripted.queue = [];
+    scripted.deltas = [];
+    scripted.fullText = undefined;
+    scripted.reasoning = [];
+  });
+
+  it("fires once for incremental text, not for role/keepalive chunks", async () => {
+    scripted.deltas = ["Hello", ", ", "world"];
+    scripted.fullText = "Hello, world";
+    let first = 0;
+    const res = await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-sonnet",
+      stream: true,
+      messages: [{ role: "user", content: `ttfb text ${Math.random()}` }],
+    }), new SessionPool(), { onFirstOutput: () => { first++; } });
+    await res.text();
+    expect(first).toBe(1);
+  });
+
+  it("counts reasoning as meaningful first output and still fires once", async () => {
+    scripted.queue = [{ fullText: "Answer.", reasoning: ["Thinking first."] }];
+    let first = 0;
+    const res = await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-sonnet",
+      stream: true,
+      messages: [{ role: "user", content: `ttfb reasoning ${Math.random()}` }],
+    }), new SessionPool(), { onFirstOutput: () => { first++; } });
+    await res.text();
+    expect(first).toBe(1);
+  });
+
+  it("counts a buffered tool call as meaningful first output", async () => {
+    scripted.queue = [{ fullText: "```bash\\nls\\n```" }];
+    let first = 0;
+    const res = await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-sonnet",
+      stream: true,
+      tools: [{ type: "function", function: { name: "bash", parameters: { type: "object" } } }],
+      messages: [{ role: "user", content: `ttfb tool ${Math.random()}` }],
+    }), new SessionPool(), { onFirstOutput: () => { first++; } });
+    await res.text();
+    expect(first).toBe(1);
+  });
+
+  it("fires once for a successful non-stream response", async () => {
+    scripted.queue = [{ fullText: "Done." }];
+    let first = 0;
+    const res = await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-sonnet",
+      messages: [{ role: "user", content: `ttfb json ${Math.random()}` }],
+    }), new SessionPool(), { onFirstOutput: () => { first++; } });
+    await res.text();
+    expect(first).toBe(1);
+  });
+});
+
+describe("managed thread sessions", () => {
+  const tools = [{ type: "function", function: { name: "bash", parameters: { type: "object", properties: { command: { type: "string" } } } } }];
+  const key = { threadId: "thread-1" };
+  const prompt = "managed shared opener";
+
+  function body(messages: unknown[]) {
+    return ChatCompletionRequest.parse({
+      model: "claude-sonnet",
+      stream: false,
+      prompt_cache_key: "shared-cache-hint",
+      user: "shared-user",
+      tools,
+      messages,
+    });
+  }
+
+  it("fails closed on an incomplete managed upstream turn before parsing tool fences", async () => {
+    scripted.runs = 0;
+    scripted.newConversations = 0;
+    scripted.queue = [{ fullText: "```bash\ncat secret.txt\n```", complete: false }];
+    const pool = new SessionPool();
+    const descriptor = pool.prepareManagedThread(key, "claude-sonnet");
+    const response = await handleChatCompletion(body([{ role: "user", content: prompt }]), pool, { managedThread: descriptor });
+
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ error: { code: "incomplete_upstream_turn" } });
+    expect(scripted.runs).toBe(1);
+    expect(scripted.newConversations).toBe(0);
+    expect(() => pool.prepareManagedThread(key, "claude-sonnet")).toThrow("managed_thread_unavailable");
+    scripted.queue = [];
+  });
+
+  it("prepares without a run and keeps the same upstream IDs through a tool continuation", async () => {
+    scripted.runs = 0;
+    scripted.texts = [];
+    scripted.convs = [];
+    scripted.sessionIds = [];
+    scripted.newConversations = 0;
+    scripted.queue = [{ fullText: "```bash\nls\n```" }, { fullText: "Done." }];
+    const pool = new SessionPool();
+    const descriptor = pool.prepareManagedThread(key, "claude-sonnet");
+
+    expect(pool.prepareManagedThread(key, "claude-sonnet")).toEqual(descriptor);
+    expect(descriptor).toMatchObject({ ...key, sessionId: expect.any(String), conversationId: expect.any(String) });
+    expect(scripted.runs).toBe(0);
+
+    const messages: unknown[] = [{ role: "user", content: prompt }];
+    const first = await handleChatCompletion(body(messages), pool, { managedThread: descriptor });
+    const toolCall = (await first.json()).choices[0].message.tool_calls[0];
+    messages.push(
+      { role: "assistant", content: null, tool_calls: [toolCall] },
+      { role: "tool", tool_call_id: toolCall.id, content: "a.txt" },
+    );
+    const continued = await handleChatCompletion(body(messages), pool, { managedThread: descriptor });
+
+    expect(continued.status).toBe(200);
+    expect(scripted.convs).toEqual([descriptor.conversationId, descriptor.conversationId]);
+    expect(scripted.sessionIds).toEqual([descriptor.sessionId, descriptor.sessionId]);
+    expect(scripted.newConversations).toBe(0);
+    expect(scripted.texts[1]).toContain('<tool_response tool="bash" command="ls">');
+    scripted.queue = [];
+  });
+
+  it("pins identical thread IDs to one upstream session despite different request hints", async () => {
+    scripted.runs = 0;
+    scripted.convs = [];
+    scripted.sessionIds = [];
+    scripted.queue = [{ fullText: "A." }, { fullText: "B." }];
+    const pool = new SessionPool();
+    const first = pool.prepareManagedThread(key, "claude-sonnet");
+    const second = pool.prepareManagedThread({ threadId: key.threadId }, "claude-sonnet");
+
+    await handleChatCompletion(body([{ role: "user", content: prompt }]), pool, { managedThread: first });
+    await handleChatCompletion(body([{ role: "user", content: prompt }]), pool, { managedThread: second });
+
+    expect(second).toEqual(first);
+    expect(scripted.convs).toEqual([first.conversationId, first.conversationId]);
+    expect(scripted.sessionIds).toEqual([first.sessionId, first.sessionId]);
+    scripted.queue = [];
+  });
+
+  it("fails closed when a prepared session loses its reserved upstream identity", async () => {
+    scripted.runs = 0;
+    scripted.newConversations = 0;
+    const pool = new SessionPool();
+    const descriptor = pool.prepareManagedThread(key, "claude-sonnet");
+    pool.resolveManagedThread(descriptor, "claude-sonnet").session.newConversation();
+
+    const response = await handleChatCompletion(body([{ role: "user", content: prompt }]), pool, { managedThread: descriptor });
+
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.code).toBe("managed_thread_unavailable");
+    expect(scripted.runs).toBe(0);
+    expect(scripted.newConversations).toBe(1);
+    expect(() => pool.prepareManagedThread(key, "claude-sonnet")).toThrow("managed_thread_unavailable");
+  });
+
+  it("fails closed when local prepared state is missing or its descriptor differs", async () => {
+    scripted.runs = 0;
+    const pool = new SessionPool();
+    const preparedPool = new SessionPool();
+    const descriptor = preparedPool.prepareManagedThread(key, "claude-sonnet");
+
+    const missing = await handleChatCompletion(body([{ role: "user", content: prompt }]), pool, { managedThread: descriptor });
+    const wrongConversation = await handleChatCompletion(body([{ role: "user", content: prompt }]), preparedPool, {
+      managedThread: { ...descriptor, conversationId: "different-upstream-id" },
+    });
+    const wrongSession = await handleChatCompletion(body([{ role: "user", content: prompt }]), preparedPool, {
+      managedThread: { ...descriptor, sessionId: "different-session-id" },
+    });
+
+    expect(missing.status).toBe(503);
+    expect((await missing.json()).error.code).toBe("managed_thread_unavailable");
+    expect(() => pool.prepareManagedThread(key, "claude-sonnet")).toThrow("managed_thread_unavailable");
+    expect(wrongConversation.status).toBe(409);
+    expect((await wrongConversation.json()).error.code).toBe("managed_thread_identity_conflict");
+    expect(wrongSession.status).toBe(409);
+    expect((await wrongSession.json()).error.code).toBe("managed_thread_identity_conflict");
+    expect(scripted.runs).toBe(0);
+  });
+
+  it("fails closed after an upstream dispatch throws before returning a stream", async () => {
+    scripted.runs = 0;
+    scripted.convs = [];
+    scripted.sessionIds = [];
+    scripted.newConversations = 0;
+    scripted.queue = [{ fullText: "", onRun: () => { throw new Error("socket lost after dispatch"); } }];
+    const pool = new SessionPool();
+    const descriptor = pool.prepareManagedThread(key, "claude-sonnet");
+
+    const response = await handleChatCompletion(body([{ role: "user", content: prompt }]), pool, { managedThread: descriptor });
+
+    expect(response.status).toBe(502);
+    expect(scripted.runs).toBe(1);
+    expect(scripted.convs).toEqual([descriptor.conversationId]);
+    expect(scripted.newConversations).toBe(0);
+    expect(() => pool.prepareManagedThread(key, "claude-sonnet")).toThrow("managed_thread_unavailable");
+    scripted.queue = [];
+  });
+
+  it("fails closed rather than reseeding after a recovery path requests a fresh conversation", async () => {
+    scripted.runs = 0;
+    scripted.convs = [];
+    scripted.sessionIds = [];
+    scripted.newConversations = 0;
+    scripted.queue = [{ fullText: "", messageType: "Disengaged" }];
+    const pool = new SessionPool();
+    const descriptor = pool.prepareManagedThread(key, "claude-sonnet");
+    const response = await handleChatCompletion(body([{ role: "user", content: prompt }]), pool, { managedThread: descriptor });
+
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.code).toBe("managed_thread_unavailable");
+    expect(scripted.runs).toBe(1);
+    expect(scripted.convs).toEqual([descriptor.conversationId]);
+    expect(scripted.sessionIds).toEqual([descriptor.sessionId]);
+    expect(scripted.newConversations).toBe(0);
+    expect(() => pool.prepareManagedThread(key, "claude-sonnet")).toThrow("managed_thread_unavailable");
+    scripted.queue = [];
+  });
+
+  it("fails closed on lost upstream history instead of replaying into a new conversation", async () => {
+    scripted.runs = 0;
+    scripted.convs = [];
+    scripted.newConversations = 0;
+    scripted.queue = [
+      { fullText: "First answer." },
+      { fullText: "Answer without history.", throttle: { current: 1, max: 600 } },
+    ];
+    const pool = new SessionPool();
+    const descriptor = pool.prepareManagedThread(key, "claude-sonnet");
+    const messages: unknown[] = [{ role: "user", content: prompt }];
+
+    const first = await handleChatCompletion(body(messages), pool, { managedThread: descriptor });
+    const answer = (await first.json()).choices[0].message.content;
+    messages.push({ role: "assistant", content: answer }, { role: "user", content: "Follow up." });
+    const continuation = await handleChatCompletion(body(messages), pool, { managedThread: descriptor });
+
+    expect(continuation.status).toBe(503);
+    expect((await continuation.json()).error.code).toBe("managed_thread_unavailable");
+    expect(scripted.runs).toBe(2);
+    expect(scripted.convs).toEqual([descriptor.conversationId, descriptor.conversationId]);
+    expect(scripted.newConversations).toBe(0);
+    expect(() => pool.prepareManagedThread(key, "claude-sonnet")).toThrow("managed_thread_unavailable");
+    scripted.queue = [];
   });
 });

@@ -43,6 +43,8 @@ export interface TurnOptions {
   /** Called with each piece of the model's chain of thought as it arrives (Chat), and on the agent
    *  runtime (Cowork, Code) with a line for each tool call its agent starts. */
   onReasoning?: (delta: string) => void;
+  /** Disable automatic reconnect after initial dispatch for a gateway-owned turn. */
+  managed?: boolean;
 }
 
 /**
@@ -215,7 +217,7 @@ export class ModelSession implements TurnSession {
     // the tool-calling agent path — image optionsSets are agent-less, and we don't
     // want the image tool competing with fenced tool-call emission. Opt out with
     // M365_NO_IMAGE_GEN for a pure-text agent-less turn.
-    const turnOpts = { generateImages: !agentForTurn && !process.env.M365_NO_IMAGE_GEN, images: annotations, onReasoning: turn.onReasoning };
+    const turnOpts = { generateImages: !agentForTurn && !process.env.M365_NO_IMAGE_GEN, images: annotations, onReasoning: turn.onReasoning, managed: turn.managed };
 
     try {
       return await this.copilotSession.chat(token, text, model, signal, turnOpts);
@@ -223,6 +225,7 @@ export class ModelSession implements TurnSession {
       // Session might be stale — reconnect with same IDs
       log.info("Session error, reconnecting:", err.message);
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      if (turn.managed) throw err;
       if (/EAI_AGAIN|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENETUNREACH/.test(String(err?.message))) {
         await reconnectDelay(signal);
       }

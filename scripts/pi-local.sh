@@ -6,7 +6,6 @@
 #   pnpm run pi                    # interactive, default model m365-copilot
 #   PORT=24034 pnpm run pi         # point at a proxy on a different port
 #   MODEL=quick pnpm run pi        # different default model
-#   M365_PI_PROXY_KEY=<key> pnpm run pi # managed gateway caller key (persisted to no Pi config)
 #   pnpm run pi -- -p "write hi"   # pass a prompt / extra pi flags through
 #
 # Start managed workers and gateway first: pnpm profiles start all.
@@ -50,24 +49,7 @@ if [[ -n "$MANAGED_CONFIG" ]]; then
 fi
 
 if [[ -n "$MANAGED_DEFAULT_PROFILE" ]]; then
-  # Keep the caller credential in process memory only; Pi's models.json stores
-  # its environment-variable reference, never the key itself.
-  M365_PI_PROXY_KEY="$(ROOT="$ROOT" node --input-type=module -e '
-import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
-import { parseEnv } from "node:util";
-const root = process.env.ROOT;
-const envFile = resolve(root, ".env");
-const dotenv = existsSync(envFile) ? parseEnv(readFileSync(envFile, "utf8")) : {};
-const env = { ...dotenv, ...process.env };
-const direct = (env.M365_PI_PROXY_KEY || env.M365_PROXY_KEY || "").trim();
-if (direct) process.stdout.write(direct);
-else {
-  const file = (env.M365_PI_PROXY_KEY_FILE || env.M365_PROXY_KEY_FILE || "").trim();
-  if (file) process.stdout.write(readFileSync(isAbsolute(file) ? file : resolve(root, file), "utf8").trim());
-}
-')"
-  M365_PROXY_KEY="$M365_PI_PROXY_KEY" M365_PI_AGENT_DIR="$PIHOME/.pi/agent" pnpm --dir "$ROOT" profiles sync --pi-only
+  M365_PI_AGENT_DIR="$PIHOME/.pi/agent" pnpm --dir "$ROOT" profiles sync --pi-only
   MODEL=${MODEL:-$(DEFAULT_PROFILE="$MANAGED_DEFAULT_PROFILE" PI_AGENT_DIR="$PIHOME/.pi/agent" node --input-type=module -e '
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -114,8 +96,4 @@ if ! curl -s --max-time 3 "http://localhost:${PORT}/health" >/dev/null 2>&1; the
 fi
 
 echo "[pi-local] proxy=$BASE  model=$MODEL  home=$PIHOME"
-exec env HOME="$PIHOME" PI_OFFLINE=1 pi --provider m365 --model "$MODEL" "$@"
-if [[ -n "$MANAGED_DEFAULT_PROFILE" ]]; then
-  exec env HOME="$PIHOME" PI_CODING_AGENT_DIR="$PIHOME/.pi/agent" PI_OFFLINE=1 M365_PROXY_KEY="$M365_PI_PROXY_KEY" pi --provider m365 --model "$MODEL" "$@"
-fi
 exec env HOME="$PIHOME" PI_CODING_AGENT_DIR="$PIHOME/.pi/agent" PI_OFFLINE=1 pi --provider m365 --model "$MODEL" "$@"

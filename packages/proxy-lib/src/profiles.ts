@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
  * Account profiles: one M365 identity (credentials + MSAL cache + optional
@@ -23,10 +23,32 @@ export interface ProfileConfig {
    *  M365_FRAMING_VARIANT. Values win over `.env` because they are set on the
    *  child process before Node loads the env file. */
   env?: Record<string, string>;
-  /** Optional allow-list for catalog sync; absent means "every model the
-   *  proxy advertises". */
+  /** Deprecated configuration metadata; never restricts execution or discovery. */
   models?: string[];
   notes?: string;
+}
+
+export type ProfileRoutingMode = "fixed" | "auto";
+
+/** Resolve the managed gateway routing mode in runtime-env > registry > default order. */
+export function resolveProfileRoutingMode(
+  envMode: string | undefined,
+  registryMode: ProfileRoutingMode | undefined,
+): ProfileRoutingMode {
+  if (envMode !== undefined) {
+    if (envMode !== "fixed" && envMode !== "auto") {
+      throw new Error('M365_ROUTING_MODE must be "fixed" or "auto"');
+    }
+    return envMode;
+  }
+  return registryMode ?? "auto";
+}
+
+export interface ProfileRoutingConfig {
+  /** Account selection for new requests at the managed gateway. */
+  mode: ProfileRoutingMode;
+  /** TCP port the managed gateway listens on; must not match a worker port. */
+  port: number;
 }
 
 export interface ProfileRegistry {
@@ -37,6 +59,9 @@ export interface ProfileRegistry {
    *  "ato") keep being the one scripts/docs target, by updating this one
    *  value instead of hardcoding the name anywhere in code. */
   defaultProfile?: string;
+  /** Optional managed multi-profile gateway configuration. Omitted preserves
+   *  legacy direct-profile startup and routing behavior. */
+  routing?: ProfileRoutingConfig;
   profiles: Record<string, ProfileConfig>;
 }
 
@@ -77,14 +102,159 @@ export function profilesFilePath(file?: string): string {
 
 /** Load the registry. A missing file is an empty registry so the proxy still
  *  serves bare model IDs when profiles were never configured. */
+const PROFILE_NAME = /^[A-Za-z0-9._-]+$/;
+
+function isPathWithin(parent: string, child: string): boolean {
+  const fromParent = relative(parent, child);
+  return fromParent === "" || (fromParent !== ".." && !fromParent.startsWith(`..${sep}`) && !isAbsolute(fromParent));
+}
+
+/** Resolve symlinks in existing path components while preserving missing suffixes. */
+function canonicalDataDir(path: string): string {
+  let candidate = resolve(path);
+  const suffix: string[] = [];
+  for (;;) {
+    try {
+      const real = realpathSync.native(candidate);
+      return resolve(real, ...suffix.reverse());
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
+      const parent = dirname(candidate);
+      if (parent === candidate) throw err;
+      suffix.push(basename(candidate));
+      candidate = parent;
+    }
+  }
+}
+
+/**
+ * Reject account data directories that alias or contain one another. Callers
+ * pass the launcher's fully resolved paths so defaults and path expansion use
+ * exactly the same convention as worker startup; existing symlinks are
+ * canonicalized here before comparing path components.
+ */
+export function validateNonOverlappingDataDirs(resolvedDataDirs: Record<string, string>): void {
+  const canonical = Object.entries(resolvedDataDirs).map(([name, path]) => {
+    if (!isAbsolute(path)) throw new Error(`profile "${name}" dataDir must be an absolute resolved path`);
+    return [name, canonicalDataDir(path)] as const;
+  });
+
+  for (let i = 0; i < canonical.length; i++) {
+    const [name, path] = canonical[i];
+    for (let j = i + 1; j < canonical.length; j++) {
+      const [otherName, otherPath] = canonical[j];
+      if (isPathWithin(path, otherPath) || isPathWithin(otherPath, path)) {
+        throw new Error(`profile data dirs overlap: "${name}" (${path}) and "${otherName}" (${otherPath})`);
+      }
+    }
+  }
+}
+
+function validateProfileRegistry(raw: unknown, path: string): ProfileRegistry {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`${path}: expected an object with a "profiles" map`);
+  }
+  const registry = raw as Partial<ProfileRegistry>;
+  if (!registry.profiles || typeof registry.profiles !== "object" || Array.isArray(registry.profiles)) {
+    throw new Error(`${path}: expected an object with a "profiles" map`);
+  }
+
+  let routing: ProfileRoutingConfig | undefined;
+  if (registry.routing !== undefined) {
+    if (!registry.routing || typeof registry.routing !== "object" || Array.isArray(registry.routing)) {
+      throw new Error(`${path}: "routing" must be an object`);
+    }
+    const value = registry.routing as Partial<ProfileRoutingConfig>;
+    const unknownKeys = Object.keys(value).filter((key) => key !== "mode" && key !== "port");
+    if (unknownKeys.length) {
+      throw new Error(`${path}: unknown routing property "${unknownKeys[0]}"`);
+    }
+    const mode = value.mode === undefined ? "auto" : value.mode;
+    if (mode !== "fixed" && mode !== "auto") {
+      throw new Error(`${path}: routing mode must be "fixed" or "auto"`);
+    }
+    if (!Number.isInteger(value.port) || (value.port as number) < 1 || (value.port as number) > 65535) {
+      throw new Error(`${path}: routing has invalid port ${String(value.port)}`);
+    }
+    routing = { mode, port: value.port as number };
+  }
+
+  const ports = new Map<number, string>();
+  for (const [name, value] of Object.entries(registry.profiles)) {
+    if (!PROFILE_NAME.test(name)) {
+      throw new Error(`${path}: invalid profile name "${name}" (use letters, digits, dot, dash, underscore)`);
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error(`${path}: profile "${name}" must be an object`);
+    }
+    const profile = value as ProfileConfig;
+    if (!Number.isInteger(profile.port) || profile.port < 1 || profile.port > 65535) {
+      throw new Error(`${path}: profile "${name}" has invalid port ${String(profile.port)}`);
+    }
+    const owner = ports.get(profile.port);
+    if (owner) {
+      throw new Error(`${path}: profiles "${owner}" and "${name}" both use port ${profile.port}`);
+    }
+    ports.set(profile.port, name);
+    if (profile.models !== undefined && (
+      !Array.isArray(profile.models) ||
+      profile.models.some((model) => typeof model !== "string")
+    )) {
+      throw new Error(`${path}: profile "${name}" models must be an array of strings`);
+    }
+
+    if (profile.dataDir !== undefined && typeof profile.dataDir !== "string") {
+      throw new Error(`${path}: profile "${name}" dataDir must be a string`);
+    }
+    if (profile.env !== undefined && (
+      !profile.env ||
+      typeof profile.env !== "object" ||
+      Array.isArray(profile.env) ||
+      Object.values(profile.env).some((v) => typeof v !== "string")
+    )) {
+      throw new Error(`${path}: profile "${name}" env values must be strings`);
+    }
+  }
+
+
+  if (routing) {
+    const owner = ports.get(routing.port);
+    if (owner) {
+      throw new Error(`${path}: routing gateway and profile "${owner}" both use port ${routing.port}`);
+    }
+    const resolvedDataDirs = Object.fromEntries(
+      Object.entries(registry.profiles).map(([name, profile]) => [
+        name,
+        resolveDataDir(profile.dataDir ?? `~/.config/opencode-m365/profiles/${name}`),
+      ]),
+    );
+    try {
+      validateNonOverlappingDataDirs(resolvedDataDirs);
+    } catch (err) {
+      throw new Error(`${path}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  if (registry.defaultProfile !== undefined) {
+    if (typeof registry.defaultProfile !== "string" || !registry.profiles[registry.defaultProfile]) {
+      throw new Error(`${path}: "defaultProfile": "${String(registry.defaultProfile)}" does not match any registered profile`);
+    }
+  }
+
+  return { ...registry, ...(routing ? { routing } : {}) } as ProfileRegistry;
+}
+
 export function loadProfileRegistry(file?: string): ProfileRegistry {
   const path = profilesFilePath(file);
   if (!existsSync(path)) return { profiles: {} };
-  const raw = JSON.parse(readFileSync(path, "utf8")) as ProfileRegistry;
-  if (!raw || typeof raw !== "object" || typeof raw.profiles !== "object" || raw.profiles === null) {
-    throw new Error(`${path}: expected an object with a "profiles" map`);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+  } catch (err) {
+    throw new Error(`${path}: invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
   }
-  return raw;
+  return validateProfileRegistry(raw, path);
 }
 
 /** Profile names, local profile included even if it isn't in the file. */

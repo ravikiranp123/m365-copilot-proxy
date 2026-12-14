@@ -1,111 +1,90 @@
-import { ChatCompletionRequest, RequestBodyError, handleChatCompletion, readRequestJson } from "@m365-copilot/proxy-lib";
+import { ChatCompletionRequest, RequestBodyError, handleChatCompletion, readRequestJson, type ParsedChatCompletionRequest } from "@m365-copilot/proxy-lib";
 import { pool } from "../../../server-pool";
 import { resolveModelRoute } from "../../../lib/route-target";
+import { managedRuntime } from "../../../lib/managed-runtime";
+import { handleManagedGatewayChat } from "../../../lib/managed-chat";
+import { profileEvents } from "../../../server-profile-state";
 
 export default defineEventHandler(async (event) => {
   const req = event.node.req;
+  const requestId = crypto.randomUUID();
+  const requestStartedAt = Date.now();
 
-  // Keep the raw parsed body for forwarding: the zod schema strips keys it
-  // doesn't know, and a profile's own proxy should see the request the client
-  // sent. readRequestJson consumes the stream once, so reuse this object rather
-  // than re-reading req.
   let raw: unknown;
-  let body: ReturnType<typeof ChatCompletionRequest.parse>;
+  let body: ParsedChatCompletionRequest;
   try {
     raw = await readRequestJson(req, req.headers["content-length"]);
     body = ChatCompletionRequest.parse(raw);
-  } catch (err: any) {
-    // The cors.ts middleware has already set the CORS headers; h3 keeps them on a returned Response.
-    // After a 413 or 408 the client may still be sending, so the connection closes.
-    const status = err instanceof RequestBodyError ? err.status : 400;
-    return new Response(
-      JSON.stringify({ error: { message: err.message, type: "invalid_request_error" } }),
-      { status, headers: { "Content-Type": "application/json", ...(status > 400 && { Connection: "close" }) } },
-    );
+  } catch (error) {
+    const status = error instanceof RequestBodyError ? error.status : 400;
+    return Response.json({ error: { message: error instanceof Error ? error.message : "Invalid request", type: "invalid_request_error" } }, {
+      status,
+      headers: status > 400 ? { Connection: "close" } : undefined,
+    });
   }
 
-  // Propagate client disconnects as an AbortSignal so a long M365 turn gets
-  // cancelled (Stop frame) instead of running on after the caller gave up.
-  // Only abort on a *premature* close — guard with the response "finish" event
-  // so a normal keep-alive socket close after a completed response is ignored.
-  const ac = new AbortController();
-  const res = event.node?.res;
-  if (res) {
-    let finished = false;
-    res.once("finish", () => { finished = true; });
-    const maybeAbort = () => { if (!finished && !res.writableEnded) ac.abort(); };
-    req.once("close", maybeAbort);
-    res.once("close", maybeAbort);
+  // Only a premature downstream close cancels the upstream turn.
+  const controller = new AbortController();
+  const res = event.node.res;
+  let finished = false;
+  res.once("finish", () => { finished = true; });
+  const abortIfDisconnected = () => { if (!finished && !res.writableEnded) controller.abort(); };
+  req.once("aborted", abortIfDisconnected);
+  res.once("close", abortIfDisconnected);
+
+  const runtime = managedRuntime();
+  if (runtime.role === "gateway") {
+    return handleManagedGatewayChat({
+      threadIdHeader: getRequestHeader(event, "x-m365-thread-id") ?? null,
+      raw, body, runtime, signal: controller.signal,
+      observation: {
+        requestId, startedAt: requestStartedAt,
+        onFirstOutput: () => profileEvents.record({ type: "first_output", at: Date.now(), requestId }),
+      },
+    });
   }
 
   let route: ReturnType<typeof resolveModelRoute>;
   try {
-    route = resolveModelRoute(body.model);
-  } catch (err: any) {
-    return new Response(
-      JSON.stringify({
-        error: { message: `Profile registry is unreadable: ${err.message}`, type: "invalid_request_error" },
-      }),
-      { status: 500, headers: { "Content-Type": "application/json" } },
-    );
+    if (runtime.role === "worker") {
+      route = { kind: "local", model: body.model };
+    } else {
+      route = resolveModelRoute(body.model);
+    }
+  } catch (error) {
+    return Response.json({ error: { message: `Profile registry is unreadable: ${error instanceof Error ? error.message : String(error)}`, type: "invalid_request_error" } }, { status: 500 });
   }
 
   if (route.kind === "unknown-profile") {
-    return new Response(
-      JSON.stringify({
-        error: {
-          message: `Unknown profile "${route.profile}". Known profiles: ${route.known.join(", ") || "(none)"}. Add it with \`pnpm profiles add ${route.profile}\`.`,
-          type: "invalid_request_error",
-        },
-      }),
-      { status: 400, headers: { "Content-Type": "application/json" } },
-    );
+    return Response.json({ error: { message: `Unknown profile \"${route.profile}\". Known profiles: ${route.known.join(", ") || "(none)"}. Add it with pnpm profiles add ${route.profile}.`, type: "invalid_request_error" } }, { status: 400 });
   }
-
   if (route.kind === "forward") {
-    // One base URL serves every account: hand the request to the proxy that
-    // owns this profile's credentials, with the prefix stripped.
-    const url = `http://127.0.0.1:${route.port}/v1/chat/completions`;
-    const requestHeaders: Record<string, string> = { "Content-Type": "application/json" };
-    // The proxy is unauthenticated today, but forward a caller's bearer token
-    // if one is ever added in front of it.
-    const authorization = req.headers.authorization;
-    if (authorization) requestHeaders.Authorization = authorization;
-
-    let upstream: Response;
     try {
-      upstream = await fetch(url, {
-        method: "POST",
-        headers: requestHeaders,
+      const upstream = await fetch(`http://127.0.0.1:${route.port}/v1/chat/completions`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...(raw as object), model: route.model }),
-        signal: ac.signal,
+        signal: controller.signal, redirect: "error",
       });
-    } catch (err: any) {
-      return new Response(
-        JSON.stringify({
-          error: {
-            message: `Profile "${route.profile}" is not reachable on port ${route.port} (${err.message}). Start it with \`pnpm profiles start ${route.profile}\`.`,
-            type: "m365_profile_unreachable",
-          },
-        }),
-        { status: 502, headers: { "Content-Type": "application/json" } },
-      );
+      const headers = new Headers();
+      const contentType = upstream.headers.get("content-type");
+      if (contentType) headers.set("Content-Type", contentType);
+      const retryAfter = upstream.headers.get("retry-after");
+      if (retryAfter) headers.set("Retry-After", retryAfter);
+      headers.set("X-M365-Profile", route.profile);
+      return new Response(upstream.body, { status: upstream.status, headers });
+    } catch (error) {
+      return Response.json({ error: { message: `Profile \"${route.profile}\" is not reachable on port ${route.port} (${error instanceof Error ? error.message : String(error)}). Start it with pnpm profiles start ${route.profile}.`, type: "m365_profile_unreachable" } }, { status: 502 });
     }
-
-    // Stream through untouched: SSE chunks, status, and content type are the
-    // upstream proxy's, so a harness sees exactly what it would have seen had
-    // it called that port directly.
-    const headers = new Headers();
-    const contentType = upstream.headers.get("content-type");
-    if (contentType) headers.set("Content-Type", contentType);
-    headers.set("X-M365-Profile", route.profile);
-    return new Response(upstream.body, { status: upstream.status, headers });
   }
 
-  // handleChatCompletion returns a Web Response (JSON or an SSE ReadableStream
-  // when stream:true). Returning it directly lets h3 forward it untouched.
+  const managedWorker = event.context.managedWorker as { threadId?: string; sessionId?: string; conversationId?: string } | undefined;
   return handleChatCompletion({ ...body, model: route.model }, pool, {
-    signal: ac.signal,
-    userAgent: req.headers["user-agent"],
+    signal: controller.signal, userAgent: req.headers["user-agent"],
+    ...(runtime.role === "worker" && managedWorker?.threadId && managedWorker.sessionId && managedWorker.conversationId
+      ? { managedThread: { threadId: managedWorker.threadId, sessionId: managedWorker.sessionId, conversationId: managedWorker.conversationId } }
+      : {}),
+    onFirstOutput: runtime.role === "worker"
+      ? () => profileEvents.record({ type: "first_output", at: Date.now(), requestId })
+      : undefined,
   });
 });

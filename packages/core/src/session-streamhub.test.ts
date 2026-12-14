@@ -137,6 +137,9 @@ describe("CopilotSession over StreamHub", () => {
     expect(first.items[1].chatStreamRequest.isStartOfSession).toBe(true);
     expect(second.items[1].chatStreamRequest.isStartOfSession).toBe(false);
     expect(second.items[1].chatStreamRequest.conversationId).toBe(first.items[1].chatStreamRequest.conversationId);
+    const firstSessionId = new URL(first.ws.url).searchParams.get("X-SessionId");
+    expect(firstSessionId).toBeTruthy();
+    expect(new URL(second.ws.url).searchParams.get("X-SessionId")).toBe(firstSessionId);
     expect(second.stream.fullText).toBe("two");
   });
 
@@ -207,6 +210,91 @@ describe("CopilotSession over StreamHub", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("sends StreamHub stop for an aborted in-flight turn and closes after the fallback", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fake.state.script = [
+        restate("m1"),
+        part({ w: "partial" }),
+        // Deliberately no request_end: cancellation owns termination.
+      ];
+      const ac = new AbortController();
+      const stream = await new CopilotSession().chat(TOKEN, "hi", "gpt-6.1-sol", ac.signal);
+      await vi.advanceTimersByTimeAsync(20);
+      const ws = fake.state.sockets[fake.state.sockets.length - 1];
+      ac.abort();
+      await vi.advanceTimersByTimeAsync(1);
+
+      const stop = ws.sent.find((f: any) => f.item?.type === "stop")?.item;
+      expect(stop).toMatchObject({
+        type: "stop",
+        reason: "ClientRequested",
+      });
+      expect(stop.topicId).toMatch(/^\/conversations\//);
+      expect(typeof stop.turnId).toBe("string");
+      expect(ws.readyState).toBe(1);
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(ws.readyState).toBe(3);
+      // An abort cannot invent completion text beyond what arrived.
+      expect(stream.fullText).toBe("partial");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles once when StreamHub disconnects after partial output", async () => {
+    fake.state.script = [
+      restate("m1"),
+      part({ w: "partial" }),
+    ];
+    const session = new CopilotSession();
+    const stream = await session.chat(TOKEN, "hi", "gpt-6.1-sol");
+    const ws = fake.state.sockets[fake.state.sockets.length - 1];
+
+    // Let the scripted partial frames arrive, then emulate an upstream close
+    // with no request_end. The current transport treats close as turn end.
+    await new Promise((r) => setTimeout(r, 20));
+    ws.close();
+
+    const chunks: string[] = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    expect(chunks.join("")).toBe("partial");
+    expect(stream.fullText).toBe("partial");
+    expect(ws.readyState).toBe(3);
+
+    // A duplicate close is ignored by FakeWs and cannot settle twice.
+    ws.close();
+    expect(stream.fullText).toBe("partial");
+  });
+
+  it("rejects a managed StreamHub turn closed before request_end", async () => {
+    fake.state.script = [
+      restate("m1"),
+      part({ w: "from prior turn" }, "prior-turn-id"),
+    ];
+    const session = new CopilotSession();
+    const stream = await session.chat(TOKEN, "hi", "gpt-6.1-sol", undefined, { managed: true });
+    const ws = fake.state.sockets[fake.state.sockets.length - 1];
+    expect(session.turnCount).toBe(1);
+    const request = ws.sent.find((frame: any) => frame.item?.type === "chat_request");
+    const requestId = request.item.chatStreamRequest.requestId;
+    for (const frame of [restate("m1", requestId), part({ w: "partial" }, requestId)]) {
+      ws.emit("message", Buffer.from(JSON.stringify(frame) + "\x1e"));
+    }
+    ws.close();
+
+    const chunks: string[] = [];
+    const read = async () => {
+      for await (const chunk of stream) chunks.push(chunk);
+    };
+    await expect(read()).rejects.toMatchObject({ name: "IncompleteUpstreamTurnError" });
+    expect(chunks).toEqual([]);
+    expect(stream.fullText).toBe("");
+    expect(stream.hasContent).toBe(false);
+    expect(stream.complete).toBe(false);
   });
 
   it("bases cursor restarts on the adaptive card text rather than m.text (#134 Cause 1)", async () => {

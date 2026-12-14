@@ -161,6 +161,7 @@ const MODEL_TONES: Record<string, string> = {
   // "the GPT-6 reasoning model", as they do in the web client itself.
   "gpt-6.2-sol": "Gpt_62_Sol_Reasoning",
   "gpt-6.2-astra": "Gpt_62_Astra_Reasoning",
+  "gpt-6.3-astra": "Gpt_63_Astra_Reasoning",
 
   // GPT-6 Astra, a usage-billed (Copilot credits) model. Gated like
   // `Gpt_6_Reasoning`: the BotConnection apology on the included scenario,
@@ -765,4 +766,6 @@ export interface CopilotStream {
   /** The model's chain of thought this turn (`ChainOfThoughtSummary` messages,
    *  joined by blank lines); empty when the model sent none. */
   reasoning?: string;
+  /** True when the upstream delivered an authoritative end-of-turn frame. */
+  complete?: boolean;
 }

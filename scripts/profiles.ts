@@ -17,11 +17,14 @@
  *   pnpm profiles sync
  *   pnpm profiles env h2564
  */
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import {
+  chmodSync,
   closeSync,
   copyFileSync,
   existsSync,
+  fchmodSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -30,6 +33,8 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseEnv } from "node:util";
 import YAML from "yaml";
 
 import {
@@ -38,13 +43,20 @@ import {
   profilesFilePath,
   resolveDataDir,
   resolveDefaultKeyword,
+  resolveProfileRoutingMode,
+  validateNonOverlappingDataDirs,
   type ProfileConfig,
   type ProfileRegistry,
+  type ProfileRoutingMode,
 } from "../packages/proxy-lib/src/profiles.js";
 
 const ROOT = process.cwd();
 const PROXY_ENTRY = join(ROOT, "packages/proxy/bin/m365-proxy.mjs");
 const BUILT_ENTRY = join(ROOT, "packages/proxy/.output/server/index.mjs");
+const GATEWAY_DATA_DIR = resolveDataDir("~/.config/opencode-m365-gateway");
+const PROFILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const CHAT_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const RESERVED_PROFILE_NAMES = new Set(["all", "gateway"]);
 
 type Args = { _: string[]; flags: Record<string, string | boolean | string[]> };
 
@@ -181,13 +193,20 @@ function findPidOnPort(port: number): number | undefined {
   }
 }
 
+function persistPid(pidPath: string, pid: number): void {
+  securePrivateDirectory(dirname(pidPath));
+  writeFileSync(pidPath, String(pid), { mode: 0o600 });
+  chmodSync(pidPath, 0o600);
+}
+
 function effectivePid(name: string, profile: ProfileConfig): number | undefined {
-  const pid = readPid(pidFile(name, profile));
+  const path = pidFile(name, profile);
+  const pid = readPid(path);
   if (alive(pid)) return pid;
   const found = findPidOnPort(profile.port);
   if (found) {
     try {
-      writeFileSync(pidFile(name, profile), String(found));
+      persistPid(path, found);
     } catch {
       /* best effort */
     }
@@ -204,6 +223,23 @@ async function healthy(port: number, timeoutMs = 1200): Promise<boolean> {
   }
 }
 
+function effectiveGatewayPid(
+  port: number,
+  pidPath = join(GATEWAY_DATA_DIR, "gateway.pid"),
+): number | undefined {
+  const pid = readPid(pidPath);
+  if (alive(pid)) return pid;
+  const found = findPidOnPort(port);
+  if (found) {
+    try {
+      persistPid(pidPath, found);
+    } catch {
+      /* best effort */
+    }
+  }
+  return found;
+}
+
 function hasSecrets(dir: string): boolean {
   return existsSync(join(dir, "secrets.json"));
 }
@@ -216,7 +252,7 @@ function nextPort(registry: ProfileRegistry): number {
 }
 
 function validName(name: string): boolean {
-  return /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name);
+  return PROFILE_NAME.test(name) && !RESERVED_PROFILE_NAMES.has(name);
 }
 
 type ProfileState = {
@@ -338,7 +374,6 @@ function cmdAdd(args: Args): void {
     port,
     dataDir,
     ...(Object.keys(env).length ? { env } : {}),
-    ...(flagAll(args, "model").length ? { models: flagAll(args, "model") } : {}),
     ...(flag(args, "notes") ? { notes: flag(args, "notes") } : {}),
   };
   writeRegistry(registry);
@@ -378,6 +413,330 @@ function cmdRm(args: Args): void {
   }
 }
 
+export interface ManagedProcessSpec {
+  name: string;
+  role: "gateway" | "worker";
+  port: number;
+  pidPath: string;
+  logPath: string;
+  env: Record<string, string>;
+}
+
+export interface ManagedProcessStart {
+  name: string;
+  pid: number;
+  port: number;
+  pidPath: string;
+  child: ChildProcess;
+  exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+}
+
+export interface ManagedStartResult {
+  started: ManagedProcessStart[];
+  failures: string[];
+}
+
+export function validateManagedTopology(
+  registry: ProfileRegistry,
+  gatewayDir = GATEWAY_DATA_DIR,
+): void {
+  if (!registry.routing) throw new Error("managed profile topology requires routing.port");
+  if (registry.routing.mode !== "fixed" && registry.routing.mode !== "auto") {
+    throw new Error('routing mode must be "fixed" or "auto"');
+  }
+  if (Object.keys(registry.profiles).length === 0) throw new Error("managed profile topology requires at least one worker");
+  if (!Number.isInteger(registry.routing.port) || registry.routing.port < 1 || registry.routing.port > 65535) {
+    throw new Error("routing gateway has an invalid port");
+  }
+  const ports = new Map<number, string>();
+  for (const [name, profile] of Object.entries(registry.profiles)) {
+    if (!PROFILE_NAME.test(name) || RESERVED_PROFILE_NAMES.has(name) || name.trim() !== name) {
+      throw new Error(`invalid or reserved profile name ${JSON.stringify(name)}`);
+    }
+    if (!Number.isInteger(profile.port) || profile.port < 1 || profile.port > 65535) {
+      throw new Error(`profile "${name}" has an invalid port`);
+    }
+    const owner = ports.get(profile.port);
+    if (owner) throw new Error(`profiles "${owner}" and "${name}" share port ${profile.port}`);
+    ports.set(profile.port, name);
+  }
+  const gatewayOwner = ports.get(registry.routing.port);
+  if (gatewayOwner) throw new Error(`gateway and profile "${gatewayOwner}" share port ${registry.routing.port}`);
+  const directories = Object.fromEntries([
+    ...Object.entries(registry.profiles).map(([name, profile]) => [name, dataDirOf(name, profile)] as const),
+    ["gateway", resolve(gatewayDir)] as const,
+  ]);
+  validateNonOverlappingDataDirs(directories);
+}
+
+function securePrivateDirectory(path: string): void {
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  chmodSync(path, 0o700);
+}
+
+const ACCOUNT_PRIVATE_ENV = [
+  "M365_AGENT_ID",
+  "M365_AUTH_MODE",
+  "M365_BROWSER_PROFILE",
+  "M365_CACHE_FILE",
+  "M365_EDGE_USER_DATA",
+  "M365_EMAIL",
+  "M365_PASSWORD",
+  "M365_MFA_SECRET",
+  "M365_OAUTH_TOKEN",
+  "M365_PROFILE",
+  "M365_SECRETS_FILE",
+  "M365_TRANSPORT",
+  "M365_CLIENT_SECRET",
+  "M365_ACCESS_TOKEN",
+  "M365_REFRESH_TOKEN",
+  "M365_API_KEY",
+] as const;
+const SENSITIVE_ENV_NAME = /(?:^|_)(?:TOKENS?|PASSWORD|PASSWD|SECRETS?|KEYS?|API_KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?)(?:_|$)/i;
+let projectDotenv: Record<string, string> | undefined;
+
+function projectDotenvEnv(): Record<string, string> {
+  if (projectDotenv) return projectDotenv;
+  const path = join(ROOT, ".env");
+  const parsed = existsSync(path) ? parseEnv(readFileSync(path, "utf8")) : {};
+  const values: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value === "string") values[key] = value;
+  }
+  projectDotenv = values;
+  return values;
+}
+
+function managedBaseEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(projectDotenvEnv())) {
+    if (!SENSITIVE_ENV_NAME.test(key)) {
+      env[key] = value;
+    }
+  }
+  for (const [key, value] of Object.entries(process.env)) {
+    if (
+      typeof value === "string" &&
+      !SENSITIVE_ENV_NAME.test(key)
+    ) env[key] = value;
+  }
+  return env;
+}
+
+function buildWorkerEnv(
+  name: string,
+  profile: ProfileConfig,
+  registryFile: string,
+): Record<string, string> {
+  const dir = dataDirOf(name, profile);
+  const env = managedBaseEnv();
+  for (const key of ACCOUNT_PRIVATE_ENV) env[key] = "";
+  Object.assign(env, profile.env ?? {});
+  for (const key of Object.keys(env)) {
+    if (SENSITIVE_ENV_NAME.test(key)) env[key] = "";
+  }
+  for (const key of ACCOUNT_PRIVATE_ENV) {
+    if (key !== "M365_AGENT_ID") env[key] = "";
+  }
+  env.PORT = String(profile.port);
+  env.NITRO_PORT = String(profile.port);
+  env.HOST = "127.0.0.1";
+  env.NITRO_HOST = "127.0.0.1";
+  env.M365_ROLE = "worker";
+  env.M365_PROFILES_FILE = registryFile;
+  env.M365_PROFILE = name;
+  env.M365_AVOID_THROTTLING ??= "1";
+  env.M365_BACKENDS = "chat";
+  env.M365_TRANSPORT = "streamhub";
+  // Extra history must be explicitly scoped to this Microsoft account.
+  env.M365_BUDGET_LOGS = profile.env?.M365_BUDGET_LOGS ?? "";
+  env.M365_LOG_FILE = debugLogFile(name, profile);
+  env.M365_FRAME_DIR = join(dir, "frames");
+  env.M365_SECRETS_FILE = join(dir, "secrets.json");
+  env.M365_CACHE_FILE = join(dir, "msal-cache.json");
+  env.M365_BROWSER_PROFILE = join(dir, "browser-profile");
+  delete env.M365_ROUTING_MODE;
+  return env;
+}
+
+function buildGatewayEnv(
+  registryFile: string,
+  port: number,
+  routingMode: ProfileRoutingMode,
+  gatewayDir: string,
+): Record<string, string> {
+  const env = managedBaseEnv();
+  for (const key of ACCOUNT_PRIVATE_ENV) env[key] = "";
+  env.PORT = String(port);
+  env.NITRO_PORT = String(port);
+  env.M365_ROLE = "gateway";
+  env.M365_PROFILES_FILE = registryFile;
+  env.M365_ROUTING_MODE = resolveProfileRoutingMode(env.M365_ROUTING_MODE, routingMode);
+  env.M365_BACKENDS = "chat";
+  env.M365_LOG_FILE = join(gatewayDir, "debug.log");
+  env.M365_FRAME_DIR = join(gatewayDir, "frames");
+  env.M365_AVOID_THROTTLING ??= "1";
+  env.HOST = "127.0.0.1";
+  env.NITRO_HOST = "127.0.0.1";
+  return env;
+}
+
+export function buildManagedProcessSpecs(
+  registry: ProfileRegistry,
+  registryFile: string,
+  names: string[],
+  includeGateway: boolean,
+  gatewayDir = GATEWAY_DATA_DIR,
+): ManagedProcessSpec[] {
+  validateManagedTopology(registry, gatewayDir);
+  const resolvedNames = names.map((name) => resolveDefaultKeyword(name, registry));
+  if (new Set(resolvedNames).size !== resolvedNames.length) throw new Error("managed process list contains duplicate profiles");
+  const unknown = resolvedNames.find((name) => !Object.hasOwn(registry.profiles, name));
+  if (unknown) throw new Error(`unknown profile ${JSON.stringify(unknown)}`);
+  const registryPath = resolve(registryFile);
+  const specs: ManagedProcessSpec[] = [];
+  for (const name of resolvedNames) {
+    const profile = registry.profiles[name]!;
+    specs.push({
+      name,
+      role: "worker",
+      port: profile.port,
+      pidPath: pidFile(name, profile),
+      logPath: logFile(name, profile),
+      env: buildWorkerEnv(name, profile, registryPath),
+    });
+  }
+  if (includeGateway) {
+    securePrivateDirectory(gatewayDir);
+    specs.push({
+      name: "gateway",
+      role: "gateway",
+      port: registry.routing!.port,
+      pidPath: join(gatewayDir, "gateway.pid"),
+      logPath: join(gatewayDir, "gateway.log"),
+      env: buildGatewayEnv(registryPath, registry.routing!.port, registry.routing!.mode, gatewayDir),
+    });
+  }
+  return specs;
+}
+
+async function waitForManagedHealth(
+  spec: ManagedProcessSpec,
+  child: ChildProcess,
+  timeoutMs: number,
+  intervalMs: number,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`process exited before becoming healthy (code ${child.exitCode ?? child.signalCode})`);
+    }
+    if (await healthy(spec.port, Math.min(500, intervalMs * 2))) return;
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`process exited before becoming healthy (code ${child.exitCode ?? child.signalCode})`);
+    }
+    await new Promise((resolveWait) => setTimeout(resolveWait, intervalMs));
+  }
+  child.kill("SIGTERM");
+  throw new Error(`process did not become healthy within ${timeoutMs}ms`);
+}
+
+export async function startProcessSpecs(
+  specs: ManagedProcessSpec[],
+  options: {
+    entry?: string;
+    foreground?: boolean;
+    readinessTimeoutMs?: number;
+    readinessIntervalMs?: number;
+  } = {},
+): Promise<ManagedStartResult> {
+  const entry = options.entry ?? PROXY_ENTRY;
+  const readinessTimeoutMs = options.readinessTimeoutMs ?? 15_000;
+  const readinessIntervalMs = options.readinessIntervalMs ?? 200;
+
+  const outcomes = await Promise.all(specs.map(async (spec) => {
+    let child: ChildProcess | undefined;
+    let pid: number | undefined;
+    let childExited = false;
+    let fd: number | undefined;
+
+    try {
+      securePrivateDirectory(dirname(spec.pidPath));
+      securePrivateDirectory(dirname(spec.logPath));
+      // Reserve a private pid-file path before the listener can come up. The
+      // actual child pid is written immediately after spawn returns it.
+      const pidFd = openSync(spec.pidPath, "w", 0o600);
+      fchmodSync(pidFd, 0o600);
+      closeSync(pidFd);
+      if (!options.foreground) {
+        fd = openSync(spec.logPath, "a", 0o600);
+        fchmodSync(fd, 0o600);
+      }
+      child = spawn(process.execPath, [entry], {
+        cwd: ROOT,
+        env: spec.env,
+        detached: !options.foreground,
+        stdio: options.foreground ? "inherit" : ["ignore", fd!, fd!],
+      });
+      if (fd !== undefined) {
+        closeSync(fd);
+        fd = undefined;
+      }
+      const exited = once(child, "exit").then(
+        ([code, signal]) => ({ code, signal }),
+        () => ({ code: child!.exitCode ?? 1, signal: child!.signalCode }),
+      );
+      child.once("exit", () => { childExited = true; });
+      pid = child.pid;
+      if (!pid) {
+        const exit = await exited;
+        rmSync(spec.pidPath, { force: true });
+        return { failure: `${spec.name}: child process did not start (code ${exit.code ?? exit.signal})` };
+      }
+
+      persistPid(spec.pidPath, pid);
+      if (!options.foreground) child.unref();
+      await waitForManagedHealth(spec, child, readinessTimeoutMs, readinessIntervalMs);
+      return { started: { name: spec.name, pid, port: spec.port, pidPath: spec.pidPath, child, exited } };
+    } catch (error) {
+      if (fd !== undefined) closeSync(fd);
+      if (pid && child && !childExited) await stopPid(pid, spec.pidPath, 1_000);
+      else rmSync(spec.pidPath, { force: true });
+      return { failure: `${spec.name}: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  }));
+
+  const result: ManagedStartResult = { started: [], failures: [] };
+  for (const outcome of outcomes) {
+    if (outcome.started) result.started.push(outcome.started);
+    else if (outcome.failure) result.failures.push(outcome.failure);
+  }
+  return result;
+}
+
+export async function stopPid(pid: number, pidPath: string, timeoutMs = 8_000): Promise<void> {
+  if (!alive(pid)) {
+    rmSync(pidPath, { force: true });
+    return;
+  }
+  process.kill(pid, "SIGTERM");
+  if (!(await waitForExit(pid, timeoutMs))) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* process exited between checks */
+    }
+    await waitForExit(pid, 2_000);
+  }
+  rmSync(pidPath, { force: true });
+}
+
+async function awaitForegroundProcesses(started: ManagedProcessStart[]): Promise<void> {
+  const exits = await Promise.all(started.map((process) => process.exited));
+  const failure = exits.find(({ code, signal }) => code !== 0 || signal !== null);
+  if (failure) process.exitCode = failure.code ?? 1;
+}
+
 function startEnv(name: string, profile: ProfileConfig): Record<string, string> {
   const dir = dataDirOf(name, profile);
   mkdirSync(dir, { recursive: true });
@@ -404,7 +763,7 @@ function startEnv(name: string, profile: ProfileConfig): Record<string, string> 
   return env;
 }
 
-async function cmdStart(args: Args): Promise<void> {
+async function cmdStartLegacy(args: Args): Promise<void> {
   const target = args._[1];
   if (!target) fail("usage: pnpm profiles start <name|all> [--foreground]");
   const registry = readRegistry();
@@ -480,6 +839,57 @@ async function cmdStart(args: Args): Promise<void> {
   }
 }
 
+async function cmdStartManaged(args: Args, registry: ProfileRegistry): Promise<void> {
+  const target = args._[1];
+  if (!target) fail("usage: pnpm profiles start <name|gateway|all> [--foreground]");
+  const includeGateway = target === "all" || target === "gateway";
+  const names = target === "all" ? Object.keys(registry.profiles) : target === "gateway" ? [] : [target];
+  if (names.length === 0 && !includeGateway) fail("no profiles configured");
+  if (!existsSync(BUILT_ENTRY)) fail(`missing ${BUILT_ENTRY}. Run \`pnpm build\` first.`);
+
+  let specs: ManagedProcessSpec[];
+  try {
+    specs = buildManagedProcessSpecs(registry, registryPath(), names, includeGateway);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+  const pending = specs.filter((spec) => {
+    const pid = spec.role === "gateway"
+      ? effectiveGatewayPid(spec.port, spec.pidPath)
+      : effectivePid(spec.name, registry.profiles[spec.name]!);
+    if (alive(pid)) {
+      console.log(`${spec.name}: already running (pid ${pid})`);
+      return false;
+    }
+    return true;
+  });
+  for (const spec of pending) {
+    if (await healthy(spec.port)) fail(`${spec.name}: port ${spec.port} is already serving /health but its pid could not be found; stop it manually`);
+  }
+
+  const result = await startProcessSpecs(pending, { foreground: boolFlag(args, "foreground") });
+  for (const started of result.started) {
+    const spec = pending.find((candidate) => candidate.name === started.name)!;
+    if (boolFlag(args, "foreground")) {
+      console.log(`${started.name}: ready pid ${started.pid} on port ${started.port}`);
+    } else {
+      console.log(`${started.name}: started pid ${started.pid} on port ${started.port}\n  log ${spec.logPath}`);
+    }
+  }
+  for (const failure of result.failures) console.error(`${failure}`);
+  if (result.failures.length) process.exitCode = 1;
+  if (boolFlag(args, "foreground") && result.started.length) await awaitForegroundProcesses(result.started);
+}
+
+async function cmdStart(args: Args): Promise<void> {
+  const registry = readRegistry();
+  if (registry.routing) {
+    await cmdStartManaged(args, registry);
+    return;
+  }
+  await cmdStartLegacy(args);
+}
+
 async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -489,7 +899,7 @@ async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
   return !alive(pid);
 }
 
-async function cmdStop(args: Args): Promise<void> {
+async function cmdStopLegacy(args: Args): Promise<void> {
   const target = args._[1];
   if (!target) fail("usage: pnpm profiles stop <name|all>");
   const registry = readRegistry();
@@ -532,8 +942,57 @@ async function cmdStop(args: Args): Promise<void> {
   }
 }
 
+async function cmdStop(args: Args): Promise<void> {
+  const target = args._[1];
+  if (!target) fail("usage: pnpm profiles stop <name|gateway|all>");
+  const registry = readRegistry();
+  if (!registry.routing) {
+    await cmdStopLegacy(args);
+    return;
+  }
+
+  const names = target === "all"
+    ? Object.keys(registry.profiles)
+    : target === "gateway"
+      ? []
+      : [resolveDefaultKeyword(target, registry)];
+  const entries: Array<{ name: string; port: number; pidPath: string }> = [];
+  for (const name of names) {
+    const profile = registry.profiles[name];
+    if (!profile) fail(`unknown profile "${name}"`);
+    entries.push({ name, port: profile.port, pidPath: pidFile(name, profile) });
+  }
+  if (target === "all" || target === "gateway") {
+    entries.push({
+      name: "gateway",
+      port: registry.routing.port,
+      pidPath: join(GATEWAY_DATA_DIR, "gateway.pid"),
+    });
+  }
+
+  // Startup is workers first, gateway last; stop in the reverse order.
+  for (const entry of entries.reverse()) {
+    const profile = registry.profiles[entry.name];
+    const pid = entry.name === "gateway"
+      ? effectiveGatewayPid(entry.port, entry.pidPath)
+      : profile ? effectivePid(entry.name, profile) : undefined;
+    if (!alive(pid)) {
+      rmSync(entry.pidPath, { force: true });
+      console.log(`${entry.name}: not running`);
+      continue;
+    }
+    await stopPid(pid!, entry.pidPath);
+    console.log(`${entry.name}: stopped (pid ${pid})`);
+  }
+}
+
 async function cmdStatus(): Promise<void> {
   const registry = readRegistry();
+  if (registry.routing) {
+    const gatewayPid = effectiveGatewayPid(registry.routing.port);
+    const up = await healthy(registry.routing.port);
+    console.log(`gateway: ${up ? "up" : "down"} on :${registry.routing.port}${gatewayPid ? ` (pid ${gatewayPid})` : ""}`);
+  }
   const names = Object.keys(registry.profiles);
   if (names.length === 0) {
     console.log("No profiles.");
@@ -559,8 +1018,7 @@ async function modelsFor(name: string, profile: ProfileConfig): Promise<string[]
   // The route advertises bare IDs plus every profile's namespaced copies; only
   // the bare ones are this profile's own model list.
   const ids = (payload.data ?? []).map((m) => m.id).filter((id) => !id.includes("/"));
-  const allow = profile.models?.length ? new Set(profile.models) : null;
-  return ids.filter((id) => (allow ? allow.has(id) : true));
+  return ids;
 }
 
 function piAgentDir(): string {
@@ -573,34 +1031,25 @@ function piAgentDir(): string {
 }
 
 function validateGatewayDiscoveryModels(ids: string[], registry: ProfileRegistry): string[] {
-  const allowed = new Set(Object.entries(registry.profiles).flatMap(([profile, config]) =>
-    (config.models ?? []).flatMap((model) => [model, `${profile}/${model}`]),
-  ));
-  return [...new Set(ids.filter((id) => allowed.has(id)))];
+  const profiles = new Set(Object.keys(registry.profiles));
+  return [...new Set(ids.filter((id) => {
+    const slash = id.indexOf("/");
+    return slash === -1 || profiles.has(id.slice(0, slash));
+  }))];
 }
 
 async function gatewayModels(registry: ProfileRegistry): Promise<{ baseUrl: string; ids: string[] }> {
   const port = registry.routing?.port;
   if (!port) throw new Error("managed gateway routing.port is not configured");
   const baseUrl = `http://localhost:${port}/v1`;
-  const accessEnv = { ...projectDotenvEnv(), ...process.env };
-  const apiKey = accessEnv.M365_PI_PROXY_KEY?.trim() || accessEnv.M365_PROXY_KEY?.trim() ||
-    (() => {
-      const configuredPath = accessEnv.M365_PI_PROXY_KEY_FILE?.trim() || accessEnv.M365_PROXY_KEY_FILE?.trim();
-      if (!configuredPath) return undefined;
-      const path = isAbsolute(configuredPath) ? configuredPath : resolve(ROOT, configuredPath);
-      return readFileSync(path, "utf8").trim();
-    })();
-  if (!apiKey) throw new Error("authenticated gateway discovery requires M365_PI_PROXY_KEY, M365_PROXY_KEY, or a configured key file");
-  const headers = { authorization: `Bearer ${apiKey}` };
-  const response = await fetch(`${baseUrl}/models`, { headers, signal: AbortSignal.timeout(4000) });
+  const response = await fetch(`${baseUrl}/models`, { signal: AbortSignal.timeout(4000) });
   if (!response.ok) throw new Error(`gateway model discovery returned ${response.status} ${response.statusText}`);
   const payload = await response.json() as { data?: Array<{ id?: unknown }> };
   const discovered = (payload.data ?? []).flatMap((model) =>
     typeof model.id === "string" ? [model.id] : [],
   );
   const ids = validateGatewayDiscoveryModels(discovered, registry);
-  if (ids.length === 0) throw new Error("gateway returned no models allowed by the configured profiles");
+  if (ids.length === 0) throw new Error("gateway returned no usable models");
   return { baseUrl, ids };
 }
 
@@ -618,7 +1067,7 @@ function writePiModels(agentDir: string, baseUrl: string, ids: string[]): void {
       ...providers,
       m365: {
         api: "openai-completions",
-        apiKey: "$M365_PROXY_KEY",
+        apiKey: "not-needed",
         baseUrl,
         compat: {
           supportsDeveloperRole: false,
@@ -634,12 +1083,6 @@ function writePiModels(agentDir: string, baseUrl: string, ids: string[]): void {
 async function cmdSyncPi(registry: ProfileRegistry): Promise<void> {
   const discovery = await gatewayModels(registry);
   const agentDir = piAgentDir();
-  const extensionInstaller = join(ROOT, "scripts/install-pi-extension.sh");
-  execFileSync("bash", [extensionInstaller], {
-    cwd: ROOT,
-    env: { ...process.env, PIHOME: dirname(dirname(agentDir)), PI_CODING_AGENT_DIR: agentDir },
-    stdio: "pipe",
-  });
   writePiModels(agentDir, discovery.baseUrl, discovery.ids);
   console.log(`wrote ${discovery.ids.length} gateway model(s) to ${join(agentDir, "models.json")}`);
 }
@@ -909,10 +1352,9 @@ Commands:
       --email / --password      Write credentials inline (with optional --mfa-secret).
       --data-dir PATH           Credentials/cache/log dir (default: .m365-profiles/<name>).
       --framing VARIANT         M365_FRAMING_VARIANT for this profile.
-      --model ID                Allow-list a model for catalog sync (repeatable).
   rm <name> [--purge]           Unregister (and optionally delete credentials/logs).
-  start <name|all> [--foreground] Start the profile proxy(ies) in the background.
-  stop <name|all>               Stop them.
+  start <name|gateway|all> [--foreground] Start worker(s), gateway, or both.
+  stop <name|gateway|all>       Stop managed worker(s) and/or gateway.
   status                        Health check every profile.
   sync [--pi-only] [--gateway URL] [--profile name]  Managed: sync Pi through gateway; legacy: sync all harnesses.
   env <name>                    Print the environment the launcher uses.
@@ -962,4 +1404,4 @@ async function main(): Promise<void> {
   }
 }
 
-await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();

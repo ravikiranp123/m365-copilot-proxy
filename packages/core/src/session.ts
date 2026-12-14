@@ -453,6 +453,15 @@ export interface ChatTurnOptions {
   /** Called with each piece of the model's chain of thought as it arrives
    *  (ChainOfThoughtComposer); the whole of it is `stream.reasoning`. */
   onReasoning?: (delta: string) => void;
+  /** Run this turn once without reconnecting if the initial dispatch fails. */
+  managed?: boolean;
+}
+
+export class IncompleteUpstreamTurnError extends Error {
+  constructor() {
+    super("Upstream connection closed before the turn completed");
+    this.name = "IncompleteUpstreamTurnError";
+  }
 }
 
 export interface CopilotSessionOptions {
@@ -604,6 +613,7 @@ export class CopilotSession {
     const wantImages = opts?.generateImages ?? false;
     const images = opts?.images ?? [];
     const onReasoning = opts?.onReasoning;
+    const turn = opts ?? {};
 
     log.info(`Chat turn ${this._turnCount - 1}: model=${model}, isFirst=${isFirst}, text=${JSON.stringify(trunc(text, 200))}`);
     recordTurn(); // the throttle-avoidance bucket counts what that line counts (turn-budget.ts)
@@ -709,6 +719,7 @@ export class CopilotSession {
       const queue: string[] = [];
       let streamDone = false;
       let streamError: Error | null = null;
+      let complete = false;
       let waiting: {
         resolve: (result: IteratorResult<string>) => void;
         reject: (err: Error) => void;
@@ -826,6 +837,9 @@ export class CopilotSession {
         get reasoning() {
           return thoughts.text;
         },
+        get complete() {
+          return complete;
+        },
 
         [Symbol.asyncIterator]() {
           return {
@@ -901,15 +915,28 @@ export class CopilotSession {
       // error and the transport's own close. The protocol's end owns the
       // result; the transport's close handshake can lag behind it. Before the
       // handshake finishes there is no stream yet, so the chat() promise fails.
-      const finish = (error?: Error, closeBy: "close" | "terminate" | "none" = "close") => {
+      const finish = (error?: Error, closeBy: "close" | "terminate" | "none" = "close", terminal = error === undefined) => {
         if (finished) return;
         finished = true;
         cleanup();
         if (!handshakeDone) {
-          reject(error ?? new Error("WebSocket closed before handshake"));
+          reject(error ?? (turn.managed ? new IncompleteUpstreamTurnError() : new Error("WebSocket closed before handshake")));
+        } else if (turn.managed && !terminal && (!error || error instanceof IncompleteUpstreamTurnError)) {
+          // A managed caller must not be given buffered output from a turn that
+          // never reached a terminal frame. In particular, a partial tool fence
+          // must not escape before the failure reaches the handler.
+          queue.length = 0;
+          answer = "";
+          receivedContent = false;
+          streamed = "";
+          onError(error ?? new IncompleteUpstreamTurnError());
         } else {
           settleAnswer();
-          if (error) onError(error); else onDone();
+          if (error) onError(error);
+          else {
+            complete = terminal;
+            onDone();
+          }
         }
         try {
           if (closeBy === "close") ws.close();
@@ -925,7 +952,7 @@ export class CopilotSession {
         if (endGrace) return;
         endGrace = setTimeout(() => {
           log.info(`StreamHub: no request_end ${STREAMHUB_END_GRACE_MS} ms after EndOfRequest — ending the turn`);
-          finish();
+          finish(undefined, "close", !turn.managed);
         }, STREAMHUB_END_GRACE_MS);
       };
 
@@ -937,6 +964,10 @@ export class CopilotSession {
       const onAbort = () => {
         if (finished || stopped) return;
         stopped = true;
+        if (turn.managed) {
+          finish(new DOMException("Aborted", "AbortError"), "terminate", false);
+          return;
+        }
         if (idleTimer) clearTimeout(idleTimer);
         try {
           if (ws.readyState === WebSocket.OPEN && handshakeDone) {
@@ -1017,12 +1048,13 @@ export class CopilotSession {
       });
 
       ws.on("close", () => {
-        finish(undefined, "none");
+        finish(turn.managed ? new IncompleteUpstreamTurnError() : undefined, "none", false);
         log.info("WS closed, answer length:", answer.length);
         log.debug("Final response:", trunc(answer, 1000));
       });
 
       const sendChat = () => {
+        if (finished || stopped) return;
         const args = {
               source: "officeweb",
               clientCorrelationId: requestId,
@@ -1393,13 +1425,23 @@ export class CopilotSession {
         }
         if (type === "request_end") {
           const end = StreamHubRequestEnd.safeParse(item);
-          const outcome = end.success ? end.data.outcome : undefined;
-          if (outcome && !serverResult) noteResult(outcome.category, outcome.errorCode ?? outcome.code, outcome.message);
+          if (end.success && end.data.requestId && end.data.requestId !== requestId) return;
+          if (!end.success || !end.data.outcome) {
+            if (turn.managed) finish(new IncompleteUpstreamTurnError());
+            else finish();
+            return;
+          }
+          const outcome = end.data.outcome;
+          if (!serverResult) noteResult(outcome.category, outcome.errorCode ?? outcome.code, outcome.message);
           finish();
           return;
         }
         if (type === "error") {
           const err = StreamHubError.safeParse(item);
+          if (!err.success && turn.managed) {
+            finish(new IncompleteUpstreamTurnError());
+            return;
+          }
           const e: { errorCategory?: string; errorCode?: string; message?: string; detail?: string } = err.success ? err.data : {};
           log.info(`StreamHub error item: ${e.errorCategory ?? "?"} ${e.errorCode ?? ""} ${trunc(e.detail ?? e.message ?? "", 300)}`);
           noteResult(e.errorCategory ?? "InternalError", e.errorCode, e.message);
@@ -1423,14 +1465,14 @@ export class CopilotSession {
         if (base.type === 7) {
           const frame = CloseFrame.safeParse(raw);
           finish(frame.success && frame.data.error
-            ? new Error(`Server close: ${frame.data.error}`) : undefined);
+            ? new Error(`Server close: ${frame.data.error}`) : undefined, "close", true);
           return;
         }
 
         if (base.type === 3) {
           const frame = CompletionFrame.safeParse(raw);
           finish(frame.success && frame.data.error
-            ? new Error(`Completion error: ${frame.data.error}`) : undefined);
+            ? new Error(`Completion error: ${frame.data.error}`) : undefined, "close", true);
           return;
         }
 
@@ -1473,7 +1515,7 @@ export class CopilotSession {
             // receive the action's result (H-NATIVE-6).
             if (resumedHere) return;
           }
-          finish();
+          finish(undefined, "close", true);
           return;
         }
 

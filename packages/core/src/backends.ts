@@ -89,6 +89,7 @@ export interface ModelEntry {
 const CHAT_MODELS: ReadonlyArray<{ base: string; window?: number; credits?: boolean }> = [
   { base: "gpt-6.2-sol", window: 272_000 },
   { base: "gpt-6.2-astra", window: 272_000, credits: true },
+  { base: "gpt-6.3-astra", window: 272_000, credits: true },
   { base: "gpt-6.1-sol", window: 272_000 },
   { base: "gpt-6-sol", window: 272_000 },
   { base: "gpt-6-astra", window: 272_000, credits: true },

@@ -8337,3 +8337,201 @@ and the client would get a document that renders whole. **Prediction:** with tha
 a call hold no words to the note and the first reply's text otherwise unchanged. **Falsified** if they still
 open with words to the note or rewrite the document. **Probe:** `reask-probe.mjs` in transcript mode with
 the note changed, against the current note, in one sweep (AGENTS.md principle 5).
+
+### Managed multi-profile scope correction (2026-12-13)
+
+**Decision, not a new live measurement.** The active [recovery plan](../multi-profile-recovery-plan.md) adopts a single trusted local operator: the managed gateway and workers bind loopback, accept no gateway API key or private worker token, and enforce no per-caller ACL. Durable ownership is keyed by a stable `threadId` alone; a header such as `X-M365-Thread-ID` supplies it on every request, including tool continuations. A `threadId` is not an authentication secret. Missing thread headers return HTTP 400. Do not add a Pi extension; static model sync does not make Pi send the thread header, and Pi managed continuation is unsupported without an adapter. Public admin mutations are excluded; read-only redacted diagnostics remain local. The earlier H-MP3, H-MP5, H-MP8 and H-MP9 implementation observations below are preserved as dated results of the older design, **superseded as requirements**, not retracted or silently rewritten. Their local results do not establish the new loopback/thread-only contract.
+
+**Falsification gates.** A managed listener accepting a non-loopback bind, a continuation changing profile or upstream session/conversation, a missing thread ID silently falling back to heuristic identity, or a public mutation endpoint contradicts the decision. Use local HTTP/fixture tests for boundary and lifecycle behavior. A real-client sequential two-turn/tool-continuation trace must show the same `threadId` and upstream descriptor; avoid parallel live M365 turns.
+
+### H-MP1 — process-per-profile isolation foundation
+
+**Hypothesis.** The current process-per-profile design is a sufficient safe identity boundary for higher-level scheduling/admin work if registry ambiguity is rejected before routing.
+
+**Prediction.** Pure local validation can prove that malformed names/ports, duplicate ports, invalid env/model values, and dangling default-profile references cannot enter routing state; existing local/forward/unknown model-route behavior remains unchanged.
+
+**Falsification.** Any accepted registry can map two profiles to one port, carry structurally invalid process env/model configuration, or resolve a default to an absent profile; or the focused route tests regress.
+
+**Probe.** Run the profile-registry and route-target unit tests only. No live M365 request is needed for this structural layer. A later sequential two-profile smoke can test the separate live-isolation claim without changing this local result.
+
+**Live fixed-mode smoke (2026-12-13).** The first launcher run exposed an integration bug: empty public key variables intended to strip gateway credentials instead stopped the worker runtime from starting. The launcher now omits those variables; the launcher fixture validates its generated worker environments with the real runtime parser. After that fix, both workers started simultaneously. With `M365_TRANSPORT=streamhub`, `M365_AVOID_THROTTLING=1`, and one sequential `gpt-5.6` request per profile (spaced by more than a minute), `h2564` and `ato` each returned `200` and `READY`. The gateway's `X-M365-Profile` and the selected worker's `Chat turn` / `transport=streamhub` log entries agreed; the other worker logged no turn for each probe. No 429 or upstream throttle marker. A separate request after stopping `ato` returned `502 managed_worker_unavailable` while `h2564` remained healthy and its turn count did not advance. This proves explicit routing and no account fallback for this topology (two live upstream turns, one local failure probe). It does not establish other models' entitlements, automatic selection, or thread continuity.
+
+**Live auto-mode smoke.** With `h2564` and `ato` online, Pi requested bare `gpt-5.6` over StreamHub and received `READY`. Resuming that Pi session returned `CONTINUED`. Comparing the durable state before and after the second turn confirmed a single caller/thread binding to `ato` with the same upstream session and conversation IDs. `M365_AVOID_THROTTLING=1` was enabled; no 429 occurred. This is one live thread and two sequential turns without tools. The separate loopback tests cover synthetic throttle fallback and cooldown expiry without consuming live quota.
+
+### H-MP2 — StreamHub outcomes can feed typed profile health
+
+**Hypothesis.** Profile/account health can be represented independently of proxy liveness, and current StreamHub/auth outcomes can later be normalized into a small typed failure vocabulary without importing ChatHub-era account machinery.
+
+**Prediction.** A profile-scoped state machine can deterministically track auth health, successes/failures, Retry-After/cooldown, active requests, request count and model observations without any upstream dependency.
+
+**Falsification.** Health transitions require raw upstream prose, conflate proxy liveness with account authentication, allow counters below zero, or cannot represent Retry-After independently from failure class.
+
+**Probe.** Prove the state machine with synthetic unit cases first. Integration into concrete StreamHub/auth result shapes is a separate dependent edit after those call sites are mapped; live confirmation is reserved for naturally observed upstream failures.
+
+**Status (2026-12-12).** Typed state-machine implementation under focused local verification.
+
+**H-MP2 local result (2026-12-12).** The existing handler already preserves machine-readable terminal semantics in `Response`: 429 quota/throttle responses carry stable error codes and optional `Retry-After`; 400 input refusal is distinct; 502 failures retain typed error/code; the SSE renderer also copies these fields after HTTP 200 is committed. The health layer therefore classifies the structured response boundary rather than Microsoft prose. This locally proves the normalization interface but does **not** claim that every real StreamHub auth/503 shape has been observed. Those mappings remain live-validation items.
+
+### H-MP3 — existing API-key surface can carry caller identity (historical; superseded)
+
+**Hypothesis.** The existing Bearer/x-api-key transport is sufficient to authenticate an opaque caller ID and derive its allowed-profile set without changing OpenAI request bodies or storing raw API keys in profile configuration.
+
+**Prediction.** Multi-key auth can remain opt-in (`M365_PROXY_KEYS_FILE`), preserve the existing single `M365_PROXY_KEY` path, return only `{id, allowedProfiles, admin}` to routing code, and reject an unknown key before profile selection.
+
+**Falsification.** Routing needs the raw key after authentication, profile configuration must contain secrets, or the existing single-key mode regresses.
+
+**Probe.** Unit-test caller identification/profile authorization and profile binding validation. No M365 traffic is needed.
+
+**Status (2026-12-12).** Auth/binding primitives implemented; request-route enforcement is the next dependency-ready edit.
+
+**H-MP3 route result (2026-12-12).** Authorization is now enforced before cross-profile forwarding. In multi-key mode, a denied explicit profile gets a generic 403 with no known-profile list; a bare model is allowed only when the serving process has a known `M365_PROFILE` that belongs to the caller. Bearer and `x-api-key` are forwarded unchanged to an authorized owning proxy. Legacy single-key mode remains unchanged.
+
+### H-MP4 — deterministic scheduling is sufficient for new conversations
+
+**Hypothesis.** New-conversation placement can start with a deterministic least-recently-selected policy; eligibility, not random jitter, is the load-bearing constraint.
+
+**Prediction.** A pure scheduler can first filter caller authorization, enabled state, proxy availability, auth health, cooldown and model capability, then rotate fairly across the remaining profiles. An explicit profile that is ineligible must fail rather than silently substitute another identity.
+
+**Falsification.** Selection can return unauthorized/cooling/unhealthy profiles, explicit selection falls through to another account, or fairness starves an eligible profile.
+
+**Probe.** Unit-test the scheduler with deterministic state and fake time. Live M365 is not needed until this policy is connected specifically to the NEW-conversation boundary.
+
+**Status (2026-12-12).** Pure scheduling layer under focused local verification.
+
+**H-MP4 integration note (2026-12-12).** A process-local `ProfileHealthStore` now provides the scheduler's stable profile-scoped input. Configuration seeds identity/model allow-lists only; it deliberately does not infer proxy health. `GET /v1/models` is a zero-conversation local observation that can mark the serving process reachable and record advertised capabilities. Request placement is not yet switched to automatic scheduling until remote profile liveness can be refreshed without violating the new-conversation-only invariant.
+
+### H-MP5 — stable client session keys can anchor sticky profile ownership (historical; superseded)
+
+**Hypothesis.** `prompt_cache_key` (falling back to `user`) is a sufficient explicit client conversation key for cross-profile ownership; when neither exists, the proxy should not invent a cross-process ownership identity from SessionPool's heuristic fingerprint.
+
+**Prediction.** A caller/profile/upstream-conversation binding can be immutable by construction; another caller cannot read/touch/terminate it; same-profile SessionPool reseeds remain internal and do not constitute identity migration.
+
+**Falsification.** A bound conversation can change profile, another caller can observe its record, or automatic scheduling requires guessing a stable cross-process key from prompt contents.
+
+**Probe.** Unit-test ownership first. The route integration must use owned profile before scheduler selection and must fail an unavailable owner rather than choose another profile. Live validation is one sequential two-turn conversation after local routing tests cover the invariant.
+
+**Status (2026-12-12).** Ownership store implemented; route integration is dependency-ready.
+
+**H-MP5 route result (2026-12-12).** For multi-key callers with `prompt_cache_key`/`user`, existing ownership is now resolved before scheduling and always wins, including when its profile later becomes unhealthy. New keyed conversations may use the scheduler; an explicit unhealthy profile fails instead of substituting another identity. Unkeyed clients retain legacy routing rather than receiving guessed cross-process ownership. Cross-process ownership records intentionally use an opaque `profile:<name>` upstream handle because the forwarding proxy does not know the owning process's internal M365 conversation GUID.
+
+**H-MP5 review correction.** A global `prompt_cache_key`/`user` is not sufficient: independent threads can share either value, and the route stores a profile placeholder rather than a real StreamHub ID. This is a static finding, not a live result. Replacement hypotheses and probes are in phases 1–6 of the [recovery plan](../multi-profile-recovery-plan.md). In particular, an explicit caller-scoped thread ID and atomic pre-dispatch reservation should prevent double initialization; the two-worker HTTP fixture and a sequential real-client continuation are the falsification probes.
+
+### H-MP6 — typed failures are sufficient for cooldown policy
+
+**Hypothesis.** Scheduling cooldown can consume normalized failure classes plus optional `Retry-After` without examining upstream prose or changing sticky-conversation ownership.
+
+**Prediction.** A bounded policy can prefer a valid Retry-After, otherwise assign explicit class defaults; only NEW-conversation eligibility uses cooldown. Auth-unhealthy/proxy-down profiles remain ineligible independently of elapsed cooldown.
+
+**Falsification.** Policy needs raw upstream messages, an absurd Retry-After can quarantine a profile indefinitely, or cooldown causes an established conversation to migrate.
+
+**Probe.** Fake-clock unit tests for every failure class and expiry. Mapping concrete real StreamHub auth/503 shapes remains live validation, performed only when naturally encountered.
+
+**Status (2026-12-12).** Policy implemented under focused local verification.
+
+### H-MP7 — proxy-boundary events can measure account routing without secrets
+
+**Hypothesis.** Request start, profile selection, first meaningful output and terminal outcome are enough to derive the required operational metrics without storing credentials, API keys or upstream payloads.
+
+**Prediction.** A bounded typed event ledger can reconcile request/success/error totals, failures by class, per-profile counts, active requests/conversations, failovers, TTFB p50/p95 and total-latency p50/p95; duplicate terminal/first-output events are ignored.
+
+**Falsification.** Metrics require secret-bearing request data, cannot reconcile terminal counts, or first-output cannot be defined once at the proxy boundary.
+
+**Probe.** Synthetic event sequences first. StreamHub timing placement is integrated only after the ledger contract is proven; one sequential live stream may later validate that the first emitted meaningful delta matches user-observed TTFB.
+
+**Status (2026-12-12).** Event/aggregation layer under focused local verification.
+
+**H-MP7 integration result (2026-12-12).** Multi-key chat requests now emit request/profile/terminal events at the Nitro boundary and feed structured non-2xx outcomes through `classifyProfileResponse` + bounded cooldown policy into profile health. Forwarded `Retry-After` is preserved. Non-stream JSON responses record first output at completed response. Precise streamed first-output timing remains intentionally unresolved rather than equating HTTP-200/SSE headers with a model token; H-MP7's live/stream-wrapper probe remains open.
+
+### H-MP8 — shared admin service prevents policy duplication (historical mutation proposal superseded)
+
+**Hypothesis.** The Nitro admin API can be a thin authenticated HTTP layer over the same profile-health, ownership and event services used by chat routing, without reading credential files or duplicating scheduling policy.
+
+**Prediction.** A shared `AdminService` can provide redacted profile state, conversations, metrics/events and typed mutations (enable/disable, clear transient cooldown, terminate conversation) while omitting `dataDir`, env and credentials.
+
+**Falsification.** An admin response requires credential/env access, a mutation bypasses the shared stores, or conversation termination can change profile ownership.
+
+**Probe.** Prove service redaction/mutations locally, then add admin-only HTTP routes with caller `admin:true` enforcement before any response body is built.
+
+**Status (2026-12-12).** Admin service implemented; authenticated Nitro route layer is next.
+
+**H-MP8 HTTP result (2026-12-12).** `/admin`, `/admin/profiles`, `/admin/conversations`, `/admin/metrics`, and `/admin/events` plus profile mutation/conversation termination routes are now guarded by multi-caller `admin:true`; absence of `M365_PROXY_KEYS_FILE` fails closed. Admin payloads come only from `AdminService` redacted state. Account probe/reload are intentionally not fabricated: they remain dependent on a separately defined safe credential-provider/admin action contract.
+
+### H-MP-LIFECYCLE — current StreamHub lifecycle baseline
+
+**Hypothesis.** Current StreamHub already has the lifecycle primitives needed by multi-profile routing: caller abort emits the first-party `stop` item; one finish path owns timers/listeners/socket settlement; upstream close settles buffered output once; handler AbortSignal propagation covers downstream disconnect and interrupted buffered tool turns.
+
+**Prediction.** Fake-WS regressions will show StreamHub abort sends `{type:"stop", reason:"ClientRequested"}` on the owning conversation/turn and hard-closes after the existing 2 s fallback, while an upstream close after partial output settles exactly once without duplicating bytes.
+
+**Falsification.** Abort leaves the socket alive past fallback, stop lacks conversation/turn identity, close hangs the iterator, duplicate close duplicates output, or handler interruption continues yielding tool content.
+
+**Probe.** Current `session-streamhub.test.ts` fake transport plus existing handler AbortSignal tests. The requested `../m365-copilot-openai-proxy` sibling is absent, so no behavior is attributed to it. Prefer these current-StreamHub regressions over copying any historical ChatHub implementation.
+
+**Status (2026-12-12).** Local regression verification below; live M365 cancellation is unnecessary unless fake/protocol behavior diverges from the already documented first-party stop capture.
+
+### H-MP9 — a small same-origin admin UI is sufficient initially (historical mutation proposal superseded)
+
+**Hypothesis.** The initial dashboard/accounts/conversations/request-log/configuration needs do not justify a second frontend framework; a same-origin server-rendered shell consuming only `/admin` APIs is sufficient.
+
+**Prediction.** The page can show metrics, proxy-vs-M365 health, profile filtering, conversations and recent events; enable/disable, clear-cooldown and termination require confirmation; no filesystem credential/env values or API key are persisted into page state/storage.
+
+**Falsification.** Required workflows need client routing/component state large enough to duplicate backend policy, secrets appear in responses/DOM, or browser security requires relaxing same-origin controls beyond a narrow CSP.
+
+**Probe.** Nitro build plus browser smoke against deterministic/admin-state fixtures. Live M365 is not required for UI correctness.
+
+**Status (2026-12-12).** Initial `/admin/ui` implemented. It intentionally omits credential reload/account probe controls until Phase 8 has a safe backend contract for those actions.
+
+**H-MP7 stream result (2026-12-12).** `handleChatCompletion` now exposes a one-shot `onFirstOutput` callback at the actual semantic emission points: reasoning, released text, buffered tool call/narration, final text remainder, or successful non-stream response. Initial SSE role chunks and heartbeats do not count. This closes the local TTFB-definition hypothesis without changing stream bytes.
+
+### H-MP10 — first-token timeout failover remains benchmark-gated
+
+**Hypothesis.** On a NEW conversation only, abandoning a selected profile before any `onFirstOutput` event may reduce user-visible failures enough to justify the extra M365 thread and cancellation complexity.
+
+**Falsification/adoption gate.** Do not ship failover merely because the state machine is possible. Adopt only if sequential, same-account/model/time-window measurements show a meaningful reduction in failed new conversations without duplicate output, late-output races, extra sticky bindings, or a material increase in thread-rate throttle. Any reasoning/text/tool `onFirstOutput` irrevocably closes the failover window.
+
+**Live probe design.** Compare baseline vs candidate timeout thresholds using the existing benchmark harness sequentially, with generous spacing between fresh conversations and repeated/rotated arms as required by AGENTS.md. Record first-output latency distribution, failure class, selected profile, extra attempts, and thread cost. No live sweep was run automatically in this implementation pass because it consumes the account's fresh-conversation quota.
+
+**Status (2026-12-12).** UNPROVEN; no timeout failover adopted.
+
+### H-MP11 — StreamHub prewarming remains benchmark-gated
+
+**Hypothesis.** Current StreamHub may already make connection establishment cheap enough that persistent/prewarmed socket complexity is not worthwhile.
+
+**Falsification/adoption gate.** Adopt prewarming only if sequential comparable measurements show a statistically credible cold-TTFB penalty that prewarming removes, including second-turn and idle/reconnect cases. Any pool must be keyed at least by profile/account/tenant and must pass abort, upstream-close and cleanup regressions with zero cross-profile socket/token reuse.
+
+**Live probe design.** Measure cold TTFB, warm TTFB, second-turn TTFB, idle cost and reconnect behavior under the same account/model/prompt/network window. Do not compare different accounts or materially different times. Current `CopilotSession.chat()` remains one fresh WebSocket per turn until this evidence exists.
+
+**Status (2026-12-12).** UNPROVEN; no StreamHub prewarming adopted.
+
+### H-MP12 — ATO's Astra and Fable refusals depend on the scenario pair
+
+**Prediction.** If `officeweb` + `Premium` is part of the refusal, an agent-less ATO turn on the same StreamHub tone under `OfficeWebIncludedCopilot` + `Starter` can answer without changing accounts or transports.
+
+**Result (2026-12-13 UTC, one turn per model/transport cell).** The integration build's `oneTurn` probe sent `Gpt_62_Astra_Reasoning`, `Gpt_63_Astra_Reasoning` and `Claude_Fable` sequentially with the included pair. All three returned StreamHub `Success` and the exact nonce; earlier `officeweb` + `Premium` StreamHub probes on ATO returned `OutOfCredits` for all three. GPT-6.3 Astra also passed on ChatHub with the included pair. Both scenario fields changed together; the comparison does not identify the upstream credit meter.
+
+**Fixed-license comparison.** An ATO StreamHub `Gpt_63_Astra_Reasoning` turn under `OfficeWebIncludedCopilot` + `Premium` also returned `Success` and the exact nonce (n=1). The earlier `officeweb` + `Premium` refusal did not require changing the `Premium` field to recover; the scenario is the distinguishing request field. This does not identify Microsoft's meter or prove the result across time and accounts. The rebuilt managed workers also returned HTTP 200 with exact replies for this tone on ATO and t10011 under `OfficeWebIncludedCopilot` + `Starter`.
+
+A ChatHub `Claude_Fable` turn on the included pair also processed a 100,583-byte synthetic prompt, retrieving four scattered keys and computing their sum correctly. The reply reported its model identity as `unknown`, with no served-model field observed in the frames. This verifies the route and the large-input task, not the model deployment.
+
+**Opus size control.** The integration log recorded `OutOfCredits` with an upstream weekly Opus refusal at 19:55 UTC. A later 29-byte Opus 5.5 request returned `priority_access_exhausted` (`param: week`) with no upstream turn. The proxy reused the cached refusal; shrinking the prompt did not bypass it.
+
+### H-MP13 — Changing the scenario does not clear this Opus 5.5 weekly refusal
+
+**Prediction.** If the original `officeweb` scenario caused an incorrect weekly refusal, the same integration account and `Claude_Opus` tone should answer under `OfficeWebPaidCopilot` with transport and license type held fixed.
+
+**Result (2026-12-13 UTC).** Direct, throttle-protected `oneTurn` probes held the integration account and tone fixed and crossed `officeweb`, `OfficeWebPaidCopilot` and `OfficeWebIncludedCopilot` with `Premium` and `Starter` on both transports. Neither transport nor license flag changed the result within a scenario. The eight `officeweb` and paid cells returned `OutOfCredits` / `ModelQuotaExhausted`, explicitly weekly, with `ClaudeOpusQuery75=0`, `ClaudeOpusQueryDaily=7` and `ClaudeOpusQuery=100`. The four included cells returned `InternalError` / `LlmDependencyForbidden`; the included/Premium ChatHub cell took one confirmation after the first attempt ended without a result. None answered the nonce. The probes did not use the proxy's refusal cache.
+
+This rules out switching to the paid scenario as a fix for that refusal on this account in the observed window, not on every account. The weekly counter was flat throughout; the result does not show how it reached zero or how many turns the account used. `modelId: Claude_Opus` in the refused turns identifies the route, not a serving deployment.
+
+**h2564 cross-check.** The integration and h2564 caches each contained the same single Microsoft account and tenant identity. Four direct h2564 probes (paid and `officeweb`, both with `Premium`, on each transport) reproduced the weekly `ModelQuotaExhausted` with 0 weekly and 7 daily turns remaining in every cell. The remaining duplicate probes were cancelled; the original 12-cell matrix already covers that identity.
+
+**Managed gateway check (one turn per authenticated profile).** A normal `/v1/chat/completions` request for `claude-opus-5.5` returned HTTP 200 and correctly solved the same short arithmetic word problem (20 marbles: 9 blue and 11 green) on both `t10011` and `ato`. Their workers logged `Claude_Opus` over StreamHub with `OfficeWebIncludedCopilot` + `Starter`. This confirms the configured route can answer a normal prompt, not that the included route serves the 5.5 deployment. `h2564` returned a fresh `429 priority_access_exhausted` (`week`) after dispatching `Claude_Opus` over StreamHub with `officeweb` + `Premium`. `fritz` was skipped because authentication was pending.
+
+**Alternate IDs through the managed gateway.** `t10011/claude-opus-4.8` and `ato/claude-opus-5` both solved a second word problem and self-identified as Claude Opus 4.8. The logs show the same included StreamHub route as their earlier 5.5 requests. `h2564/claude-opus-4.5` instead went to the same `officeweb` StreamHub route as its 5.5 request and got a fresh weekly 429. This matches scenario-driven routing; the self-identification is supporting evidence, not server attestation. Fritz remained auth-pending.
+
+**h2564 included control (n=1).** A direct probe using h2564's own authentication sent `Claude_Opus` over StreamHub with `OfficeWebIncludedCopilot` + `Starter` and the same word problem as the alternate-ID checks. Microsoft returned `InternalError` / `LlmDependencyForbidden`, not the weekly refusal. No correct reply was returned and the running worker was unchanged.
+
+### H-MP14 — Move a recharging account’s thread without losing context
+
+**Prediction.** With a pre-send budget hold on h2564, the next bare-model request can keep its client thread ID, open a new upstream session on ATO, and recover a nonce that appeared only in older transcript history.
+
+**Result.** An isolated, rebuilt gateway with throttle protection enabled received HTTP 200 from h2564 for the opening GPT-5.6 turn. A synthetic throttle marker was then written to a temporary budget log read only by the isolated h2564 worker. The next request, a full-transcript continuation with the same client thread ID, returned HTTP 200 from ATO and reproduced the earlier nonce. Both turns were live StreamHub requests; budget pressure was injected locally because h2564's estimated bucket was above reserve. No upstream 429 was induced, and the running gateway was not restarted.

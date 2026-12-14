@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProfileRegistry } from "@m365-copilot/proxy-lib";
 
-import { resolveModelRoute, resolveModelsPayload } from "./route-target.js";
+import {
+  resolveFixedModelIds,
+  resolveFixedModelRoute,
+  resolveFixedModelsPayload,
+  resolveAutoModelIds,
+  resolveAutoModelsPayload,
+  resolveModelRoute,
+  resolveModelsPayload,
+} from "./route-target.js";
 
 const registry: ProfileRegistry = {
   profiles: {
@@ -83,9 +91,9 @@ describe("resolveModelsPayload", () => {
     expect(out.data.map((m) => m.id)).toEqual(["gpt-5.5", "claude-sonnet"]);
   });
 
-  it("filters models if profile.models is configured", () => {
+  it("does not filter models when legacy profile.models is configured", () => {
     const out = resolveModelsPayload(samplePayload, "default", customRegistry, false);
-    expect(out.data.map((m) => m.id)).toEqual(["gpt-5.5"]);
+    expect(out.data.map((m) => m.id)).toEqual(["gpt-5.5", "claude-sonnet"]);
   });
 
   it("adds cross-profile models when advertiseAll is true", () => {
@@ -105,4 +113,72 @@ describe("resolveModelsPayload", () => {
     const out = resolveModelsPayload(samplePayload, "ato", customRegistry);
     expect(out.data.some((m) => m.id.startsWith("default/"))).toBe(true);
   });
+});
+
+describe("resolveFixedModelRoute", () => {
+  const fixedRegistry: ProfileRegistry = {
+    profiles: {
+      included: { port: 4141, models: ["gpt-5.5"] },
+      premium: { port: 4142, models: ["gpt-5.5", "gpt-6.1-sol"] },
+      empty: { port: 4143 },
+    },
+  };
+  it.each(["premium/gpt-6.1-sol", "m365/premium/gpt-6.1-sol"])(
+    "routes %s to the configured profile and exposes the canonical model ID",
+    (model) => {
+      expect(resolveFixedModelRoute(model, fixedRegistry)).toEqual({
+        kind: "route",
+        profile: "premium",
+        port: 4142,
+        model: "gpt-6.1-sol",
+        canonicalModel: "premium/gpt-6.1-sol",
+      });
+    },
+  );
+
+  it("rejects bare model IDs instead of assigning a profile", () => {
+    expect(resolveFixedModelRoute("gpt-5.5", fixedRegistry)).toEqual({
+      kind: "bare-model",
+    });
+  });
+
+  it("keeps explicit profile selection deterministic in auto mode", () => {
+    expect(resolveFixedModelRoute("premium/gpt-5.5", fixedRegistry)).toMatchObject({
+      kind: "route",
+      profile: "premium",
+      model: "gpt-5.5",
+    });
+  });
+
+  it("reports an unknown profile prefix", () => {
+    expect(resolveFixedModelRoute("missing/gpt-5.5", fixedRegistry)).toEqual({
+      kind: "unknown-profile",
+      profile: "missing",
+      model: "gpt-5.5",
+      known: ["included", "premium", "empty"],
+    });
+  });
+
+  it("accepts every configured profile with a model in its group", () => {
+    expect(resolveFixedModelRoute("included/gpt-5.5", fixedRegistry)).toMatchObject({
+      kind: "route",
+      profile: "included",
+      model: "gpt-5.5",
+    });
+    expect(resolveFixedModelRoute("premium/gpt-6.1-sol", fixedRegistry)).toMatchObject({
+      kind: "route",
+      profile: "premium",
+      model: "gpt-6.1-sol",
+    });
+  });
+
+  it("allows any requested model on a configured profile", () => {
+    expect(resolveFixedModelRoute("included/gpt-6.1-sol", fixedRegistry)).toMatchObject({
+      kind: "route", profile: "included", model: "gpt-6.1-sol",
+    });
+    expect(resolveFixedModelRoute("empty/gpt-5.5", fixedRegistry)).toMatchObject({
+      kind: "route", profile: "empty", model: "gpt-5.5",
+    });
+  });
+
 });

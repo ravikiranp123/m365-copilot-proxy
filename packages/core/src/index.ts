@@ -116,6 +116,7 @@ export {
   type CopilotSessionOptions,
   type ChatTurnOptions,
   type NativeActionConfig,
+  IncompleteUpstreamTurnError,
 } from "./session.js";
 
 export {

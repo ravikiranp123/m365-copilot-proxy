@@ -5,7 +5,13 @@ import { ImageGenerationRequest, handleImageGeneration } from "./images.js";
 import { checkAccess, corsHeaders, corsPolicy } from "./access.js";
 import { RequestBodyError, readRequestText } from "./request-body.js";
 
-export { SessionPool, handleChatCompletion } from "./handler.js";
+export {
+  SessionPool,
+  handleChatCompletion,
+  ManagedThreadSessionError,
+  type ManagedThreadKey,
+  type ManagedThreadSessionDescriptor,
+} from "./handler.js";
 export {
   DEFAULT_PROFILES_FILE,
   localProfileName,
@@ -14,16 +20,75 @@ export {
   profilePort,
   profilesFilePath,
   resolveDataDir,
+  resolveProfileRoutingMode,
+  validateNonOverlappingDataDirs,
   splitProfileModel,
   withProfileModels,
   type ModelEntry,
   type ModelsPayload,
   type ProfileConfig,
   type ProfileRegistry,
+  type ProfileRoutingConfig,
+  type ProfileRoutingMode,
 } from "./profiles.js";
 export { RequestBodyError, readRequestJson } from "./request-body.js";
+export {
+  AdminService,
+  type AdminProfileView,
+  type AdminManagedConversationView,
+  type AdminConversationView,
+  type AdminManagedProfileDiagnostic,
+  type AdminManagedProfileView,
+  type AdminSnapshot,
+} from "./admin.js";
+export {
+  ProfileEventLedger,
+  type ProfileEvent,
+  type ProfileMetricsSnapshot,
+} from "./profile-events.js";
+export {
+  ProfileFailurePolicy,
+  type FailurePolicyOptions,
+} from "./profile-failure-policy.js";
+export {
+  ManagedThreadOwnershipError,
+  ManagedThreadOwnershipStore,
+  type ManagedThreadInput,
+  type ManagedThreadRecord,
+  type ManagedThreadState,
+  type ManagedThreadUpstreamDescriptor,
+  type ManagedThreadOwnershipErrorCode,
+} from "./managed-thread-ownership.js";
+export {
+  ProfileHealthStore,
+  type ProfileHealthSeed,
+} from "./profile-health-store.js";
+export {
+  ProfileScheduler,
+  profileEligibility,
+  type ProfileEligibility,
+  type ProfileIneligibility,
+  type ProfileSelection,
+  type ProfileSelectionResult,
+  type SchedulableProfile,
+} from "./profile-scheduler.js";
+export {
+  beginProfileRequest,
+  classifyProfileResponse,
+  initialProfileHealth,
+  noteProfileFailure,
+  noteProfileSuccess,
+  parseRetryAfterMs,
+  profileCoolingDown,
+  setProfileProxyHealth,
+  type AuthenticationHealth,
+  type ProfileFailure,
+  type ProfileFailureObservation,
+  type ProfileHealth,
+  type ProfileResponseObservation,
+} from "./profile-health.js";
 export { ImageGenerationRequest, handleImageGeneration, orientationForSize } from "./images.js";
-export { ChatCompletionRequest, ChatMessage, ToolCall, ToolDefinition } from "./schemas.js";
+export { ChatCompletionRequest, ChatMessage, ToolCall, ToolDefinition, type ParsedChatCompletionRequest } from "./schemas.js";
 export {
   isAgentHarnessUserAgent,
   streamErrorsAsText,
@@ -31,7 +96,14 @@ export {
   stripGatewayToolTips,
   stripGatewayToolTipsFromMessages,
 } from "./harness.js";
-export { checkAccess, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy } from "./access.js";
+export {
+  checkAccess,
+  corsHeaders,
+  corsPolicy,
+  type AccessDecision,
+  type AccessRequest,
+  type CorsPolicy,
+} from "./access.js";
 
 // Re-export tool utilities from core
 export {
@@ -62,6 +134,32 @@ export const HEALTH_PAYLOAD = { status: "ok" } as const;
 const CONTEXT_WINDOW_TOKENS = Number(process.env.M365_CONTEXT_WINDOW) || 1_000_000;
 const MAX_OUTPUT_TOKENS = Number(process.env.M365_MAX_OUTPUT_TOKENS) || 1_000_000;
 
+function modelEntry(id: string, window: number, created: number, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    object: "model",
+    created,
+    owned_by: "microsoft",
+    context_window: window,
+    max_context_length: window,
+    max_input_tokens: window,
+    max_output_tokens: MAX_OUTPUT_TOKENS,
+    ...extra,
+  };
+}
+
+function chatModelsPayload(created: number) {
+  return {
+    object: "list" as const,
+    data: getAvailableModels().map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created)),
+  };
+}
+
+/** Build only the static Chat catalog without probing Cowork/Code runtime state. */
+export function buildChatModelsPayload() {
+  return chatModelsPayload(Math.floor(Date.now() / 1000));
+}
+
 /** Build the OpenAI-compatible `GET /v1/models` payload: every Chat model ID, as
  *  before, then one ID per model on each enabled backend (M365_BACKENDS), named
  *  `<model>(<backend>)[_<window>][_credit]` (core backends.ts). A suffixed ID
@@ -72,26 +170,12 @@ export async function buildModelsPayload() {
   const created = Math.floor(Date.now() / 1000);
   const backends = enabledBackends();
   const catalog = backends.some((b) => b !== "chat") ? await runtimeCatalog() : null;
-  const entry = (id: string, window: number, extra: Record<string, unknown> = {}) => ({
-    id,
-    object: "model",
-    created,
-    owned_by: "microsoft",
-    // Non-standard but widely-read by OpenAI-compatible harnesses. Several
-    // aliases because clients disagree on the key name. Unknown keys are
-    // ignored by strict clients.
-    context_window: window,
-    max_context_length: window,
-    max_input_tokens: window,
-    max_output_tokens: MAX_OUTPUT_TOKENS,
-    ...extra,
-  });
   return {
     object: "list" as const,
     data: [
-      ...getAvailableModels().map((id) => entry(id, CONTEXT_WINDOW_TOKENS)),
+      ...chatModelsPayload(created).data,
       ...listModelEntries(backends, catalog).map((m) =>
-        entry(formatModelId(m), m.window ?? CONTEXT_WINDOW_TOKENS, {
+        modelEntry(formatModelId(m), m.window ?? CONTEXT_WINDOW_TOKENS, created, {
           x_m365_backend: m.backend,
           x_m365_model: m.base,
           x_m365_uses_credits: m.credits,
@@ -153,13 +237,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
       return res;
     };
 
-    const access = checkAccess({
-      method,
-      pathname,
-      origin,
-      authorization: req.headers.get("authorization"),
-      apiKey: req.headers.get("x-api-key"),
-    });
+    const access = checkAccess({ origin });
     if (access.kind === "deny") {
       return withCors(json(access.status, { error: { message: access.message, type: "invalid_request_error" } }));
     }

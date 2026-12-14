@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { resolveDefaultKeyword, type ProfileRegistry } from "./profiles.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadProfileRegistry, resolveDefaultKeyword, validateNonOverlappingDataDirs, type ProfileRegistry } from "./profiles.js";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 
@@ -102,3 +105,133 @@ describe("resolveDefaultKeyword", () => {
   });
 });
 
+
+
+describe("profile registry validation", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function registry(value: unknown): string {
+    const dir = mkdtempSync(join(tmpdir(), "m365-profiles-"));
+    dirs.push(dir);
+    const path = join(dir, "profiles.json");
+    writeFileSync(path, JSON.stringify(value));
+    return path;
+  }
+
+  it("accepts distinct valid profiles and a valid defaultProfile", () => {
+    const path = registry({
+      defaultProfile: "ato",
+      profiles: {
+        ato: { port: 4141, env: { M365_AGENT_ID: "T_123" }, models: ["gpt-5.5"] },
+        "work.secondary": { port: 4142 },
+      },
+    });
+    expect(loadProfileRegistry(path).defaultProfile).toBe("ato");
+  });
+
+  it("rejects invalid names and ports", () => {
+    expect(() => loadProfileRegistry(registry({ profiles: { "bad/name": { port: 4141 } } }))).toThrow(/invalid profile name/);
+    for (const port of [0, 65536, 1.5, "4141"]) {
+      expect(() => loadProfileRegistry(registry({ profiles: { ato: { port } } }))).toThrow(/invalid port/);
+    }
+  });
+
+  it("rejects duplicate ports before routing can become ambiguous", () => {
+    const path = registry({ profiles: { ato: { port: 4141 }, h2564: { port: 4141 } } });
+    expect(() => loadProfileRegistry(path)).toThrow(/both use port 4141/);
+  });
+
+  it("rejects a dangling defaultProfile", () => {
+    const path = registry({ defaultProfile: "ghost", profiles: { ato: { port: 4141 } } });
+    expect(() => loadProfileRegistry(path)).toThrow(/does not match any registered profile/);
+  });
+
+  it("rejects non-string env values and model entries", () => {
+    expect(() => loadProfileRegistry(registry({ profiles: { ato: { port: 4141, env: { SECRET: 42 } } } }))).toThrow(/env values must be strings/);
+    expect(() => loadProfileRegistry(registry({ profiles: { ato: { port: 4141, models: ["gpt-5.5", 7] } } }))).toThrow(/models must be an array of strings/);
+  });
+});
+
+describe("managed profile routing", () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function registry(value: unknown): string {
+    const dir = mkdtempSync(join(tmpdir(), "m365-managed-profiles-"));
+    dirs.push(dir);
+    const path = join(dir, "profiles.json");
+    writeFileSync(path, JSON.stringify(value));
+    return path;
+  }
+
+  it("defaults configured routing to auto mode and keeps its gateway port distinct", () => {
+    const path = registry({
+      routing: { port: 4140 },
+      profiles: { included: { port: 4141, dataDir: "./included" } },
+    });
+    expect(loadProfileRegistry(path).routing).toEqual({ mode: "auto", port: 4140 });
+  });
+
+  it("preserves an explicitly configured fixed routing mode", () => {
+    const path = registry({
+      routing: { mode: "fixed", port: 4140 },
+      profiles: { included: { port: 4141, dataDir: "./included" } },
+    });
+    expect(loadProfileRegistry(path).routing).toEqual({ mode: "fixed", port: 4140 });
+  });
+
+  it("validates routing modes and gateway ports against worker ports", () => {
+    for (const routing of [
+      { mode: "random", port: 4140 },
+      { mode: null, port: 4140 },
+      { mode: "auto", port: 0 },
+      { mode: "fixed", port: 4141 },
+    ]) {
+      const path = registry({ routing, profiles: { included: { port: 4141, dataDir: "./included" } } });
+      expect(() => loadProfileRegistry(path)).toThrow(/routing|port/i);
+    }
+  });
+
+  it("rejects account directories that overlap through canonical symlink paths", () => {
+    const root = mkdtempSync(join(tmpdir(), "m365-managed-dirs-"));
+    dirs.push(root);
+    const real = join(root, "accounts");
+    mkdirSync(real);
+    symlinkSync(real, join(root, "alias"));
+    const path = registry({
+      routing: { mode: "auto", port: 4140 },
+      profiles: {
+        included: { port: 4141, dataDir: join(real, "included") },
+        premium: { port: 4142, dataDir: join(root, "alias", "included", "nested") },
+      },
+    });
+    expect(() => loadProfileRegistry(path)).toThrow(/overlap/i);
+  });
+
+  it("checks resolved paths for equality and ancestor overlap", () => {
+    expect(() => validateNonOverlappingDataDirs({
+      included: "/var/lib/m365/accounts/included",
+      premium: "/var/lib/m365/accounts/included/cache",
+    })).toThrow(/overlap/i);
+    expect(() => validateNonOverlappingDataDirs({
+      included: "/var/lib/m365/accounts/included",
+      premium: "/var/lib/m365/accounts/premium",
+    })).not.toThrow();
+  });
+
+  it("leaves legacy registries without routing outside managed directory checks", () => {
+    const path = registry({
+      profiles: {
+        first: { port: 4141, dataDir: "/same/account" },
+        second: { port: 4142, dataDir: "/same/account" },
+      },
+    });
+    expect(loadProfileRegistry(path).routing).toBeUndefined();
+  });
+});
