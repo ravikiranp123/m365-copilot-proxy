@@ -5,8 +5,8 @@ Working guidance for this repo lives in **[AGENTS.md](AGENTS.md)** — read it f
 Start with the **Operating principles (read first)** and **How we work —
 hypothesis-driven** sections. In short:
 
-1. Always run sequentially — one thread at a time; the rate limit tracks
-   threads-started, not messages, and masquerades as `Disengaged`.
+1. Always run sequentially and with throttle prevention (`M365_AVOID_THROTTLING=1
+   M365_DEBUG=1`); stop immediately on `TurnBudgetHold` or `PerUserThrottled`.
 2. Chase all hunches — tangents to test any idea are encouraged; test, don't guess.
 3. The end goal is always a usable agent in **pi or openclaw**.
 4. Be scientific: hypothesize → predict → test → conclude (log it in

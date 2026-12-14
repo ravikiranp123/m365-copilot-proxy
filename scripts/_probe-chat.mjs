@@ -47,10 +47,26 @@
 
 const RS = "\x1E";
 
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
+import { awaitTurnBudget, budgetConfig, LOG_PATH, recordThrottle, recordTurn } from "../packages/core/dist/index.mjs";
 const ROOT = pathToFileURL(process.cwd()).href;
 const wsMod = await import(`${ROOT}/node_modules/.pnpm/ws@8.20.0/node_modules/ws/wrapper.mjs`);
 const WebSocket = wsMod.default ?? wsMod.WebSocket;
+
+/**
+ * Append a `[session]` line matching `turn-budget.ts`'s parser so the running
+ * proxy, bench, and later probes share the same turn/throttle history even when
+ * a probe runs without M365_DEBUG=1.
+ */
+function appendBudgetLog(logPath, line) {
+  if (!logPath) return;
+  try {
+    mkdirSync(dirname(logPath), { recursive: true });
+    appendFileSync(logPath, `[${new Date().toISOString()}] [INFO] [session] ${line}\n`);
+  } catch {}
+}
 
 const BASE_ALLOWED = [
   "Chat", "Suggestion", "InternalSearchQuery", "Disengaged",
@@ -276,8 +292,13 @@ function streamHubResult(value, errorCode, message, detail) {
  * @param {string} [o.streamingMode]  default "ConciseWithPadding" (Chathub), "ConciseV2" (StreamHub)
  * @param {number} [o.timeoutMs] default 120000
  * @param {(frame:object)=>void} [o.onFrame]  optional raw-frame sink
+ * @param {boolean} [o.avoidThrottling]  default true unless M365_AVOID_THROTTLING=0; enforces the shared turn budget and throttle hold before opening a WS
+ * @param {object} [o.budgetCfg]  optional BudgetConfig override (tests)
+ * @param {number} [o.budgetMaxWaitMs]  optional cap on budget wait before throwing TurnBudgetHold
+ * @param {string|null} [o.budgetLogPath]  debug log path for `[session]` turn/throttle accounting (default LOG_PATH; null disables file writes)
+ * @param {AbortSignal} [o.budgetSignal]  optional AbortSignal for the budget wait
  */
-export function oneTurn(o) {
+export async function oneTurn(o) {
   const {
     token, claims, text, agentId = null,
     // The defaults below that differ between the transports follow this one;
@@ -311,11 +332,30 @@ export function oneTurn(o) {
     // (docs/hypotheses.md §16 F28/F29). `false` / M365_SAVE_HISTORY=1 restores the
     // pre-#15 wire state most recorded probe evidence was taken under.
     temporaryChat = process.env.M365_SAVE_HISTORY !== "1",
+    // Throttle prevention: ON by default for probes so a probe never fires into
+    // an active throttle hold or burns past the shared turn-budget reserve.
+    // Set M365_AVOID_THROTTLING=0 or avoidThrottling:false only when explicitly
+    // testing throttling itself.
+    avoidThrottling = process.env.M365_AVOID_THROTTLING !== "0",
+    budgetCfg = undefined,
+    budgetMaxWaitMs = undefined,
+    budgetLogPath = LOG_PATH,
+    budgetSignal = undefined,
   } = o;
   if (transport !== "chathub" && transport !== "streamhub") {
     throw new Error(`oneTurn: transport must be "chathub" or "streamhub", not ${JSON.stringify(transport)}`);
   }
   const streamHub = transport === "streamhub";
+
+  if (avoidThrottling) {
+    const cfg = budgetCfg ? { ...budgetCfg, enabled: true } : { ...budgetConfig(), enabled: true };
+    await awaitTurnBudget({
+      cfg,
+      logged: budgetLogPath ?? false,
+      maxWaitMs: budgetMaxWaitMs,
+      signal: budgetSignal,
+    });
+  }
 
   const turn = {
     token, claims, text, agentId, tone, streamingMode, optionsSets, plugins,
@@ -326,6 +366,9 @@ export function oneTurn(o) {
     requestId: crypto.randomUUID(),
   };
   const request = streamHub ? streamHubRequest(turn) : chathubRequest(turn);
+
+  recordTurn();
+  appendBudgetLog(budgetLogPath, `Chat turn (probe): transport=${transport}, tone=${tone}, scenario=${scenario}`);
 
   return new Promise((resolve) => {
     const ws = new WebSocket(request.url, { headers: request.headers });
@@ -366,6 +409,10 @@ export function oneTurn(o) {
       clearTimeout(timer);
       clearTimeout(endGrace);
       try { ws.close(); } catch {}
+      if (result?.value === "Throttled") {
+        recordThrottle();
+        appendBudgetLog(budgetLogPath, `Turn result: Throttled (${result.errorCode ?? "PerUserThrottled"})`);
+      }
       if (streamHub) deltaText = [...streamTexts.values()].filter((t) => t.length > 0).join("\n\n");
       const fullText = snapshotText.length >= deltaText.length ? snapshotText : deltaText;
       resolve({

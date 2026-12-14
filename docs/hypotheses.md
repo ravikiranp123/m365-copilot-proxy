@@ -8591,3 +8591,50 @@ This rules out switching to the paid scenario as a fix for that refusal on this 
 **Prediction.** With a pre-send budget hold on h2564, the next bare-model request can keep its client thread ID, open a new upstream session on ATO, and recover a nonce that appeared only in older transcript history.
 
 **Result.** An isolated, rebuilt gateway with throttle protection enabled received HTTP 200 from h2564 for the opening GPT-5.6 turn. A synthetic throttle marker was then written to a temporary budget log read only by the isolated h2564 worker. The next request, a full-transcript continuation with the same client thread ID, returned HTTP 200 from ATO and reproduced the earlier nonce. Both turns were live StreamHub requests; budget pressure was injected locally because h2564's estimated bucket was above reserve. No upstream 429 was induced, and the running gateway was not restarted.
+## 69. Dec 12 2026 — `Ok` and prose stalls in OMP, and a live SSE smoke test
+
+**Done:** On OMP 19.5.0, set and read back `features.unexpectedStopDetection: smart`.
+The previous effective mode was `mechanical`, which doesn't judge visible text. In `smart`,
+[OMP's turn recovery](https://github.com/can1357/oh-my-pi/blob/v19.5.0/packages/coding-agent/src/session/turn-recovery.ts)
+sends the latest user request and final text-only reply to the `judge` role (locally configured
+as `new-api/gemini-auto`), then nudges the same conversation on a positive verdict. It doesn't
+rewind. The title generator uses `tiny` first (`new-api/gpt-41-mini` here), not `judge`;
+`smol` (`new-api/gpt-6-luna`) is a later title fallback. This proxy has no dedicated aux
+lane; the sibling `copilot-responses-proxy` pool is a design reference, not part of this path.
+No live model requests were made in this investigation.
+
+### H69a — does OMP `smart` recover real prose stalls without retrying legitimate answers? 🔴
+**Probe:** restart OMP and try known promise-and-stop turns, bare `Ok` on action requests,
+and legitimate final prose, acknowledgments and approval requests. Record the verdict, selected
+judge route, whether it nudged, and whether the task actually progressed. **Prediction:** it
+catches promise-and-stop prose more reliably than bare `Ok`. False nudges on legitimate prose
+or positive verdicts without progress argue against relying on it alone.
+
+### H69b — does clean replay beat an in-thread nudge for a clear `Ok` stall? 🔴
+**Probe:** capture real stalls and compare no retry, one targeted nudge, and one fresh
+upstream conversation seeded with history immediately before the bad reply. Run serially
+with cooldowns; record recovery, extra turns, thread starts and latency. The existing 5/6
+in-thread vs 6/6 fresh result (§31 F82) was on generic give-ups, not bare acknowledgments.
+Tag whether a stall followed chunked replay: intermediate parts explicitly request `OK`
+(`packages/proxy-lib/src/replay.ts`); carryover to the final turn is unproven. **Falsified**
+if fresh replay doesn't improve meaningful recovery enough to justify the extra thread cost.
+Don't replay after emitting a tool call.
+
+### H69c — would a contextual aux judge add value beyond OMP's judge? 🔴
+Only pursue if H69a leaves meaningful gaps. Shadow-test a dedicated, serial warm thread
+(not the title lane) on labeled real stalls and legitimate prose controls. Give each case the
+current task, relevant recent tool outcomes and candidate reply; return `done`, `blocked`,
+`action pending` or `unsure`, without tools. Shuffle cases and alternate conflicting neighbors
+to test history bleed. Keep data within the same trust boundary, with Work IQ off if using
+M365. Fail open on uncertainty, parse errors or timeouts. **Falsified** if the judge doesn't
+recover more real stalls than the baseline at an acceptable false-retry rate, or verdicts
+change with prior cases. No aux implementation or automatic proxy retry was shipped.
+
+### H69d — what actually arrives incrementally on live SSE? 🔴
+The isolated proxy streaming suite passed 333/333 (`pnpm exec vitest run --root packages/proxy-lib
+src/streaming.test.ts`). `scripts/proxy-verify.mjs` still hardcodes `stream: false`.
+**Probe:** add `--stream` to the smoke verifier and timestamp first SSE event, reasoning,
+visible text and complete tool call; run a text-only turn and a harmless tool turn serially.
+**Prediction:** an immediate SSE start, live no-tool text only if upstream emits deltas,
+and complete validated tool arguments in tool mode. Check whether the wire timing matches
+that prediction per model/transport; an early SSE event alone does not prove text streaming.

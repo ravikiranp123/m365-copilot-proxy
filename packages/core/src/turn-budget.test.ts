@@ -60,6 +60,16 @@ describe("readLogEvents", () => {
     expect(evs.at(-1)!.t).toBe(T0 + 3000);
   });
 
+  it("parses profile-prefixed [session] lines when M365_PROFILE is set", () => {
+    const { file } = logDir([
+      `[${iso(T0)}] [INFO] [h2564] [session] Chat turn 0: model=gpt-5.6, isFirst=true, text="x"\n`,
+      `[${iso(T0 + 1000)}] [INFO] [h2564] [session] Turn result: Throttled (PerUserThrottled)\n`,
+    ]);
+    const evs = readLogEvents(file);
+    expect(evs.map((e) => e.kind)).toEqual(["turn", "throttled"]);
+    expect(evs.map((e) => e.t)).toEqual([T0, T0 + 1000]);
+  });
+
   it("holds back a line still being written until its newline arrives", () => {
     const { file } = logDir([turnLine(T0)]);
     const partial = turnLine(T0 + 1000, 1);

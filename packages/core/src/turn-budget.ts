@@ -112,7 +112,7 @@ export function budgetConfig(env: Record<string, string | undefined> = process.e
   };
 }
 
-const EVENT = /^\[(\d{4}-\d\d-\d\dT[\d:.]+Z)\] \[\w+\] \[session\] (Chat turn|Turn result: Throttled)/gm;
+const EVENT = /^\[(\d{4}-\d\d-\d\dT[\d:.]+Z)\] \[\w+\](?: \[[^\]]+\])? \[session\] (Chat turn|Turn result: Throttled)/gm;
 const LOG_FILE = /debug.*\.log$/;
 const SKIP_DIR = /^(browser-profile|node_modules)$|frames/;
 
@@ -311,13 +311,14 @@ export function recordThrottle(nowMs = Date.now()): void {
  * The bucket as the proxy sees it: the logs, this process's grants, and its own
  * turns unless `logged` says its debug log already holds them.
  */
-export function proxyBudgetStatus(nowMs = Date.now(), cfg: BudgetConfig = budgetConfig(), logged = fileLoggingEnabled()): ReturnType<typeof budgetStatus> {
+export function proxyBudgetStatus(nowMs = Date.now(), cfg: BudgetConfig = budgetConfig(), logged: boolean | string = fileLoggingEnabled()): BudgetState & { logs: number; windowMin: number } {
   pruneOwn(nowMs);
   const extra: BudgetEvent[] = [
     ...(logged ? [] : ownEvents),
     ...grants.map((t, i) => ({ t, kind: "turn" as const, line: `grant:${t}:${i}` })),
   ];
-  const dirs = logged && !cfg.dirs.includes(LOG_PATH) ? [...cfg.dirs, LOG_PATH] : cfg.dirs;
+  const logPath = typeof logged === "string" ? logged : LOG_PATH;
+  const dirs = logged && !cfg.dirs.includes(logPath) ? [...cfg.dirs, logPath] : cfg.dirs;
   return budgetStatus(nowMs, { ...cfg, dirs }, extra);
 }
 
@@ -344,8 +345,8 @@ export interface AwaitTurnBudgetOptions {
   /** Wait at most this long in total, and never past cfg.maxWaitMin; longer waits throw TurnBudgetHold. */
   maxWaitMs?: number;
   cfg?: BudgetConfig;
-  /** Whether this process's turns reach its debug log (default: M365_DEBUG / M365_TRACE). */
-  logged?: boolean;
+  /** Whether this process's turns reach its debug log (default: M365_DEBUG / M365_TRACE), or the log file path. */
+  logged?: boolean | string;
   now?: () => number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }

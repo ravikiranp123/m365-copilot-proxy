@@ -91,13 +91,15 @@ the caller's terminal, is the default Git starting point for independent worktre
 
 Hard-won defaults for working on this proxy. Internalize these before touching anything.
 
-1. **Always run sequentially — one thread at a time.** The rate limit is real but
-   weird: it tracks *conversations/threads started per unit time*, not messages (F13),
-   and it surfaces as `Disengaged`-looking 502s that are actually throttle. Never fire
-   concurrent requests, and never loop fresh conversations back-to-back. Space experiment
-   runs out (generous cooldowns between threads). A real pi/openclaw session — one long
-   thread, many messages — is cheap; it's our *experiments* (a new thread per task) that
-   burn the thread budget and trigger the throttle.
+1. **Always run sequentially — one thread at a time.** The rate limit tracks both
+   fresh threads (F13) and a per-user turn bucket (~100 turns, refills ~1.6/min;
+   `packages/core/src/turn-budget.ts`, F58) with a ~75-min idle hold after
+   `PerUserThrottled`. Never fire concurrent requests, and never loop fresh
+   conversations or probes back-to-back without throttle prevention: check
+   `node scripts/bench/turn-budget.mjs status --need <N>` first, run live probes
+   with `M365_AVOID_THROTTLING=1 M365_DEBUG=1` through `scripts/_probe-chat.mjs`
+   (or `awaitTurnBudget()`), and stop immediately on `TurnBudgetHold` or
+   `PerUserThrottled`.
 
 2. **Chase all hunches — tangents are encouraged.** This is an undocumented API we're
    reverse-engineering. The moment you think *"oh, maybe X works like this"* — stop and
@@ -155,10 +157,12 @@ hypothesis that teaches us something.
 - **Probes live in `scripts/`** — small, single-purpose, read-mostly. Reuse
   `scripts/_probe-chat.mjs` (one M365 turn in → structured result out; supports
   `optionsSets` / `extraAllowed` / `plugins` / `variants` / `tone` / agent
-  overrides; Chathub by default, StreamHub with `transport: "streamhub"` or
-  `M365_TRANSPORT=streamhub`, as for the proxy) and copy an existing probe rather
-  than starting from scratch. Record the result's `transport` with every turn a
-  probe saves or prints: the variable changes it without a change to the probe.
+  overrides; enforces `turn-budget.ts` by default unless `M365_AVOID_THROTTLING=0`;
+  Chathub by default, StreamHub with `transport: "streamhub"` or
+  `M365_TRANSPORT=streamhub`, as for the proxy — prefer StreamHub for live work)
+  and copy an existing probe rather than starting from scratch. Record the
+  result's `transport` with every turn a probe saves or prints: the variable
+  changes it without a change to the probe.
   A probe that sets its own scenario, `variants` or `streamingMode` sends the
   proxy's values over StreamHub (`getStreamHubScenario()`, `streamhub11`,
   `ConciseV2`): the proxy doesn't use Chathub's included/paid split there. A non-premium account gets

@@ -1,11 +1,14 @@
 // The probe helper's scenario pair and the probes' reading of licence refusals
 // (hypotheses §49 F145, F146). No M365 turns: the helper's `ws` is a stand-in
 // that records the URL the helper opens and ends the turn at once.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const fake = vi.hoisted(() => {
   const RS = "\x1e";
-  const state = { urls: [] };
+  const state = { urls: [], nextOutcome: null };
   class FakeWs {
     constructor(url) {
       state.urls.push(url);
@@ -25,9 +28,15 @@ const fake = vi.hoisted(() => {
         const frame = JSON.parse(f);
         if (frame.protocol === "json") reply({});
         // The turn itself: Chathub's `chat` invocation, StreamHub's `chat_request` item.
-        if (frame.target === "chat") reply({ type: 2, invocationId: "0", item: { result: { value: "Success" } } });
+        if (frame.target === "chat") {
+          const outcome = state.nextOutcome ?? { value: "Success" };
+          reply({ type: 2, invocationId: "0", item: { result: outcome } });
+        }
         if (frame.item?.type === "chat_request") {
-          reply({ type: 2, invocationId: "1", item: { type: "request_end", outcome: { category: "Success" } } });
+          const outcome = state.nextOutcome
+            ? { category: state.nextOutcome.value, code: state.nextOutcome.errorCode }
+            : { category: "Success" };
+          reply({ type: 2, invocationId: "1", item: { type: "request_end", outcome } });
         }
       }
     }
@@ -40,11 +49,11 @@ const fake = vi.hoisted(() => {
 // The helper imports `ws` from this path (built from the cwd, the repo root).
 vi.mock("../node_modules/.pnpm/ws@8.20.0/node_modules/ws/wrapper.mjs", () => ({ default: fake.FakeWs }));
 
-import { getStreamHubScenario } from "../packages/core/dist/index.mjs";
+import { budgetConfig, getStreamHubScenario, parseEvents, resetTurnBudget, TurnBudgetHold } from "../packages/core/dist/index.mjs";
 import { oneTurn } from "./_probe-chat.mjs";
 import { classifyRow, isLicenceRefusal, outcome, selfId, summarize } from "./agent-tone-probe.mjs";
 
-const VARS = ["M365_TRANSPORT", "M365_SCENARIO", "M365_LICENSE_TYPE"];
+const VARS = ["M365_TRANSPORT", "M365_SCENARIO", "M365_LICENSE_TYPE", "M365_AVOID_THROTTLING"];
 const saved = Object.fromEntries(VARS.map((k) => [k, process.env[k]]));
 const setVars = (vars) => {
   for (const k of VARS) delete process.env[k];
@@ -54,7 +63,10 @@ const setVars = (vars) => {
 /** One helper turn against the stand-in; what its URL carried. */
 async function sent(opts) {
   const before = fake.state.urls.length;
-  const r = await oneTurn({ token: "token", claims: { oid: "oid-1", tid: "tid-1" }, text: "pong", timeoutMs: 5000, ...opts });
+  const r = await oneTurn({
+    token: "token", claims: { oid: "oid-1", tid: "tid-1" }, text: "pong", timeoutMs: 5000,
+    avoidThrottling: false, budgetLogPath: null, ...opts,
+  });
   const url = new URL(fake.state.urls[before]);
   return {
     transport: r.transport,
@@ -64,10 +76,13 @@ async function sent(opts) {
   };
 }
 
+afterEach(() => {
+  fake.state.nextOutcome = null;
+  resetTurnBudget();
+  for (const k of VARS) (saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k]));
+});
+
 describe("_probe-chat.mjs: the scenario pair a turn goes out under", () => {
-  afterEach(() => {
-    for (const k of VARS) (saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k]));
-  });
 
   it("over StreamHub, with M365_SCENARIO / M365_LICENSE_TYPE unset: officeweb + Premium, the proxy's pair", async () => {
     setVars({});
@@ -171,5 +186,78 @@ describe("licence refusals read as UNLICENSED (agent-tone-probe; tone-probe uses
     expect(classifyRow({ tone: "magic", note: "" }, { ...answered, agentHandled: true }, null).verdict).toBe("SUPPORTED");
     expect(outcome(turn("", { result: { value: "Throttled", errorCode: "PerUserThrottled" }, answerOrigin: null }))).toBe("THROTTLED");
     expect(outcome(turn("Sorry, I wasn't able to respond to that.", { result: { value: "InternalError" }, answerOrigin: "BotConnection" }))).toBe("REGISTERED_BUT_DEAD");
+  });
+});
+
+describe("_probe-chat.mjs: throttle prevention", () => {
+  const dirs = [];
+  afterEach(() => {
+    while (dirs.length) rmSync(dirs.pop(), { recursive: true, force: true });
+  });
+
+  function makeBudgetDir(lines = []) {
+    const dir = mkdtempSync(join(tmpdir(), "probe-budget-"));
+    dirs.push(dir);
+    const logFile = join(dir, "debug.log");
+    if (lines.length) writeFileSync(logFile, `${lines.join("\n")}\n`);
+    return { dir, logFile, cfg: { ...budgetConfig({}), dirs: [dir], enabled: true } };
+  }
+
+  it("blocks with TurnBudgetHold before opening a WS when a throttle hold is active, even with M365_AVOID_THROTTLING unset", async () => {
+    setVars({});
+    const recentThrottle = `[${new Date(Date.now() - 5 * 60_000).toISOString()}] [INFO] [session] Turn result: Throttled (PerUserThrottled)`;
+    const { cfg } = makeBudgetDir([recentThrottle]);
+    const before = fake.state.urls.length;
+    await expect(
+      oneTurn({
+        token: "token", claims: { oid: "oid-1", tid: "tid-1" }, text: "pong", timeoutMs: 5000,
+        transport: "streamhub", budgetCfg: cfg, budgetLogPath: null,
+      }),
+    ).rejects.toBeInstanceOf(TurnBudgetHold);
+    expect(fake.state.urls.length).toBe(before);
+  });
+
+  it("records probe turns and throttle events to the shared budget log so subsequent turns and the proxy see them", async () => {
+    setVars({});
+    const { cfg, logFile } = makeBudgetDir();
+    fake.state.nextOutcome = { value: "Throttled", errorCode: "PerUserThrottled" };
+    const r = await oneTurn({
+      token: "token", claims: { oid: "oid-1", tid: "tid-1" }, text: "pong", timeoutMs: 5000,
+      transport: "streamhub", tone: "Gpt_63_Astra_Reasoning", budgetCfg: cfg, budgetLogPath: logFile,
+    });
+    expect(r.result).toEqual({ value: "Throttled", errorCode: "PerUserThrottled" });
+    const events = parseEvents(readFileSync(logFile, "utf8"));
+    expect(events.map((e) => e.kind)).toEqual(["turn", "throttled"]);
+
+    // Next turn immediately blocks without opening a WS.
+    const before = fake.state.urls.length;
+    await expect(
+      oneTurn({
+        token: "token", claims: { oid: "oid-1", tid: "tid-1" }, text: "pong", timeoutMs: 5000,
+        transport: "streamhub", budgetCfg: cfg, budgetLogPath: logFile,
+      }),
+    ).rejects.toBeInstanceOf(TurnBudgetHold);
+    expect(fake.state.urls.length).toBe(before);
+  });
+
+  it("does not double-count turns across calls sharing a custom budgetLogPath", async () => {
+    setVars({});
+    const { dir, logFile } = makeBudgetDir();
+    // Capacity 22, reserve 20: room for exactly 2 turns, not 3 (and if a turn were double-counted, turn 2 would block).
+    const cfg = { ...budgetConfig({}), dirs: [dir], capacity: 22, reserve: 20, maxWaitMin: 0, enabled: true };
+    await oneTurn({
+      token: "token", claims: { oid: "oid-1", tid: "tid-1" }, text: "pong", timeoutMs: 5000,
+      transport: "streamhub", budgetCfg: cfg, budgetLogPath: logFile,
+    });
+    await oneTurn({
+      token: "token", claims: { oid: "oid-1", tid: "tid-1" }, text: "pong", timeoutMs: 5000,
+      transport: "streamhub", budgetCfg: cfg, budgetLogPath: logFile,
+    });
+    await expect(
+      oneTurn({
+        token: "token", claims: { oid: "oid-1", tid: "tid-1" }, text: "pong", timeoutMs: 5000,
+        transport: "streamhub", budgetCfg: cfg, budgetLogPath: logFile,
+      }),
+    ).rejects.toBeInstanceOf(TurnBudgetHold);
   });
 });

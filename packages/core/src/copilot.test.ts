@@ -263,7 +263,8 @@ describe("GPT-6.2 Sol and Astra, GPT-6 Astra, Claude Fable (§45)", () => {
     // Included: both GPT-6.2 tones serve there; GPT-6 Astra gives the BotConnection apology (F121).
     // On a premium account a GPT-6.2 Sol turn lowered GPT62SolQuery* there too (§66 F186); other
     // accounts haven't been read (H66a), so no model maps to that budget.
-    for (const id of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
+    expect(getToneForModel("gpt-6.3-astra")).toBe("Gpt_63_Astra_Reasoning");
+    for (const id of ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"]) {
       expect(getScenarioForModel(id)).toEqual(INCLUDED);
       expect(meteredBudgetOf(id)).toBeNull();
     }
