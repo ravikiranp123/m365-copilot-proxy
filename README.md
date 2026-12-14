@@ -287,8 +287,8 @@ Point [pi](https://pi.dev/) at it via `~/.pi/agent/models.json`:
 }
 ```
 
-> `apiKey` is a client configuration placeholder; it does not authenticate to the proxy.
-> The proxy binds to `127.0.0.1` and refuses browser origins by default.
+> `apiKey` is a placeholder unless you set `M365_PROXY_KEY` on the proxy, in which case
+> it must match. The proxy binds to `127.0.0.1` and refuses browser origins by default.
 
 To let the model see images — a screenshot, a chart the agent drew, a PNG it `read`s — add
 `"input": ["text", "image"]` to each model entry. pi then sends them as `image_url` parts and the proxy
@@ -317,7 +317,7 @@ reserve, it waits before each turn, inside the open stream so pi doesn't time ou
 
 ### Managed multi-profile gateway (local operator)
 
-The steps above start the **legacy direct proxy**. To keep multiple M365 accounts running at once, configure an isolated StreamHub worker per account and one **unauthenticated, loopback-only** managed gateway. This is a single-trusted-operator setup: anyone with local access to the ports can use your accounts and consume quota. The managed gateway does not authenticate callers. The legacy direct proxy optionally requires `M365_PROXY_KEY` or `M365_PROXY_KEY_FILE` (`apiKeyFile` on NixOS), sent as a bearer token or `x-api-key`. Do not expose the proxy, gateway or workers through `HOST=0.0.0.0`, a container port mapping, a tunnel or a reverse proxy. `apiKey: "not-needed"` is merely a client configuration placeholder.
+The steps above start the **legacy direct proxy**. To keep multiple M365 accounts running at once, configure an isolated StreamHub worker per account and one managed gateway bound to `127.0.0.1`. It shares the same CORS (`M365_CORS_ORIGIN`) and optional API-key (`M365_PROXY_KEY` / `M365_PROXY_KEY_FILE`) handling as the direct proxy.
 
 Copy `config/profiles.example.json` to the gitignored `config/profiles.json`, set a distinct `dataDir`, port and `models` allow-list for each profile, and put each account's `secrets.json` in its own data directory (or use `pnpm profiles add <name> --secrets <path> --model <id>`). Configure `routing.port` on a third port, distinct from the worker ports. For example:
 
@@ -435,7 +435,9 @@ module:
             # JSON with { email, password, mfaSecret } — kept out of the Nix store,
             # delivered via systemd LoadCredential. Manage with sops-nix/agenix.
             secretsFile = "/run/secrets/m365-copilot.json";
-            # port = 4141;          # default; listener is loopback-only
+            # port = 4141;          # default
+            # host = "127.0.0.1";   # default — do not expose; unauthenticated, paid account
+            # openFirewall = false;
           };
         }
       ];
@@ -992,7 +994,8 @@ not an exemption from your organization's Conditional Access policy.
 | `M365_NO_EARLY_STOP` | Set to `1` to let a tool turn run to its end after the model starts writing its own `<tool_response>`. By default the proxy stops the turn once that invented tail passes `M365_EARLY_STOP_AFTER` chars (the invented part is cut either way), which saves minutes when the model invents the rest of the session (#65) |
 | `M365_EARLY_STOP_AFTER` | How many chars of a model-written `<tool_response>` tail a tool turn may run before the proxy stops it (default `2000`; `0` stops at the tag). M365 keeps a short tail in the conversation and the model seems to follow it: stopping at the tag cost Sonnet 4.6 10% more turns in real pi, the default none measurable ([hypotheses §35](docs/hypotheses.md)) |
 | `M365_STREAM_ERROR_MODE` | How a streaming request that fails after its HTTP 200 is reported: `chunk` (an OpenAI-style `error` chunk) or `text` (the reason as the assistant's message, with `finish_reason: "stop"`). Unset, Claude Code and Codex user-agents get `text` and every other client gets `chunk`. Through copilot-api, an error chunk made Claude Code retry the turn ten times, each retry opening fresh M365 conversations ([docs/claude-code-codex.md](docs/claude-code-codex.md)). |
-| `HOST` / `NITRO_HOST` | Legacy direct proxy: bind address (default `127.0.0.1`). The proxy does not authenticate callers; keep it on loopback rather than exposing it on another interface. Managed gateway and workers require loopback and must never be publicly exposed. |
+| `HOST` / `NITRO_HOST` | Address the standalone `m365-proxy` binds. Default `127.0.0.1`; `0.0.0.0` listens on every interface. Anyone who reaches the port spends your M365 account, so pair that with `M365_PROXY_KEY`. |
+| `M365_PROXY_KEY` / `M365_PROXY_KEY_FILE` | When set, every request except `GET /health` must send the key as `Authorization: Bearer <key>` or `x-api-key: <key>` (401 otherwise). pi and openclaw send their configured `apiKey` that way. The NixOS module's `apiKeyFile` sets the file variant. |
 | `M365_CORS_ORIGIN` | Comma-separated browser origins allowed to call the proxy, or `*` for any. Unset, no CORS headers are sent and any request with an `Origin` header gets a 403, which stops web pages (including DNS-rebinding ones) from driving your account. CLI clients send no `Origin` and are unaffected. |
 | `M365_MAX_REQUEST_BYTES` / `M365_REQUEST_BODY_TIMEOUT_MS` | Limits on a `POST /v1/chat/completions` body: the most bytes the proxy reads (default `33554432`, 32 MiB) and the most time it waits for all of it (default `30000` ms). A longer or slower body gets a 413 or 408; invalid UTF-8 or JSON gets a 400. |
 | `M365_HARNESS_PROMPT` | For Claude Code and Codex user-agents only: `off` (default) sends their prompts as they are; `clean` drops what M365's models read as an injection — Anthropic's billing header, the "You are Claude Code / a Claude agent, built on Anthropic's Claude Agent SDK / a coding agent running in the Codex CLI" lines, and `<system-reminder>` blocks (model ID, token budget, git attribution; the environment and date ones are unwrapped); `lean` also cuts each tool description to ~700 characters. Sonnet 5 in Claude Code went from 0/3 to 3/3 with `lean` ([docs/claude-code-codex.md](docs/claude-code-codex.md), [hypotheses §39](docs/hypotheses.md)). |

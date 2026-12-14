@@ -42,7 +42,9 @@ pnpm install
 pnpm build
 ```
 
-Then start the **legacy direct proxy** on port 4143 (copilot-api takes 4141). It listens on 127.0.0.1 unless `HOST` says otherwise. To require a key, set `M365_PROXY_KEY` (or `M365_PROXY_KEY_FILE`) and configure the same value in copilot-api. The managed gateway and workers are keyless and loopback-only. See [README: Managed multi-profile gateway](../README.md#managed-multi-profile-gateway-local-operator).
+Then start it on port 4143 (copilot-api takes 4141). It listens on 127.0.0.1 unless `HOST` says
+otherwise. To require a key too, set `M365_PROXY_KEY` (or `M365_PROXY_KEY_FILE`) and give copilot-api
+the same value in step 3.
 
 Windows (PowerShell):
 
@@ -161,8 +163,9 @@ node dist/main.js start --port 4141
 ```
 
 It listens on 127.0.0.1 by default. Models appear as `m365/<model id>`, and any ID the proxy knows
-routes, listed here or not: `curl -s http://127.0.0.1:4141/v1/models` should show them.
-If you set a key for the direct proxy in step 2, put it in the provider's `apiKey` (copilot-api sends it as a bearer token). If copilot-api has `auth.apiKeys`, use one of its keys wherever the steps below say `not-needed`; those keys authenticate to copilot-api, not to the M365 proxy or managed gateway.
+routes, listed here or not: `curl -s http://127.0.0.1:4141/v1/models` should show them. If you set
+`M365_PROXY_KEY` in step 2, put it in the provider's `apiKey` (copilot-api sends it as a bearer). If the
+file has `auth.apiKeys`, use one of those keys wherever the steps below say `not-needed`.
 
 To run a model on Cowork or Code (Copilot's agent runtime: longer turns, charged to your Copilot
 credits; [Backends](../README.md#backends-chat-cowork-and-code)), pick its ID: the proxy offers all three
@@ -181,7 +184,7 @@ In a shell, quote such an ID: `claude --model "m365/claude-sonnet-5.5(cowork)_64
 
 ### Managed multi-profile routing and thread IDs
 
-The instructions in steps 2–3 above use a **single-account legacy direct proxy**; their Codex/Claude Code examples do not establish a managed-thread identity. To run a separate managed topology, use the profile registry, `pnpm profiles start all`, and gateway port described in [README: Managed multi-profile gateway](../README.md#managed-multi-profile-gateway-local-operator). Change the copilot-api provider `baseUrl` to that loopback gateway port only if the client/translator forwards a stable, distinct `X-M365-Thread-ID` header on **every** chat turn, including tool-result continuations. Check the forwarded header end-to-end rather than assuming an OpenAI `user`, `prompt_cache_key`, model catalog, or copilot-api session automatically supplies it. Missing IDs return HTTP 400; a repeated ID is the **same** thread and cannot switch accounts or models. Use `profile/model` for fixed routing or a bare model for new-thread auto placement. There is no Pi extension or gateway API key to install. If your client cannot forward the header, keep the direct setup here instead; do not assign one static ID to all requests. Managed ports must remain loopback-only, with no public admin mutations.
+The instructions in steps 2–3 above use a **single-account legacy direct proxy**; their Codex/Claude Code examples do not establish a managed-thread identity. To run a separate managed topology, use the profile registry, `pnpm profiles start all`, and gateway port described in [README: Managed multi-profile gateway](../README.md#managed-multi-profile-gateway-local-operator). Change the copilot-api provider `baseUrl` to that gateway port only if the client/translator forwards a stable, distinct `X-M365-Thread-ID` header on **every** chat turn, including tool-result continuations. Check the forwarded header end-to-end rather than assuming an OpenAI `user`, `prompt_cache_key`, model catalog, or copilot-api session automatically supplies it. Missing IDs return HTTP 400; a repeated ID is the **same** thread and cannot switch accounts or models. Use `profile/model` for fixed routing or a bare model for new-thread auto placement. There is no Pi extension to install. If your client cannot forward the header, keep the direct setup here instead; do not assign one static ID to all requests.
 
 ## 4. Codex
 
