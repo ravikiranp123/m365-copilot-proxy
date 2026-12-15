@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { McpToolBridge } from "./mcp-bridge.js";
 
 // Replace core's ModelSession with a scripted fake so we can exercise the handler's
 // streaming path with no auth/WebSocket. Everything else in core stays real.
@@ -148,6 +149,57 @@ const servedBy: number[] = [];
 
 const { handleChatCompletion, SessionPool, ChatCompletionRequest } = await import("./index.js");
 const { ProseSupervisor } = await import("./prose-supervisor.js");
+
+it("opens native MCP SSE before a tool call and streams the parked turn after its result", async () => {
+  vi.stubEnv("M365_NATIVE_MCP_AGENT_ID", "test-native-agent");
+  const gate = Promise.withResolvers<void>();
+  scripted.gate = gate.promise;
+  scripted.reasoning = ["Checking the result"];
+  scripted.deltas = ["Found ", "42"];
+  const bridge = new McpToolBridge();
+  const pool = new SessionPool({ getToken: async () => "unused", useAgent: false });
+  const user = { role: "user", content: "read the result" };
+  const send = (messages: unknown[]) => handleChatCompletion(ChatCompletionRequest.parse({
+    model: "m365-copilot", stream: true, messages,
+    tools: [{ type: "function", function: { name: "read_file" } }],
+  }), pool, { mcpBridge: bridge });
+  try {
+    const response = await send([user]);
+    expect(response.headers.get("content-type")).toBe("text/event-stream");
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    expect(decoder.decode((await reader.read()).value)).toContain('"role":"assistant"');
+    const cid = `conv-${scripted.ids}`;
+    const parked = bridge.handleRequest(new Request("http://localhost/mcp", {
+      method: "POST", headers: { "x-microsoft-ai-conversationid": cid },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file" } }),
+    }));
+    let first = "";
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      first += decoder.decode(next.value, { stream: true });
+    }
+    const call = JSON.parse(first.split("\n").find(line => line.includes('"tool_calls":['))!.slice(6)).choices[0].delta.tool_calls[0];
+    expect(first).toContain('"finish_reason":"tool_calls"');
+    expect(first).toContain("data: [DONE]");
+    expect(call.function.name).toBe("read_file");
+
+    const resumed = await send([user, { role: "assistant", tool_calls: [call] }, { role: "tool", tool_call_id: call.id, content: "42" }]);
+    expect((await (await parked).json()).result.content[0].text).toBe("42");
+    gate.resolve();
+    const second = await resumed.text();
+    expect(second).toContain('"reasoning_content":"Checking the result"');
+    expect(second).toContain('"content":"Found "');
+    expect(second).toContain('"content":"42"');
+    expect(second).not.toContain('"content":"Found 42"');
+    expect(second).toContain('"finish_reason":"stop"');
+    expect(scripted.runs).toBe(1);
+  } finally {
+    gate.resolve();
+    vi.unstubAllEnvs();
+  }
+});
 const { resetAgentRoutes, resetPriorityAccessState, noteRequestOutcome, isDegradationBackoff, TurnBudgetHold, noteWebSearchOverflow, toneUsesWebSearch, resetWebSearchOverflow } = await import("@m365-copilot/core");
 
 // The proxy remembers a priority-access wall and degradation backoff for the

@@ -848,17 +848,68 @@ export async function handleChatCompletion(
       conv.sentMessageCount = body.messages.length;
       conv.servedModel = requestedModel;
       conv.lastReply = ev.kind === "tool_call" ? ev.callId : ev.text.trim();
-      opts.onFirstOutput?.();
-      return buildNativeMcpResponse(ev, request.model, Boolean(body.stream));
+    };
+    const respond = async (cid: string) => {
+      if (!body.stream) {
+        const ev = await mcpBridge.awaitNextEvent(cid, opts.signal);
+        if (ev.kind === "error") return jsonResponse(502, { error: { message: ev.error.message, type: "upstream_error" } });
+        finishNativeMcpEvent(ev);
+        opts.onFirstOutput?.();
+        return buildNativeMcpResponse(ev, request.model, false);
+      }
+
+      const abort = new AbortController();
+      const signal = opts.signal ? AbortSignal.any([opts.signal, abort.signal]) : abort.signal;
+      return sseResponse(new ReadableStream({
+        async start(controller) {
+          const encoder = new TextEncoder();
+          const base = { id: `chatcmpl-${crypto.randomUUID()}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: request.model };
+          const send = (data: unknown) => {
+            if (!abort.signal.aborted) controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
+          };
+          const chunk = (delta: object, finish_reason: string | null = null) =>
+            send({ ...base, choices: [{ index: 0, delta, finish_reason }] });
+          let observed = false;
+          const firstOutput = () => {
+            if (!observed) opts.onFirstOutput?.();
+            observed = true;
+          };
+          chunk({ role: "assistant" });
+          const heartbeat = setInterval(() => chunk({}), 15000);
+          try {
+            const ev = await mcpBridge.awaitNextEvent(cid, signal, (field, delta) => {
+              if (!delta) return;
+              firstOutput();
+              chunk({ [field]: delta });
+            });
+            if (abort.signal.aborted) return;
+            if (ev.kind === "error") {
+              const error = { message: ev.error.message, type: "upstream_error" };
+              if (!managed && streamErrorsAsText(opts.userAgent)) {
+                chunk({ content: streamErrorText(error) });
+                chunk({}, "stop");
+              } else send({ ...base, error });
+            } else {
+              finishNativeMcpEvent(ev);
+              firstOutput();
+              if (ev.kind === "tool_call") {
+                chunk({ tool_calls: [{ index: 0, id: ev.callId, type: "function", function: { name: ev.toolName, arguments: JSON.stringify(ev.toolArgs) } }] });
+              }
+              chunk({}, ev.kind === "tool_call" ? "tool_calls" : "stop");
+            }
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          } finally {
+            clearInterval(heartbeat);
+          }
+        },
+        cancel: () => abort.abort(),
+      }));
     };
     const resumeCallId = last?.role === "tool" ? last.tool_call_id : undefined;
     if (resumeCallId && mcpBridge.hasParkedCall(resumeCallId)) {
       const resumedCid = mcpBridge.resolveToolResult(resumeCallId, getMessageContent(last));
-      if (resumedCid === session.conversationId) {
-        const ev = await mcpBridge.awaitNextEvent(resumedCid, opts.signal);
-        if (ev.kind === "error") return jsonResponse(502, { error: { message: ev.error.message, type: "upstream_error" } });
-        return finishNativeMcpEvent(ev);
-      }
+      if (resumedCid === session.conversationId) return respond(resumedCid);
     }
     if (hasTools && body.tools) {
       const cid = session.conversationId;
@@ -868,9 +919,7 @@ export async function handleChatCompletion(
         session.run(prompt, requestedModel, signal, true, [], () => awaitTurnBudget({ signal }),
           { ...turnOptions, onReasoning, agentIdOverride: mcpAgentId, allowAgentOnStreamHub: true }),
       );
-      const ev = await mcpBridge.awaitNextEvent(cid, opts.signal);
-      if (ev.kind === "error") return jsonResponse(502, { error: { message: ev.error.message, type: "upstream_error" } });
-      return finishNativeMcpEvent(ev);
+      return respond(cid);
     }
   }
 

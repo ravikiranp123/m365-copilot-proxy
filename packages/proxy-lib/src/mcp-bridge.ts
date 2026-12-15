@@ -71,6 +71,9 @@ interface ActiveTurn {
   abortController: AbortController;
   eventQueue: TurnEvent[];
   eventWaiter: ((ev: TurnEvent) => void) | null;
+  onDelta?: (field: "content" | "reasoning_content", delta: string) => void;
+  text: string;
+  reasoning: string;
   done: boolean;
   pendingCallIds: Set<string>;
 }
@@ -353,12 +356,13 @@ export class McpToolBridge {
       abortController,
       eventQueue: [],
       eventWaiter: null,
+      text: "",
+      reasoning: "",
       done: false,
       pendingCallIds: new Set(),
     };
     this.activeTurns.set(conversationId, turn);
 
-    let reasoning = "";
     const pushEvent = (ev: TurnEvent) => {
       if (turn.eventWaiter) {
         const w = turn.eventWaiter;
@@ -372,14 +376,15 @@ export class McpToolBridge {
     void (async () => {
       try {
         const stream = await startStream(abortController.signal, (delta) => {
-          reasoning += delta;
+          turn.reasoning += delta;
+          turn.onDelta?.("reasoning_content", delta);
         });
-        let text = "";
         for await (const chunk of stream) {
-          text += chunk;
+          turn.text += chunk;
+          turn.onDelta?.("content", chunk);
         }
         turn.done = true;
-        pushEvent({ kind: "final", text, reasoning });
+        pushEvent({ kind: "final", text: turn.text, reasoning: turn.reasoning });
       } catch (err: unknown) {
         turn.done = true;
         pushEvent({
@@ -390,15 +395,18 @@ export class McpToolBridge {
         for (const callId of [...turn.pendingCallIds]) {
           this.rejectParkedCall(callId, "Upstream M365 turn ended before tool result arrived");
         }
-        if (this.activeTurns.get(conversationId) === turn) {
-          this.activeTurns.delete(conversationId);
-        }
+        // A completed turn may still have a final event awaiting delivery.
+        // awaitNextEvent consumes that event and releases the turn.
       }
     })();
   }
 
   /** Wait for the next turn event (`tool_call`, `final`, or `error`) for `conversationId`. */
-  awaitNextEvent(conversationId: string, signal?: AbortSignal): Promise<TurnEvent> {
+  awaitNextEvent(
+    conversationId: string,
+    signal?: AbortSignal,
+    onDelta?: ActiveTurn["onDelta"],
+  ): Promise<TurnEvent> {
     const turn = this.activeTurns.get(conversationId);
     if (!turn) {
       return Promise.resolve({
@@ -406,22 +414,41 @@ export class McpToolBridge {
         error: new Error(`No active native-MCP turn for conversation ${conversationId}`),
       });
     }
-    if (turn.eventQueue.length > 0) {
-      return Promise.resolve(turn.eventQueue.shift()!);
-    }
+    const deliver = (event: TurnEvent) => {
+      turn.onDelta = undefined;
+      if (event.kind === "tool_call") {
+        if (onDelta) {
+          // This leg's narration has already gone to the streaming client.
+          turn.text = "";
+          turn.reasoning = "";
+        }
+      } else if (turn.done && this.activeTurns.get(conversationId) === turn) {
+        this.activeTurns.delete(conversationId);
+      }
+      return event;
+    };
     if (signal?.aborted) {
       return Promise.resolve({ kind: "error", error: new DOMException("Aborted", "AbortError") });
     }
 
+    if (turn.reasoning) onDelta?.("reasoning_content", turn.reasoning);
+    if (turn.text) onDelta?.("content", turn.text);
+    if (turn.eventQueue.length > 0) return Promise.resolve(deliver(turn.eventQueue.shift()!));
+
     const { promise, resolve } = Promise.withResolvers<TurnEvent>();
     const onAbort = () => {
       if (turn.eventWaiter === finish) turn.eventWaiter = null;
+      turn.onDelta = undefined;
+      if (onDelta && this.activeTurns.get(conversationId) === turn) {
+        this.cancelTurn(conversationId, "client disconnected");
+      }
       resolve({ kind: "error", error: new DOMException("Aborted", "AbortError") });
     };
     const finish = (ev: TurnEvent) => {
       signal?.removeEventListener("abort", onAbort);
-      resolve(ev);
+      resolve(deliver(ev));
     };
+    turn.onDelta = onDelta;
     turn.eventWaiter = finish;
     signal?.addEventListener("abort", onAbort, { once: true });
     return promise;
