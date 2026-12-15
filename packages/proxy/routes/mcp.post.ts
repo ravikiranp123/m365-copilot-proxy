@@ -14,13 +14,22 @@ export default defineEventHandler(async (event) => {
     const conversationId = req.headers.get("x-microsoft-ai-conversationid");
     if (!conversationId) return Response.json({ error: "MCP conversation ID required" }, { status: 400 });
     const owner = managedThreadOwnership().lookupConversation(conversationId);
-    if (!owner) return Response.json({ error: "Unknown or ambiguous MCP conversation" }, { status: 404 });
-    const profile = loadProfileRegistry().profiles[owner.profile];
+    const { profiles } = loadProfileRegistry();
+    const agentId = req.headers.get("x-microsoft-ai-agentid");
+    const candidates = owner ? [] : Object.values(profiles).filter(({ env }) => {
+      const configured = env?.M365_NATIVE_MCP_AGENT_ID?.trim();
+      return configured && (!agentId || agentId === configured);
+    });
+    // Ordinary clients have no managed thread record. Only forward to an
+    // unambiguous native worker; the bridge checks the conversation on tools/call.
+    if (!owner && candidates.length !== 1) {
+      return Response.json({ error: "Unknown or ambiguous MCP conversation" }, { status: 404 });
+    }
+    const profile = owner ? profiles[owner.profile] : candidates[0];
     if (!profile?.env?.M365_NATIVE_MCP_AGENT_ID?.trim()) {
       return Response.json({ error: "Owning profile does not support native MCP" }, { status: 403 });
     }
-    const agentId = req.headers.get("x-microsoft-ai-agentid");
-    if (agentId && agentId !== profile.env.M365_NATIVE_MCP_AGENT_ID) {
+    if (agentId && agentId !== profile.env.M365_NATIVE_MCP_AGENT_ID.trim()) {
       return Response.json({ error: "MCP agent does not match owning profile" }, { status: 403 });
     }
     try {
