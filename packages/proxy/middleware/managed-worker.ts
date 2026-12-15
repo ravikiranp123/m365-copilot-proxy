@@ -28,6 +28,10 @@ export default defineEventHandler((event) => {
     return denied(404, "managed_route_unavailable", "This route is not integrated with managed account routing.");
   }
   if (event.method === "GET" && path === "/health") return;
+  // Microsoft calls /mcp directly, not through the gateway chat envelope.
+  // The MCP route validates conversation ownership before forwarding.
+  // Authentication will be added separately once connector configuration supports it.
+  if (event.method === "POST" && path === "/mcp") return;
   if (runtime.role === "gateway") {
     if (path.startsWith("/admin/") || path === "/admin") return;
     if ((event.method === "GET" && path === "/v1/models") ||

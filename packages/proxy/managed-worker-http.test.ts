@@ -37,6 +37,7 @@ beforeAll(async () => {
   // h3/Nitro's defineEventHandler global is installed by this local-server setup.
   app.use(MANAGED_WORKER_READINESS_PATH, (await import("./routes/_internal/readiness.get")).default);
   app.use("/_internal/prepare", (await import("./routes/_internal/prepare.post")).default);
+  app.use("/mcp", () => Response.json({ mcp: true }));
   app.use("/v1/chat/completions", () => {
     downstreamCalls += 1;
     return Response.json({ ok: true });
@@ -144,6 +145,30 @@ describe("managed worker HTTP boundary", () => {
     expect(response.status).toBe(403);
     expect(downstreamCalls).toBe(0);
   });
+  it.each(["gateway", "worker"] as const)(
+    "allows native MCP callbacks through %s middleware without a chat envelope",
+    async (role) => {
+      workerRuntime();
+      if (role === "gateway") runtimeState.current = { role: "gateway" };
+
+      const response = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-microsoft-ai-conversationid": "conversation-gpt-5.5",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/list",
+        }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ mcp: true });
+    },
+  );
+
   it("rejects direct chat requests without an internal worker envelope", async () => {
     workerRuntime();
     downstreamCalls = 0;
