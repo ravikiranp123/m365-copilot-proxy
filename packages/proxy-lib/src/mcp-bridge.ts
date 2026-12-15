@@ -152,14 +152,28 @@ export function formatNativeMcpPrompt(messages: Message[], isFirstTurn: boolean,
       : messages.slice(-1);
   const parts: string[] = [];
   for (const m of slice) {
+    if (m.role === "assistant") {
+      // Render the assistant's own prior native tool invocations, not just its
+      // prose. On a follow-up turn the system prompt (with the harness's tool
+      // declarations) is dropped, so without this the model sees only a bare
+      // tool result + new instruction and reverts to fenced-shell emulation
+      // ("I can't execute the bash command in this turn") instead of calling
+      // its live MCP tools. Echoing its own call records that native
+      // tool-calling is the working mechanism this conversation.
+      const calls = m.tool_calls ?? [];
+      for (const c of calls) {
+        parts.push(`Assistant called tool ${c.function.name}(${c.function.arguments || "{}"})`);
+      }
+      const content = getMessageContent(m).trim();
+      if (content && isFirstTurn) parts.push(`Assistant: ${content}`);
+      continue;
+    }
     const content = getMessageContent(m).trim();
     if (!content) continue;
     if (m.role === "system") {
       if (isFirstTurn) parts.push(content);
     } else if (m.role === "user") {
       parts.push(content);
-    } else if (m.role === "assistant") {
-      if (isFirstTurn) parts.push(`Assistant: ${content}`);
     } else if (m.role === "tool") {
       parts.push(`Tool result (${m.tool_call_id ?? "tool"}): ${content}`);
     }
@@ -428,6 +442,7 @@ export class McpToolBridge {
       return event;
     };
     if (signal?.aborted) {
+      this.cancelTurn(conversationId, "client disconnected");
       return Promise.resolve({ kind: "error", error: new DOMException("Aborted", "AbortError") });
     }
 
@@ -458,9 +473,9 @@ export class McpToolBridge {
    * Resolve a parked `POST /mcp` `tools/call` with the OpenAI client's tool output and
    * return the `conversationId` whose turn is now resuming.
    */
-  resolveToolResult(callId: string, text: string, isError = false): string | null {
+  resolveToolResult(callId: string, text: string, isError = false, expectedConversationId?: string): string | null {
     const parked = this.parkedCalls.get(callId);
-    if (!parked) return null;
+    if (!parked || (expectedConversationId && parked.conversationId !== expectedConversationId)) return null;
     clearTimeout(parked.timer);
     this.parkedCalls.delete(callId);
     const turn = this.activeTurns.get(parked.conversationId);
@@ -481,6 +496,11 @@ export class McpToolBridge {
     }
     turn.abortController.abort();
     this.activeTurns.delete(conversationId);
+    if (turn.eventWaiter) {
+      const waiter = turn.eventWaiter;
+      turn.eventWaiter = null;
+      waiter({ kind: "error", error: new DOMException(reason, "AbortError") });
+    }
   }
 
   private rejectParkedCall(callId: string, reason: string): void {
@@ -603,6 +623,11 @@ export class McpToolBridge {
             : "No x-microsoft-ai-conversationid header and no unique awaiting turn",
           404,
         );
+      }
+
+      const advertised = this.toolsByConversation.get(turn.conversationId);
+      if (!advertised?.some((tool) => tool.name === toolName)) {
+        return replyError(-32602, `Tool not advertised for this conversation: ${toolName}`, 400);
       }
 
       const callId = `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;

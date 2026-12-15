@@ -908,7 +908,7 @@ export async function handleChatCompletion(
     };
     const resumeCallId = last?.role === "tool" ? last.tool_call_id : undefined;
     if (resumeCallId && mcpBridge.hasParkedCall(resumeCallId)) {
-      const resumedCid = mcpBridge.resolveToolResult(resumeCallId, getMessageContent(last));
+      const resumedCid = mcpBridge.resolveToolResult(resumeCallId, getMessageContent(last), false, session.conversationId);
       if (resumedCid === session.conversationId) return respond(resumedCid);
     }
     if (hasTools && body.tools) {

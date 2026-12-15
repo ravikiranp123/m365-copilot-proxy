@@ -79,6 +79,7 @@ describe("McpToolBridge", () => {
   it("parks tools/call until resolveToolResult and resumes the same turn to final text", async () => {
     const bridge = new McpToolBridge({ timeoutMs: 5_000 });
     const cid = "cid-roundtrip";
+    bridge.registerTools(cid, [{ type: "function", function: { name: "read_file" } }]);
     const finishGate = Promise.withResolvers<void>();
 
     bridge.startTurn(cid, "gpt-6.3-astra", async () => {
@@ -143,6 +144,7 @@ describe("McpToolBridge", () => {
     );
     expect(orphan.status).toBe(404);
 
+    bridge.registerTools("cid-timeout", [{ type: "function", function: { name: "slow_tool" } }]);
     bridge.startTurn("cid-timeout", "gpt-6.3-astra", async (signal) => {
       async function* gen() {
         await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
@@ -161,6 +163,81 @@ describe("McpToolBridge", () => {
     expect(body.result.isError).toBe(true);
     expect(body.result.content[0].text).toContain("timed out");
     bridge.cancelTurn("cid-timeout");
+  });
+
+
+  it("delivers a final result even when the upstream stream finishes before the caller awaits it", async () => {
+    const bridge = new McpToolBridge();
+    bridge.startTurn("finished-cid", "gpt-5.5", async () => {
+      async function* stream() { yield "Completed"; }
+      return stream() as unknown as CopilotStream;
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(await bridge.awaitNextEvent("finished-cid")).toEqual({
+      kind: "final", text: "Completed", reasoning: "",
+    });
+    expect((await bridge.awaitNextEvent("finished-cid")).kind).toBe("error");
+  });
+
+  it("rejects tools belonging to another conversation without dispatching them", async () => {
+    const bridge = new McpToolBridge();
+    bridge.registerTools("first", [{ type: "function", function: { name: "read_file" } }]);
+    bridge.registerTools("second", [{ type: "function", function: { name: "run_bash" } }]);
+    bridge.startTurn("first", "gpt-5.5", async (signal) => {
+      async function* stream() {
+        await new Promise<void>((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      }
+      return stream() as unknown as CopilotStream;
+    });
+    const response = await bridge.handleRequest(postMcp(
+      { jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "run_bash", arguments: { command: "echo wrong" } } },
+      { "x-microsoft-ai-conversationid": "first" },
+    ));
+    expect(response.status).toBe(400);
+    expect((await response.json()) as object).toMatchObject({ error: { code: -32602 } });
+    bridge.cancelTurn("first");
+  });
+
+
+  it("wakes a waiting HTTP consumer when its native turn is cancelled", async () => {
+    const bridge = new McpToolBridge();
+    bridge.startTurn("cancelled", "gpt-5.5", async (signal) => {
+      async function* stream() {
+        await new Promise<void>((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      }
+      return stream() as unknown as CopilotStream;
+    });
+    const waiting = bridge.awaitNextEvent("cancelled");
+    bridge.cancelTurn("cancelled", "client disconnected");
+    const event = await waiting;
+    expect(event.kind).toBe("error");
+    if (event.kind === "error") expect(event.error.name).toBe("AbortError");
+  });
+
+  it("does not resolve another conversation's parked tool result", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5_000 });
+    bridge.registerTools("owner", [{ type: "function", function: { name: "read_file" } }]);
+    bridge.startTurn("owner", "gpt-5.5", async (signal) => {
+      async function* stream() {
+        await new Promise<void>((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      }
+      return stream() as unknown as CopilotStream;
+    });
+    const request = bridge.handleRequest(postMcp(
+      { jsonrpc: "2.0", id: 33, method: "tools/call", params: { name: "read_file", arguments: {} } },
+      { "x-microsoft-ai-conversationid": "owner" },
+    ));
+    const event = await bridge.awaitNextEvent("owner");
+    expect(event.kind).toBe("tool_call");
+    if (event.kind !== "tool_call") throw new Error("Expected tool call");
+    expect(bridge.resolveToolResult(event.callId, "wrong", false, "other")).toBeNull();
+    expect(bridge.hasParkedCall(event.callId)).toBe(true);
+    expect(bridge.resolveToolResult(event.callId, "correct", false, "owner")).toBe("owner");
+    const response = await request;
+    expect(await response.json()).toMatchObject({
+      result: { content: [{ text: "correct" }], isError: false },
+    });
+    bridge.cancelTurn("owner");
   });
 
   it("formats first-turn and follow-up prompts cleanly without fenced-tool boilerplate", () => {
@@ -195,5 +272,29 @@ describe("McpToolBridge", () => {
       2,
     );
     expect(multiMessageDelta).toBe("Tool result (call_1): ok\n\nSecond");
+  });
+
+  it("echoes the assistant's prior native tool_calls in a follow-up delta so the model doesn't revert to fenced emulation", () => {
+    // The amnesia repro: turn 0 the model natively calls read; turn 2 the system
+    // prompt (with the harness tool declarations) is dropped. Without the model's
+    // own prior call in context it answers "I can't execute the bash command in
+    // this turn" and writes a ```bash fence instead of calling its live tools.
+    const delta = formatNativeMcpPrompt(
+      [
+        { role: "system", content: "pi harness with <tools> read/bash." },
+        { role: "user", content: "Read replay-test.txt." },
+        { role: "assistant", content: null, tool_calls: [{ id: "call_1", function: { name: "read", arguments: '{"path":"replay-test.txt"}' } }] },
+        { role: "tool", tool_call_id: "call_1", content: "NATIVE-MCP-REPLAY-9271" },
+        { role: "assistant", content: "The content is NATIVE-MCP-REPLAY-9271." },
+        { role: "user", content: "Now run wc -c < replay-test.txt." },
+      ],
+      false,
+      2,
+    );
+    expect(delta).toBe(
+      'Assistant called tool read({"path":"replay-test.txt"})\n\n' +
+        "Tool result (call_1): NATIVE-MCP-REPLAY-9271\n\n" +
+        "Now run wc -c < replay-test.txt.",
+    );
   });
 });
