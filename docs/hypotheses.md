@@ -8638,3 +8638,35 @@ visible text and complete tool call; run a text-only turn and a harmless tool tu
 **Prediction:** an immediate SSE start, live no-tool text only if upstream emits deltas,
 and complete validated tool arguments in tool mode. Check whether the wire timing matches
 that prediction per model/transport; an early SSE event alone does not prove text streaming.
+
+### H69e — can the prose supervisor review without holding replies? 🔴
+`recover` and `observe` both await a verdict before releasing terminal prose on the
+fence-emulated tool path. Native MCP bypasses this judge. **Requirement:** the verdict
+must not delay sending the answer to the harness. This does not remove the buffering
+needed to distinguish prose from tool fences.
+
+**Design to explore:** send the parsed answer immediately and judge in the background
+for diagnostics. Decide separately whether recovery belongs in an explicit harness
+continuation; do not silently replace an answer or replay a turn after the harness has
+seen it. **Probe:** block the judge on a test gate and verify the harness receives the
+full response and completion marker before the gate opens. Then verify a late verdict
+cannot rewrite history or dispatch a second turn.
+
+---
+
+### §70a — Pinned MCP and OpenAPI action selection (`2026-12-15`) 🟢 DISPROVED (pinning does not fix StreamHub Turn ≥ 1)
+- **Hypothesis:** Replacing dynamic `tools/list` (`functions: []`, `run_for_functions: ["*"]`) with static/pinned `RemoteMCPServer` declarations (`functions[]` + `mcp_tool_description.tools[]` + `run_for_functions`) keeps native tools bound on StreamHub Turn ≥ 1.
+- **Evidence:**
+  1. Earlier Admin Center sideloads (`Sentinel MCP Fixed` / `Sentinel Pinned`) stalled prior to consent/matching (`enabledPlugins` without `matchedFunctionCandidates`).
+  2. Personally installed pinned `RemoteMCPServer` via Agents Toolkit (`T_773122ae-d4ec-ce70-e890-c4e636301d59.sentinelMcpFixedAgent`, v1.0.4) hit `server/discover` and presented a one-time **`Allow` / `Cancel` consent card** in `copilot.cloud.microsoft` (`conversation/919b7d1a-68d5-4a80-ad14-6bba1d89a1e4`). After clicking **Allow**, it ran `server/discover` → `tools/call` (zero `tools/list`) and returned `SENTINEL-S-ZQ`.
+  3. Matched 2-turn probe (`scripts/da-app/streamhub-multiturn-probe.mjs`) on that verified working pinned agent:
+     - `chathub-ctrl` (`1797359637649_chathub-ctrl.json`): Turn 0 `["server/discover","tools/call"]` + Turn 1 `["server/discover","tools/call"]` (`SENTINEL-S-ZQ` on both turns).
+     - `s1-astra` (`1797359669124_s1-astra.json`): Turn 0 `["server/discover","tools/call"]` → Turn 1 `mcpMethods=[]` (`"the tool is not currently available to me"`).
+     - `s6-midgard-full` (`1797359711318_s6-midgard-full.json`): Turn 0 `["server/discover","tools/call"]` → Turn 1 `mcpMethods=[]` (`"the tool is not currently available to me"`).
+- **Conclusion:** StreamHub Turn ≥ 1 tool loss happens with **both** dynamic (`sentinelMcpDevAgent`) and static/pinned (`sentinelMcpFixedAgent`) `RemoteMCPServer` declarations. Pinning tools does **not** make StreamHub multi-turn native tools work; `M365_TRANSPORT=chathub` is required for multi-turn native tool calling. See `docs/streamhub-tool-seeding.md`.
+
+### §70 — Native MCP StreamHub Turn ≥ 1 Tool Loss (`2026-12-15`) 🟢
+- **Symptom:** Under `M365_TRANSPORT=streamhub`, `RemoteMCPServer` declarative-agent turns (`sentinelMcpDevAgent` → `:4241`) succeed on Turn 0 (`server/discover` → `tools/list` → `tools/call`) but lose `api_tool_call_tool` on Turn ≥ 1 (`turnCountServer=2`, `mcpMethods=[]`, model reports tool unavailable).
+- **Controlled sweep (`scripts/da-app/streamhub-multiturn-probe.mjs`, 11 arms `s1..s12`):** Reusing one WS/stream (`s3`, `s11`), `isStartOfSession: true` (`s2`), removing `disableMemory=1` (`s4`), query `ConversationId` + skill flags (`s5`), full Midgard `optionsSets` + `variants` (`s6`), `ConversationAction=Create`/`Continue` (`s7`, `s11`), omitting `gpts` on Turn 1 (`s8b`), `enablePluginsWithGpt: true` (`s12`), and `tone: "Magic"` (`s10-magic`) all passed Turn 0 and dropped MCP tools on Turn 1.
+- **1P web client (`copilot.cloud.microsoft` via Orca browser):** Live `window.__m365FeatureContextV1.flags` show `enableFluxV4PubSubFor3P: false`, `enableFluxV4AgentStreamHub: false`, `enableFluxV4StreamHub: false`, `enableFluxV4ForStarterUsers: false`; Microsoft's own UI routes `sentinelMcpDevAgent` to **Chathub**, not StreamHub (`chatViaChathub`).
+- **Config/env interaction:** When `M365_TRANSPORT=streamhub` is active (default for managed workers in `scripts/profiles.ts:550` and required by `packages/proxy/lib/managed-runtime.ts:110`), `handler.ts` only resets `session.newConversation()` for `!managed` sessions, leaving `managed` threads on the same StreamHub `conversationId` where Turn ≥ 1 drops tools. Setting `M365_TRANSPORT=chathub` in config selects Chathub where `RemoteMCPServer` persists across turns. Details: [`docs/native-mcp-tool-loss.md`](native-mcp-tool-loss.md) §8.

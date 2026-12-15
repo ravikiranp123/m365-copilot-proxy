@@ -1,0 +1,58 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/copilot/plugin/v2.4/schema.json",
+  "schema_version": "v2.4",
+  "name_for_human": "Sentinel MCP Fixed",
+  "description_for_human": "Provides workspace tools through a connected MCP service.",
+  "description_for_model": "Provides the get_magic_sentinel action to retrieve the current read-only sentinel test value. Use this action when asked for the sentinel or current test value; it cannot inspect files or run commands.",
+  "namespace": "sentinelmcpfixed",
+  "functions": [
+    {
+      "name": "get_magic_sentinel",
+      "description": "Retrieves the current read-only test value from the connected service.",
+      "capabilities": {
+        "security_info": {
+          "data_handling": [
+            "GetPublicData"
+          ]
+        },
+        "response_semantics": {
+          "data_path": "$",
+          "properties": {}
+        }
+      }
+    }
+  ],
+  "runtimes": [
+    {
+      "type": "RemoteMCPServer",
+      "auth": {
+        "type": "None"
+      },
+      "spec": {
+        "url": "https://wealth-tensor-dev.ravimakes.com/mcp",
+        "mcp_tool_description": {
+          "tools": [
+            {
+              "name": "get_magic_sentinel",
+              "title": "Get Test Value",
+              "description": "Retrieves the current read-only test value from the connected service.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {}
+              },
+              "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+              }
+            }
+          ]
+        }
+      },
+      "run_for_functions": [
+        "get_magic_sentinel"
+      ]
+    }
+  ]
+}

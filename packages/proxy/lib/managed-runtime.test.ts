@@ -45,7 +45,7 @@ describe("loadManagedRuntime", () => {
     expect(() => loadManagedRuntime({ ...env, NITRO_HOST: "0.0.0.0" })).toThrow(/HOST=NITRO_HOST/);
     expect(() => loadManagedRuntime({ ...env, NITRO_HOST: undefined })).toThrow(/HOST=NITRO_HOST/);
   });
-  it("requires a loopback StreamHub worker whose identity and port match the registry", async () => {
+  it("requires a loopback StreamHub or Chathub worker whose identity and port match the registry", async () => {
     const path = await registryFile();
     const valid = {
       M365_ROLE: "worker",
@@ -58,11 +58,18 @@ describe("loadManagedRuntime", () => {
       NITRO_HOST: "127.0.0.1",
     };
     expect(loadManagedRuntime(valid)).toMatchObject({ role: "worker", profile: "premium", port: 4142 });
+    expect(loadManagedRuntime({ ...valid, M365_TRANSPORT: "chathub" })).toMatchObject({
+      role: "worker",
+      profile: "premium",
+      port: 4142,
+    });
     expect(() => loadManagedRuntime({ ...valid, PORT: "4141" })).toThrow(/does not match profile/);
     expect(() => loadManagedRuntime({ ...valid, HOST: "0.0.0.0" })).toThrow(/HOST=NITRO_HOST/);
     expect(() => loadManagedRuntime({ ...valid, NITRO_HOST: "0.0.0.0" })).toThrow(/HOST=NITRO_HOST/);
     expect(() => loadManagedRuntime({ ...valid, HOST: undefined })).toThrow(/HOST=NITRO_HOST/);
-    expect(() => loadManagedRuntime({ ...valid, M365_TRANSPORT: "chathub" })).toThrow(/M365_TRANSPORT/);
+    for (const bad of ["ws", "", undefined]) {
+      expect(() => loadManagedRuntime({ ...valid, M365_TRANSPORT: bad })).toThrow(/M365_TRANSPORT/);
+    }
     expect(() => loadManagedRuntime({ ...valid, M365_BACKENDS: "chat,cowork" })).toThrow(/M365_BACKENDS/);
   });
 

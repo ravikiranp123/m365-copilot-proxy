@@ -1,0 +1,19 @@
+{
+  "tools": [
+    {
+      "name": "get_magic_sentinel",
+      "title": "Get Test Value",
+      "description": "Retrieves the current read-only test value from the connected service.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

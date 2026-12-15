@@ -546,6 +546,7 @@ export function buildStreamHubParams(o: {
   temporaryChat: boolean;
   scenario: string;
   licenseType: string;
+  agentId?: string;
 }): URLSearchParams {
   const params = new URLSearchParams({
     chatsessionid: o.requestId,
@@ -553,6 +554,7 @@ export function buildStreamHubParams(o: {
     clientrequestid: o.requestId,
     "X-SessionId": o.sessionId,
   });
+  if (o.agentId) params.set("gptId", `${o.agentId}@MOS3`);
   if (o.temporaryChat) params.set("disableMemory", "1");
   params.set("access_token", o.token);
   params.set("variants", STREAMHUB_VARIANTS);
@@ -561,7 +563,7 @@ export function buildStreamHubParams(o: {
   params.set("agentHost", "Bizchat.FullScreen");
   params.set("licenseType", o.licenseType);
   params.set("isEdu", "false");
-  params.set("agent", "work");
+  params.set("agent", o.agentId ? "Agent" : "work");
   params.set("scenario", o.scenario);
   return params;
 }
@@ -635,6 +637,9 @@ export class CopilotSession {
     const tone = getToneForModel(model);
     const { transport, scenario, licenseType } = getTurnRouting(model);
     const streamHub = transport === "streamhub";
+    const agentId = streamHub && !this.allowAgentOnStreamHub ? undefined : this.agentId;
+    const nativeMcp = !!agentId && this.allowAgentOnStreamHub;
+    const nativeActions = streamHub ? undefined : this.nativeActions;
     log.info(`Routing: tone=${tone}, scenario=${scenario}, licenseType=${licenseType}, transport=${transport}`);
 
     const params = streamHub
@@ -646,19 +651,21 @@ export class CopilotSession {
           temporaryChat: this.temporaryChat,
           scenario,
           licenseType,
+          ...(nativeMcp ? { agentId } : {}),
         })
       : new URLSearchParams({
           chatsessionid: requestId,
           clientrequestid: requestId,
           "X-SessionId": this.sessionId,
           ConversationId: this.conversationId,
+          ...(nativeMcp ? { gptId: `${agentId}@MOS3` } : {}),
           access_token: token,
           variants: VARIANTS,
           source: '"officeweb"',
           product: "Office",
           agentHost: "Bizchat.FullScreen",
           licenseType,
-          agent: "web",
+          agent: nativeMcp ? "Agent" : "web",
           scenario,
         });
 
@@ -667,10 +674,8 @@ export class CopilotSession {
     const wsUrl = streamHub
       ? buildStreamHubUrl(claims.oid, claims.tid, params)
       : buildCopilotWebSocketUrl(claims.oid, claims.tid, params);
-    const agentId = streamHub && !this.allowAgentOnStreamHub ? undefined : this.agentId;
     const sessionId = this.sessionId;
     const conversationId = this.conversationId;
-    const nativeActions = streamHub ? undefined : this.nativeActions;
     if (streamHub && ((!this.allowAgentOnStreamHub && this.agentId) || this.nativeActions)) {
       log.info("StreamHub carries no declarative agent or native actions: sending this turn agent-less");
     }
@@ -1097,9 +1102,9 @@ export class CopilotSession {
                 // frame if the client declares it can handle it — same
                 // declare-to-receive rule as native actions.
                 ...(wantImages ? ["GenerateGraphicArt"] : []),
-                // Native custom-action vocabulary (H-NATIVE-6): the server only
-                // SENDS these trigger frames if the client says it can handle them.
-                ...(nativeActions ? ACTION_ALLOWED_MESSAGE_TYPES : []),
+                // Native custom-action / RemoteMCPServer vocabulary (H-NATIVE-6 / docs/native-mcp-tool-loss.md):
+                // the server only SENDS these trigger frames if the client declares them.
+                ...(nativeActions || nativeMcp ? ACTION_ALLOWED_MESSAGE_TYPES : []),
               ],
               sliceIds: [] as string[],
               threadLevelGptId: agentId
@@ -1160,7 +1165,7 @@ export class CopilotSession {
               // this tone over its input limit on this account (toneUsesWebSearch).
               ...(nativeActions?.plugins
                 ? { plugins: nativeActions.plugins }
-                : (!agentId ? { plugins: toneUsesWebSearch(tone) ? [{ Id: "BingWebSearch", Source: "BuiltIn" }] : [] } : {})),
+                : (!agentId && !nativeMcp ? { plugins: toneUsesWebSearch(tone) ? [{ Id: "BingWebSearch", Source: "BuiltIn" }] : [] } : {})),
               // Skill flags that gate the action/confirmation flow — the real client
               // sends these in the chat payload (bundle 8af68b68f4a2 destructure at
               // :9373-9378 → payload :11111). Without them the server has no reason to
@@ -1255,9 +1260,15 @@ export class CopilotSession {
           // The built-in BizChat entry is what the web client's Work IQ switch adds:
           // with it M365 searches the user's work files on its own (§64 F182).
           ...(agentId
-            ? { gpts: [{ id: agentId, source: "MOS3", version: "1.0.0", isExternal: true }] }
+            ? {
+                gpts: [
+                  nativeMcp
+                    ? { id: agentId, source: "MOS3", version: "1.0.0", clientOverrides: { capabilities: [] } }
+                    : { id: agentId, source: "MOS3", version: "1.0.0", isExternal: true },
+                ],
+              }
             : (workIqEnabled() ? { gpts: [{ id: "bizchat-as-gpt-scenario", source: "BuiltInAgents" }] } : {})),
-          plugins: agentId ? [] : (args.plugins ?? []),
+          ...(agentId && nativeMcp ? {} : { plugins: agentId ? [] : (args.plugins ?? []) }),
           tone,
           disconnectBehavior: "continue",
         };

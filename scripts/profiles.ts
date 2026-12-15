@@ -536,7 +536,7 @@ function buildWorkerEnv(
     if (SENSITIVE_ENV_NAME.test(key)) env[key] = "";
   }
   for (const key of ACCOUNT_PRIVATE_ENV) {
-    if (key !== "M365_AGENT_ID") env[key] = "";
+    if (key !== "M365_AGENT_ID" && key !== "M365_TRANSPORT") env[key] = "";
   }
   env.PORT = String(profile.port);
   env.NITRO_PORT = String(profile.port);
@@ -547,7 +547,7 @@ function buildWorkerEnv(
   env.M365_PROFILE = name;
   env.M365_AVOID_THROTTLING ??= "1";
   env.M365_BACKENDS = "chat";
-  env.M365_TRANSPORT = "streamhub";
+  env.M365_TRANSPORT ||= "streamhub";
   // Extra history must be explicitly scoped to this Microsoft account.
   env.M365_BUDGET_LOGS = profile.env?.M365_BUDGET_LOGS ?? "";
   env.M365_LOG_FILE = debugLogFile(name, profile);

@@ -1,0 +1,151 @@
+{
+  "tone": "Gpt_5_5_Chat",
+  "scenario": "OfficeWebIncludedCopilot",
+  "license": "Starter",
+  "results": [
+    {
+      "questionId": "fizzbuzz",
+      "category": "coding",
+      "transport": "chathub",
+      "tone": "Gpt_5_5_Chat",
+      "elapsedMs": 5613,
+      "error": null,
+      "response": "```javascript\nfunction fizzBuzz(n) {\n  const result = [];\n\n  for (let i = 1; i <= n; i++) {\n    let value = \"\";\n\n    if (i % 3 === 0) value += \"Fizz\";\n    if (i % 5 === 0) value += \"Buzz\";\n\n    result.push(value || String(i));\n  }\n\n  return result;\n}\n```",
+      "result": {
+        "value": "Success",
+        "message": "```javascript\nfunction fizzBuzz(n) {\n  const result = [];\n\n  for (let i = 1; i <= n; i++) {\n    let value = \"\";\n\n    if (i % 3 === 0) value += \"Fizz\";\n    if (i % 5 === 0) value += \"Buzz\";\n\n    result.push(value || String(i));\n  }\n\n  return result;\n}\n```",
+        "serviceVersion": "1.0.03632.73383"
+      },
+      "reasoning": "",
+      "verified": false,
+      "disengaged": false,
+      "contentOrigin": "DeepLeo",
+      "scores": {
+        "BotOffense": 4.752193062768895e-13,
+        "dea_violation": 1.1382771368584038e-9
+      },
+      "messageTypes": [
+        "Progress",
+        "ReferencesListComplete"
+      ],
+      "frameCount": 90
+    },
+    {
+      "questionId": "fizzbuzz",
+      "category": "coding",
+      "transport": "streamhub",
+      "tone": "Gpt_5_5_Chat",
+      "elapsedMs": 6185,
+      "error": null,
+      "response": "```javascript\nfunction fizzBuzz(n) {\n  const result = [];\n  for (let i = 1; i <= n; i++) {\n    let str = \"\";\n    if (i % 3 === 0) str += \"Fizz\";\n    if (i % 5 === 0) str += \"Buzz\";\n    result.push(str || String(i));\n  }\n  return result;\n}\n```",
+      "result": {
+        "value": "Success"
+      },
+      "reasoning": "",
+      "verified": false,
+      "disengaged": false,
+      "contentOrigin": "DeepLeo",
+      "scores": {},
+      "messageTypes": [
+        "Progress"
+      ],
+      "frameCount": 91
+    },
+    {
+      "questionId": "prime-check",
+      "category": "reasoning",
+      "transport": "chathub",
+      "tone": "Gpt_5_5_Chat",
+      "elapsedMs": 6027,
+      "error": null,
+      "response": "Yes",
+      "result": {
+        "value": "Success",
+        "message": "Yes",
+        "serviceVersion": "1.0.03632.73383"
+      },
+      "reasoning": "",
+      "verified": true,
+      "disengaged": false,
+      "contentOrigin": "DeepLeo",
+      "scores": {
+        "BotOffense": 4.508755242274496e-12,
+        "dea_violation": 5.3157849718487075e-8
+      },
+      "messageTypes": [
+        "Progress",
+        "ReferencesListComplete"
+      ],
+      "frameCount": 7
+    },
+    {
+      "questionId": "prime-check",
+      "category": "reasoning",
+      "transport": "streamhub",
+      "tone": "Gpt_5_5_Chat",
+      "elapsedMs": 6052,
+      "error": null,
+      "response": "Yes",
+      "result": {
+        "value": "Success"
+      },
+      "reasoning": "",
+      "verified": true,
+      "disengaged": false,
+      "contentOrigin": "DeepLeo",
+      "scores": {},
+      "messageTypes": [
+        "Progress"
+      ],
+      "frameCount": 8
+    },
+    {
+      "questionId": "binary-search",
+      "category": "coding",
+      "transport": "chathub",
+      "tone": "Gpt_5_5_Chat",
+      "elapsedMs": 5467,
+      "error": null,
+      "response": "```python\ndef binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n\n    while left <= right:\n        mid = (left + right) // 2\n\n        if arr[mid] == target:\n            return mid\n        elif arr[mid] < target:\n            left = mid + 1\n        else:\n            right = mid - 1\n\n    return -1\n```",
+      "result": {
+        "value": "Success",
+        "message": "```python\ndef binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n\n    while left <= right:\n        mid = (left + right) // 2\n\n        if arr[mid] == target:\n            return mid\n        elif arr[mid] < target:\n            left = mid + 1\n        else:\n            right = mid - 1\n\n    return -1\n```",
+        "serviceVersion": "1.0.03632.73383"
+      },
+      "reasoning": "",
+      "verified": true,
+      "disengaged": false,
+      "contentOrigin": "DeepLeo",
+      "scores": {
+        "BotOffense": 3.068246448278105e-13,
+        "dea_violation": 1.8189616842444243e-9
+      },
+      "messageTypes": [
+        "Progress",
+        "ReferencesListComplete"
+      ],
+      "frameCount": 95
+    },
+    {
+      "questionId": "binary-search",
+      "category": "coding",
+      "transport": "streamhub",
+      "tone": "Gpt_5_5_Chat",
+      "elapsedMs": 6018,
+      "error": null,
+      "response": "```python\ndef binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n\n    while left <= right:\n        mid = (left + right) // 2\n\n        if arr[mid] == target:\n            return mid\n        elif arr[mid] < target:\n            left = mid + 1\n        else:\n            right = mid - 1\n\n    return -1\n```",
+      "result": {
+        "value": "Success"
+      },
+      "reasoning": "",
+      "verified": true,
+      "disengaged": false,
+      "contentOrigin": "DeepLeo",
+      "scores": {},
+      "messageTypes": [
+        "Progress"
+      ],
+      "frameCount": 96
+    }
+  ]
+}

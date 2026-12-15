@@ -311,8 +311,9 @@ describe("managed fixed gateway over built Nitro", () => {
     const models = await response.json();
     const ids = models.data.map((model: { id: string }) => model.id);
     expect(ids.length).toBeGreaterThan(0);
-    expect(ids.some((id: string) => id.startsWith("included/"))).toBe(true);
-    expect(ids.some((id: string) => id.startsWith("premium/"))).toBe(true);
+    expect(ids).toContain("gpt-5.5");
+    expect(ids).toContain("gpt-6.1-sol");
+    expect(ids.every((id: string) => !id.startsWith("included/") && !id.startsWith("premium/"))).toBe(true);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.some((id: string) => id.includes("(code)"))).toBe(false);
   });

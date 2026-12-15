@@ -624,4 +624,30 @@ describe("managed profile launcher", () => {
     expect(result.started.map((entry) => entry.name).sort()).toEqual(["gateway", "included", "premium"]);
     expect(existsSync(join(gatewayDir, "gateway.log"))).toBe(false);
   });
+
+  it("isolates inherited M365_TRANSPORT while allowing per-profile chathub overrides", async () => {
+    const prevTransport = process.env.M365_TRANSPORT;
+    process.env.M365_TRANSPORT = "chathub";
+    try {
+      const { registry, path, directory } = await registryFixture();
+      const chathubRegistry = {
+        ...registry,
+        profiles: {
+          ...registry.profiles,
+          premium: { ...registry.profiles.premium, env: { ...registry.profiles.premium.env, M365_TRANSPORT: "chathub" } },
+        },
+      };
+      writeFileSync(path, JSON.stringify(chathubRegistry));
+      const specs = buildManagedProcessSpecs(chathubRegistry, path, ["included", "premium"], false, join(directory, "gateway-state"));
+      const included = specs.find((spec) => spec.name === "included")!;
+      const premium = specs.find((spec) => spec.name === "premium")!;
+      expect(included.env.M365_TRANSPORT).toBe("streamhub");
+      expect(premium.env.M365_TRANSPORT).toBe("chathub");
+      expect(loadManagedRuntime(included.env)).toMatchObject({ role: "worker", profile: "included" });
+      expect(loadManagedRuntime(premium.env)).toMatchObject({ role: "worker", profile: "premium" });
+    } finally {
+      if (prevTransport === undefined) delete process.env.M365_TRANSPORT;
+      else process.env.M365_TRANSPORT = prevTransport;
+    }
+  });
 });

@@ -347,6 +347,45 @@ describe("CopilotSession over StreamHub", () => {
     ]);
     expect(stream.fullText).toBe(raw + "u\n```");
   });
+
+  it("sends Web-GUI declarative-agent query params and payload over Chathub when allowAgentOnStreamHub is enabled", async () => {
+    delete process.env.M365_TRANSPORT;
+    try {
+      fake.state.script = [{ type: 1, target: "update", arguments: [{ messages: [{ author: "bot", text: "ok" }] }] }, { type: 3, invocationId: "0" }];
+      const session = new CopilotSession({ agentId: "T_dev.sentinelMcpDevAgent", allowAgentOnStreamHub: true });
+      const stream = await session.chat(TOKEN, "hi", "gpt-6.3-astra");
+      for await (const _ of stream) {}
+      const ws = fake.state.sockets[fake.state.sockets.length - 1];
+      const url = new URL(ws.url);
+      expect(url.hostname).toBe("substrate.office.com");
+      expect(url.pathname).toBe("/m365Copilot/Chathub/oid-1@tid-1");
+      expect(url.searchParams.get("gptId")).toBe("T_dev.sentinelMcpDevAgent@MOS3");
+      expect(url.searchParams.get("agent")).toBe("Agent");
+      expect(url.searchParams.get("variants")!.split(",")).toContain("EnableMcpServerWidgets");
+
+      const chatFrame = ws.sent.find((f: { target?: string }) => f.target === "chat");
+      expect(chatFrame.arguments[0].allowedMessageTypes).toContain("TriggerPlugin");
+      expect(chatFrame.arguments[0]).not.toHaveProperty("plugins");
+    } finally {
+      process.env.M365_TRANSPORT = "streamhub";
+    }
+  });
+
+  it("sends StreamHub native-MCP params when M365_TRANSPORT=streamhub", async () => {
+    const session = new CopilotSession({ agentId: "T_dev.sentinelMcpDevAgent", allowAgentOnStreamHub: true });
+    fake.state.script = [restate("m1"), part({ w: "ok" }), end];
+    const stream = await session.chat(TOKEN, "hi", "gpt-6.3-astra");
+    for await (const _ of stream) {}
+    const ws = fake.state.sockets[fake.state.sockets.length - 1];
+    const url = new URL(ws.url);
+    expect(url.hostname).toBe("substrate.svc.cloud.microsoft");
+    expect(url.searchParams.get("gptId")).toBe("T_dev.sentinelMcpDevAgent@MOS3");
+    expect(url.searchParams.get("agent")).toBe("Agent");
+    const req = ws.sent.find((f: { item?: { type?: string } }) => f.item?.type === "chat_request").item.chatStreamRequest;
+    expect(req.gpts).toEqual([{ id: "T_dev.sentinelMcpDevAgent", source: "MOS3", version: "1.0.0", clientOverrides: { capabilities: [] } }]);
+    expect(req).not.toHaveProperty("plugins");
+    expect(req.allowedMessageTypes).toContain("TriggerPlugin");
+  });
 });
 
 describe("CopilotSession over Chathub (#134 Cause 1)", () => {

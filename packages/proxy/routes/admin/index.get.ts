@@ -13,6 +13,7 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, access.status);
     return { error: { message: access.message, type: "permission_error" } };
   }
+  setResponseHeader(event, "Cache-Control", "no-store");
   seedConfiguredProfiles();
   const runtime = managedRuntime();
   if (runtime.role === "gateway") {

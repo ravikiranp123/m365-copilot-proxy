@@ -107,7 +107,9 @@ export function loadManagedRuntime(env: NodeJS.ProcessEnv = process.env): Manage
   const worker = registry.profiles[profile];
   if (!worker) fail(`M365_PROFILE ${JSON.stringify(profile)} is not registered`);
   if (worker.port !== port) fail(`worker port ${port} does not match profile ${profile}`);
-  if (env.M365_TRANSPORT !== "streamhub") fail('managed workers require M365_TRANSPORT="streamhub"');
+  if (env.M365_TRANSPORT !== "streamhub" && env.M365_TRANSPORT !== "chathub") {
+    fail('managed workers require M365_TRANSPORT="streamhub" or "chathub"');
+  }
   return {
     role,
     registry,

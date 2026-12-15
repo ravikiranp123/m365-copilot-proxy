@@ -165,7 +165,20 @@ export function formatNativeMcpPrompt(messages: Message[], isFirstTurn: boolean,
         parts.push(`Assistant called tool ${c.function.name}(${c.function.arguments || "{}"})`);
       }
       const content = getMessageContent(m).trim();
-      if (content && isFirstTurn) parts.push(`Assistant: ${content}`);
+      // On follow-up turns, M365 already holds the last assistant reply before
+      // the new user turn, so skip an assistant message that only repeats that
+      // preceding reply. Keep assistant prose when replaying a rewind/replay
+      // slice that includes earlier user turns or multiple assistant replies.
+      // Keep assistant prose when:
+      // - it is the first turn (full replay / fresh conversation), OR
+      // - this assistant message is NOT the final assistant message in a single-exchange
+      //   delta (i.e. a multi-exchange slice where an intermediate user/assistant pair
+      //   would otherwise vanish).
+      const idx = slice.indexOf(m);
+      const isLastAssistant = slice.slice(idx + 1).every((x) => x.role !== "assistant");
+      const hasEarlierUserInSlice = slice.slice(0, idx).some((x) => x.role === "user");
+      const keepAssistantContent = content && (isFirstTurn || !isLastAssistant || hasEarlierUserInSlice);
+      if (keepAssistantContent) parts.push(`Assistant: ${content}`);
       continue;
     }
     const content = getMessageContent(m).trim();

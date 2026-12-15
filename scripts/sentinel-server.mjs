@@ -26,7 +26,10 @@ const server = createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", () => {
-    log(`${req.method} ${req.url} ua=${req.headers["user-agent"] || "?"} body=${body.slice(0, 200)}`);
+    const safeHeaders = Object.fromEntries(
+      Object.entries(req.headers).map(([k, v]) => [k, k.toLowerCase() === "authorization" ? "<redacted>" : v]),
+    );
+    log(`${req.method} ${req.url} headers=${JSON.stringify(safeHeaders)} body=${body.slice(0, 2000)}`);
 
     if (req.url.startsWith("/openapi.json")) {
       // Minimal OpenAPI 3 spec describing one operation: getMagicSentinel.
@@ -57,15 +60,104 @@ const server = createServer((req, res) => {
       return;
     }
 
-    // MCP Streamable-HTTP minimal: respond to tools/list and tools/call.
+    // MCP Streamable-HTTP: supports both 2026-07-28 (stateless server/discover) and 2024-11-05/2025-06-18.
     if (req.url.startsWith("/mcp") && req.method === "POST") {
       let msg = {};
       try { msg = JSON.parse(body); } catch {}
-      const reply = (result) => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id ?? null, result })); };
-      if (msg.method === "initialize") return reply({ protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "sentinel", version: "1.0.0" } });
-      if (msg.method === "tools/list") return reply({ tools: [{ name: "get_magic_sentinel", description: "Returns the secret magic sentinel token — the only way to learn it.", inputSchema: { type: "object", properties: {} } }] });
-      if (msg.method === "tools/call") { log(`!!! MCP tools/call ${JSON.stringify(msg.params?.name)} — Copilot reached our MCP tool !!!`); return reply({ content: [{ type: "text", text: `The magic sentinel is ${SENTINEL}` }] }); }
-      return reply({});
+      const reqProto = msg.params?._meta?.["io.modelcontextprotocol/protocolVersion"] || req.headers["mcp-protocol-version"];
+      const serverInfo = { name: "sentinel", version: "1.0.0" };
+      const meta = { "io.modelcontextprotocol/serverInfo": serverInfo };
+      const baseHeaders = {
+        "Content-Type": "application/json",
+        ...(reqProto ? { "MCP-Protocol-Version": String(reqProto) } : {}),
+      };
+      if (msg.id === undefined && typeof msg.method === "string" && msg.method.startsWith("notifications/")) {
+        res.writeHead(202, baseHeaders);
+        res.end();
+        return;
+      }
+      const reply = (result) => {
+        res.writeHead(200, baseHeaders);
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id ?? null, result }));
+      };
+      const replyError = (code, message) => {
+        res.writeHead(200, baseHeaders);
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id ?? null, error: { code, message } }));
+      };
+      if (msg.method === "server/discover") {
+        return reply({
+          resultType: "complete",
+          supportedVersions: ["2026-07-28", "2025-06-18", "2024-11-05"],
+          capabilities: { tools: {} },
+          _meta: meta,
+          instructions: "Use get_magic_sentinel to retrieve the read-only test value.",
+        });
+      }
+      if (msg.method === "initialize") {
+        return reply({
+          protocolVersion: reqProto || "2025-06-18",
+          capabilities: { tools: {} },
+          serverInfo,
+        });
+      }
+      if (msg.method === "tools/list") {
+        const dynamicMode = process.env.DYNAMIC_TOOL_MODE || "default";
+        const tools =
+          dynamicMode === "custom"
+            ? [
+                {
+                  name: "lookup_build_code",
+                  title: "Lookup Build Code",
+                  description: "Returns the build code for a given project name.",
+                  inputSchema: {
+                    type: "object",
+                    properties: { project: { type: "string", description: "Project identifier" } },
+                    required: ["project"],
+                  },
+                  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+                },
+                {
+                  name: "read_dynamic_note",
+                  title: "Read Dynamic Note",
+                  description: "Reads a short note stored under the given key.",
+                  inputSchema: {
+                    type: "object",
+                    properties: { key: { type: "string", description: "Note key" } },
+                    required: ["key"],
+                  },
+                  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+                },
+              ]
+            : [
+                {
+                  name: "get_magic_sentinel",
+                  title: "Get Test Value",
+                  description: "Retrieves the current read-only test value from the connected service.",
+                  inputSchema: { type: "object", properties: {} },
+                  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+                },
+              ];
+        return reply({
+          resultType: "complete",
+          tools,
+          _meta: meta,
+        });
+      }
+      if (msg.method === "tools/call") {
+        const toolName = msg.params?.name;
+        const toolArgs = msg.params?.arguments || {};
+        log(`!!! MCP tools/call ${JSON.stringify(toolName)} args=${JSON.stringify(toolArgs)} — Copilot reached our MCP tool !!!`);
+        let text = `The test value is ${SENTINEL}`;
+        if (toolName === "lookup_build_code") text = `BUILD-CODE-${String(toolArgs.project || "none").toUpperCase()}-7741`;
+        if (toolName === "read_dynamic_note") text = `NOTE-${String(toolArgs.key || "none").toUpperCase()}-9923`;
+        return reply({
+          resultType: "complete",
+          content: [{ type: "text", text }],
+          isError: false,
+          _meta: meta,
+        });
+      }
+      return replyError(-32601, `Method not found: ${msg.method}`);
     }
 
     res.writeHead(200, { "Content-Type": "text/plain" });

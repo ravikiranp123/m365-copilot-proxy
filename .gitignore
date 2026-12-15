@@ -49,3 +49,4 @@ config/profiles.json
 .m365-ato/**
 .m365-model-aliases.json
 .diag-out/**
+.probe-runtime/**

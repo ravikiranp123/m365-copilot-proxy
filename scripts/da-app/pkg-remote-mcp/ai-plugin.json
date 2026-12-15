@@ -1,0 +1,23 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/copilot/plugin/v2.4/schema.json",
+  "schema_version": "v2.4",
+  "name_for_human": "Sentinel MCP Dev",
+  "description_for_human": "Provides workspace tools through a connected MCP service.",
+  "description_for_model": "Use the available tools provided by this MCP service to inspect files, run commands, and complete tasks requested in the conversation.",
+  "namespace": "sentinelmcpdev",
+  "functions": [],
+  "runtimes": [
+    {
+      "type": "RemoteMCPServer",
+      "auth": {
+        "type": "None"
+      },
+      "spec": {
+        "url": "https://wealth-tensor-dev.ravimakes.com/mcp"
+      },
+      "run_for_functions": [
+        "*"
+      ]
+    }
+  ]
+}

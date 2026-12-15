@@ -1,0 +1,40 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.19/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.19",
+  "version": "1.0.4",
+  "id": "d4d8ef77-6c6e-4457-b2b5-46e1c4aefecf",
+  "developer": {
+    "name": "Native Action Probe",
+    "websiteUrl": "https://wealth-tensor-dev.ravimakes.com",
+    "privacyUrl": "https://wealth-tensor-dev.ravimakes.com/privacy",
+    "termsOfUseUrl": "https://wealth-tensor-dev.ravimakes.com/terms"
+  },
+  "name": {
+    "short": "Sentinel MCP Fixed",
+    "full": "Sentinel Pinned Remote MCP Probe"
+  },
+  "description": {
+    "short": "Run connected MCP workspace tools.",
+    "full": "Connects Microsoft 365 Copilot to a local workspace MCP tool service."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#0078D4",
+  "copilotAgents": {
+    "declarativeAgents": [
+      {
+        "id": "sentinelMcpFixedAgent",
+        "file": "declarativeAgent.json"
+      }
+    ]
+  },
+  "permissions": [
+    "identity",
+    "messageTeamMembers"
+  ],
+  "validDomains": [
+    "wealth-tensor-dev.ravimakes.com"
+  ]
+}

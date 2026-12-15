@@ -297,4 +297,20 @@ describe("McpToolBridge", () => {
         "Now run wc -c < replay-test.txt.",
     );
   });
+
+  it("preserves intermediate assistant prose when replaying a multi-message rewind/replay slice", () => {
+    const delta = formatNativeMcpPrompt(
+      [
+        { role: "system", content: "sys" },
+        { role: "user", content: "turn 1" },
+        { role: "assistant", content: "reply 1" },
+        { role: "user", content: "turn 2" },
+        { role: "assistant", content: "reply 2" },
+        { role: "user", content: "turn 3" },
+      ],
+      false,
+      2,
+    );
+    expect(delta).toBe("Assistant: reply 1\n\nturn 2\n\nAssistant: reply 2\n\nturn 3");
+  });
 });

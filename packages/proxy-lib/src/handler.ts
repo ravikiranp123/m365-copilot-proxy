@@ -11,6 +11,7 @@ import {
   trunc,
   getToneForModel,
   getTurnRouting,
+  getTransportForModel,
   INCLUDED_SCENARIO,
   requestUsesAgent,
   isPremiumOnlyModel,
@@ -607,6 +608,24 @@ export class SessionPool {
     return n;
   }
 
+  /** Create an unpooled conversation state for ephemeral side-channel/aux turns. */
+  createEphemeralConversation(backend: Backend = "chat"): ConversationState {
+    const runtime = backend !== "chat";
+    return {
+      session: runtime ? new AetherSession({ mode: backend }) : new ModelSession(this.sessionOptions),
+      sentMessageCount: 0,
+      pendingNote: null,
+      chain: null,
+      lastReply: null,
+      lastAccessedAt: Date.now(),
+      openingChars: 0,
+      openingAnswered: false,
+      replayNext: false,
+      runtime,
+      activeRequests: 0,
+    };
+  }
+
   get size(): number {
     return this.conversationsSize + this.managedThreads.size;
   }
@@ -614,6 +633,20 @@ export class SessionPool {
 
 function validManagedIdentity(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= 512;
+}
+
+const SIDE_CHANNEL_MARKER_RE = /(?:<composer-prediction>|<btw>\b|Ephemeral side-channel turn; reuses current conversation context\.)/i;
+
+export function isEphemeralSideChannel(body: Pick<ChatBody, "messages" | "metadata">): boolean {
+  if (body.metadata?.omp_request_class === "side") return true;
+  for (let i = body.messages.length - 1; i >= 0; i--) {
+    const m = body.messages[i];
+    if (m.role === "assistant") break;
+    if (m.role === "user" || m.role === "system") {
+      if (SIDE_CHANNEL_MARKER_RE.test(getMessageContent(m))) return true;
+    }
+  }
+  return false;
 }
 
 function simpleHash(str: string): string {
@@ -806,17 +839,23 @@ export async function handleChatCompletion(
   // Chat's throttle, priority-access budgets, tool agent and Bing plugin don't apply to the agent runtime.
   const chat = route.backend === "chat";
   const noteOutcome = (throttled: boolean, cid: string) => { if (chat) noteRequestOutcome(throttled, cid); };
+  const sideChannel = !opts.managedThread && isEphemeralSideChannel(body);
   let conv: ConversationState;
   try {
     conv = opts.managedThread
       ? pool.resolveManagedThread(opts.managedThread, route.model, route.backend)
-      : pool.resolve(body.messages, body.tools, body.prompt_cache_key ?? body.user, route.backend);
+      : sideChannel
+        ? pool.createEphemeralConversation(route.backend)
+        : pool.resolve(body.messages, body.tools, body.prompt_cache_key ?? body.user, route.backend);
   } catch (error) {
     if (error instanceof ManagedThreadSessionError) return managedThreadErrorResponse(error.code);
     throw error;
   }
   const { session } = conv;
   const managed = conv.managedModel !== undefined;
+  if (sideChannel) {
+    log.info("Ephemeral side-channel turn isolated from SessionPool and native MCP");
+  }
   const markManagedUnavailable = () => {
     if (!managed) return;
     conv.managedUnavailable = true;
@@ -836,12 +875,12 @@ export async function handleChatCompletion(
   const run = conv.chain && last?.role === "tool" && last.tool_call_id === conv.chain.writeId ? conv.chain.run : null;
   if (conv.chain && !run) conv.pendingNote = null; // its note says the script ran
   conv.chain = null;
-  const hasTools = body.tools && body.tools.length > 0 && body.tool_choice !== "none";
+  const hasTools = !sideChannel && body.tools && body.tools.length > 0 && body.tool_choice !== "none";
   const requestedModel = route.model;
   const turnOptions = { reasoningEffort: body.reasoning_effort };
 
   // Managed threads retain their gateway-owned upstream identity while using native tools.
-  const mcpAgentId = chat ? nativeMcpAgentId() : undefined;
+  const mcpAgentId = chat && !sideChannel ? nativeMcpAgentId() : undefined;
   const mcpBridge = opts.mcpBridge;
   if (mcpAgentId && mcpBridge) {
     const finishNativeMcpEvent = (ev: Exclude<Awaited<ReturnType<McpToolBridge["awaitNextEvent"]>>, { kind: "error" }>) => {
@@ -912,9 +951,23 @@ export async function handleChatCompletion(
       if (resumedCid === session.conversationId) return respond(resumedCid);
     }
     if (hasTools && body.tools) {
+      if (!managed && conv.servedModel && conv.servedModel !== requestedModel) {
+        log.info(`Native MCP conversation switches model ${conv.servedModel} → ${requestedModel}: fresh conversation, full history`);
+        session.newConversation();
+        conv.sentMessageCount = 0;
+        conv.lastReply = null;
+      } else if (!managed && session.turnCount > 0 && getTransportForModel(requestedModel) === "streamhub") {
+        // StreamHub drops RemoteMCPServer tool binding on turn >= 1 (docs/native-mcp-tool-loss.md),
+        // so on StreamHub each new user turn starts a fresh turn=0 thread with full history.
+        log.info("Native MCP StreamHub follow-up: opening fresh turn=0 conversation with full history");
+        session.newConversation();
+        conv.sentMessageCount = 0;
+        conv.lastReply = null;
+      }
       const cid = session.conversationId;
       mcpBridge.registerTools(cid, body.tools);
-      const prompt = formatNativeMcpPrompt(body.messages, session.turnCount === 0, conv.sentMessageCount);
+      const isFirstTurn = session.turnCount === 0;
+      const prompt = formatNativeMcpPrompt(body.messages, isFirstTurn, conv.sentMessageCount);
       mcpBridge.startTurn(cid, requestedModel, (signal, onReasoning) =>
         session.run(prompt, requestedModel, signal, true, [], () => awaitTurnBudget({ signal }),
           { ...turnOptions, onReasoning, agentIdOverride: mcpAgentId, allowAgentOnStreamHub: true }),

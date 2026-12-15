@@ -1,0 +1,19 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/copilot/declarative-agent/v1.2/schema.json",
+  "version": "v1.2",
+  "name": "Sentinel MCP Fixed",
+  "description": "Helps users complete tasks using connected MCP tools.",
+  "instructions": "Use the available connected tools to complete the user request, following the task instructions provided in the conversation. Call tools directly when information or actions are needed, and present concise, accurate results based on tool outputs.",
+  "conversation_starters": [
+    {
+      "title": "Check workspace tools",
+      "text": "List the tools available and summarize what you can do."
+    }
+  ],
+  "actions": [
+    {
+      "id": "sentinelMcpFixedAction",
+      "file": "ai-plugin.json"
+    }
+  ]
+}
