@@ -287,6 +287,16 @@ export class ManagedThreadOwnershipStore {
     return record ? recordCopy(record) : null;
   }
 
+  /** Resolve a callback only against an already bound upstream conversation. */
+  lookupConversation(conversationId: string): ManagedThreadRecord | null {
+    this.assertOpen();
+    const matches = [...this.records.values()].filter(record =>
+      record.upstream?.conversationId === conversationId &&
+      (record.state === "bound" || record.state === "dispatching"),
+    );
+    return matches.length === 1 ? recordCopy(matches[0]) : null;
+  }
+
   /** Atomically reserves an owner and admission slot before a worker is called. */
   reserve(input: ManagedThreadInput): ManagedThreadRecord {
     this.assertOpen();

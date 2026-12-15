@@ -4,6 +4,7 @@ import { SessionPool, handleChatCompletion } from "./handler.js";
 import { ImageGenerationRequest, handleImageGeneration } from "./images.js";
 import { checkAccess, corsHeaders, corsPolicy } from "./access.js";
 import { RequestBodyError, readRequestText } from "./request-body.js";
+import { McpToolBridge } from "./mcp-bridge.js";
 
 export {
   SessionPool,
@@ -31,6 +32,7 @@ export {
   type ProfileRoutingConfig,
   type ProfileRoutingMode,
 } from "./profiles.js";
+export { McpToolBridge, nativeMcpAgentId, nativeMcpTimeoutMs, formatNativeMcpPrompt, buildNativeMcpResponse, type McpToolBridgeOptions, type McpToolDefinition, type TurnEvent } from "./mcp-bridge.js";
 export { RequestBodyError, readRequestJson } from "./request-body.js";
 export {
   AdminService,
@@ -219,6 +221,7 @@ export interface FetchApp {
  */
 export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
   const pool = new SessionPool(sessionOptions);
+  const mcpBridge = new McpToolBridge();
 
   async function fetch(req: Request): Promise<Response> {
     const { pathname } = new URL(req.url);
@@ -249,6 +252,8 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
       return withCors(json(200, HEALTH_PAYLOAD));
     }
 
+    if (pathname === "/mcp") return withCors(await mcpBridge.handleRequest(req));
+
     if (method === "GET" && pathname === "/v1/models") {
       return withCors(json(200, await buildModelsPayload()));
     }
@@ -266,6 +271,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
       return withCors(await handleChatCompletion(body, pool, {
         signal: req.signal,
         userAgent: req.headers.get("user-agent"),
+        mcpBridge,
       }));
     }
 

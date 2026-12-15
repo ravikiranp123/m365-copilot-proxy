@@ -63,6 +63,7 @@ import {
   type ParsedToolCall,
 } from "@m365-copilot/core";
 import { ChatCompletionRequest } from "./schemas.js";
+import { McpToolBridge, buildNativeMcpResponse, formatNativeMcpPrompt, nativeMcpAgentId } from "./mcp-bridge.js";
 import { ProseSupervisor, hasPriorToolWork, supervisorMode } from "./prose-supervisor.js";
 import { toolTurnNarration } from "./narration.js";
 import { chatImageDir, renderImagesMarkdown, withoutInlineImages } from "./chat-images.js";
@@ -777,6 +778,7 @@ export async function handleChatCompletion(
   opts: {
     signal?: AbortSignal;
     userAgent?: string | null;
+    mcpBridge?: McpToolBridge;
     /** Trusted worker identity and the exact upstream IDs reserved for its thread. */
     managedThread?: ManagedThreadSessionDescriptor;
     /** Fires once when meaningful model output is emitted to the caller:
@@ -837,6 +839,40 @@ export async function handleChatCompletion(
   const hasTools = body.tools && body.tools.length > 0 && body.tool_choice !== "none";
   const requestedModel = route.model;
   const turnOptions = { reasoningEffort: body.reasoning_effort };
+
+  // Managed threads retain their gateway-owned upstream identity while using native tools.
+  const mcpAgentId = chat ? nativeMcpAgentId() : undefined;
+  const mcpBridge = opts.mcpBridge;
+  if (mcpAgentId && mcpBridge) {
+    const finishNativeMcpEvent = (ev: Exclude<Awaited<ReturnType<McpToolBridge["awaitNextEvent"]>>, { kind: "error" }>) => {
+      conv.sentMessageCount = body.messages.length;
+      conv.servedModel = requestedModel;
+      conv.lastReply = ev.kind === "tool_call" ? ev.callId : ev.text.trim();
+      opts.onFirstOutput?.();
+      return buildNativeMcpResponse(ev, request.model, Boolean(body.stream));
+    };
+    const resumeCallId = last?.role === "tool" ? last.tool_call_id : undefined;
+    if (resumeCallId && mcpBridge.hasParkedCall(resumeCallId)) {
+      const resumedCid = mcpBridge.resolveToolResult(resumeCallId, getMessageContent(last));
+      if (resumedCid === session.conversationId) {
+        const ev = await mcpBridge.awaitNextEvent(resumedCid, opts.signal);
+        if (ev.kind === "error") return jsonResponse(502, { error: { message: ev.error.message, type: "upstream_error" } });
+        return finishNativeMcpEvent(ev);
+      }
+    }
+    if (hasTools && body.tools) {
+      const cid = session.conversationId;
+      mcpBridge.registerTools(cid, body.tools);
+      const prompt = formatNativeMcpPrompt(body.messages, session.turnCount === 0, conv.sentMessageCount);
+      mcpBridge.startTurn(cid, requestedModel, (signal, onReasoning) =>
+        session.run(prompt, requestedModel, signal, true, [], () => awaitTurnBudget({ signal }),
+          { ...turnOptions, onReasoning, agentIdOverride: mcpAgentId, allowAgentOnStreamHub: true }),
+      );
+      const ev = await mcpBridge.awaitNextEvent(cid, opts.signal);
+      if (ev.kind === "error") return jsonResponse(502, { error: { message: ev.error.message, type: "upstream_error" } });
+      return finishNativeMcpEvent(ev);
+    }
+  }
 
   // Priority access (§15, §24 F55, §26, issue #18). Once a budget is used up
   // every turn on it is refused until the reset, so don't start one: serve the
