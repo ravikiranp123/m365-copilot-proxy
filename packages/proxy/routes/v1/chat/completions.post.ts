@@ -1,5 +1,5 @@
 import { ChatCompletionRequest, RequestBodyError, handleChatCompletion, readRequestJson, type ParsedChatCompletionRequest } from "@m365-copilot/proxy-lib";
-import { pool } from "../../../server-pool";
+import { mcpBridge, pool } from "../../../server-pool";
 import { resolveModelRoute } from "../../../lib/route-target";
 import { managedRuntime } from "../../../lib/managed-runtime";
 import { handleManagedGatewayChat } from "../../../lib/managed-chat";
@@ -80,7 +80,7 @@ export default defineEventHandler(async (event) => {
 
   const managedWorker = event.context.managedWorker as { threadId?: string; sessionId?: string; conversationId?: string } | undefined;
   return handleChatCompletion({ ...body, model: route.model }, pool, {
-    signal: controller.signal, userAgent: req.headers["user-agent"],
+    signal: controller.signal, userAgent: req.headers["user-agent"], mcpBridge,
     ...(runtime.role === "worker" && managedWorker?.threadId && managedWorker.sessionId && managedWorker.conversationId
       ? { managedThread: { threadId: managedWorker.threadId, sessionId: managedWorker.sessionId, conversationId: managedWorker.conversationId } }
       : {}),

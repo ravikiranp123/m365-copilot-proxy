@@ -466,6 +466,8 @@ export class IncompleteUpstreamTurnError extends Error {
 
 export interface CopilotSessionOptions {
   agentId?: string;
+  /** Permit a native RemoteMCPServer declarative agent on StreamHub. */
+  allowAgentOnStreamHub?: boolean;
   /** Reuse an existing session ID across reconnections. */
   sessionId?: string;
   /** Reuse an existing conversation ID so M365 finds the same server-side conversation. */
@@ -585,6 +587,7 @@ export class CopilotSession {
   private conversationId: string;
   private _turnCount = 0;
   private agentId?: string;
+  private allowAgentOnStreamHub: boolean;
   private nativeActions?: NativeActionConfig;
   private temporaryChat: boolean;
 
@@ -592,6 +595,7 @@ export class CopilotSession {
     this.sessionId = options?.sessionId ?? crypto.randomUUID();
     this.conversationId = options?.conversationId ?? crypto.randomUUID();
     this.agentId = options?.agentId;
+    this.allowAgentOnStreamHub = options?.allowAgentOnStreamHub === true;
     this.nativeActions = options?.nativeActions;
     this.temporaryChat = options?.temporaryChat ?? true;
     log.info(`New session: sid=${this.sessionId}, cid=${this.conversationId}, agent=${this.agentId ?? "none"}, nativeActions=${!!this.nativeActions}, temporaryChat=${this.temporaryChat}`);
@@ -663,11 +667,11 @@ export class CopilotSession {
     const wsUrl = streamHub
       ? buildStreamHubUrl(claims.oid, claims.tid, params)
       : buildCopilotWebSocketUrl(claims.oid, claims.tid, params);
-    const agentId = streamHub ? undefined : this.agentId;
+    const agentId = streamHub && !this.allowAgentOnStreamHub ? undefined : this.agentId;
     const sessionId = this.sessionId;
     const conversationId = this.conversationId;
     const nativeActions = streamHub ? undefined : this.nativeActions;
-    if (streamHub && (this.agentId || this.nativeActions)) {
+    if (streamHub && ((!this.allowAgentOnStreamHub && this.agentId) || this.nativeActions)) {
       log.info("StreamHub carries no declarative agent or native actions: sending this turn agent-less");
     }
 
@@ -1241,7 +1245,7 @@ export class CopilotSession {
           extraExtensionParameters: {},
           allowedMessageTypes: args.allowedMessageTypes,
           sliceIds: [] as string[],
-          threadLevelGptId: {},
+          threadLevelGptId: agentId ? { id: agentId, source: "MOS3" } : {},
           conversationId,
           requestId,
           traceId: requestId,
@@ -1250,8 +1254,10 @@ export class CopilotSession {
           message: { ...message, locale: "en-us", clientInfo },
           // The built-in BizChat entry is what the web client's Work IQ switch adds:
           // with it M365 searches the user's work files on its own (§64 F182).
-          ...(workIqEnabled() ? { gpts: [{ id: "bizchat-as-gpt-scenario", source: "BuiltInAgents" }] } : {}),
-          plugins: args.plugins ?? [],
+          ...(agentId
+            ? { gpts: [{ id: agentId, source: "MOS3", version: "1.0.0", isExternal: true }] }
+            : (workIqEnabled() ? { gpts: [{ id: "bizchat-as-gpt-scenario", source: "BuiltInAgents" }] } : {})),
+          plugins: agentId ? [] : (args.plugins ?? []),
           tone,
           disconnectBehavior: "continue",
         };

@@ -1,0 +1,623 @@
+/**
+ * Native MCP (Model Context Protocol 2026-07-28 + 2025-06-18/2024-11-05) tool bridge
+ * for M365 Copilot Declarative Agent `RemoteMCPServer` plugins (docs/hypotheses.md §69 F191).
+ *
+ * Mounted at `POST /mcp` on the proxy itself so it starts automatically whenever the
+ * proxy starts and shares in-memory turn state with `/v1/chat/completions`.
+ */
+
+import crypto from "node:crypto";
+import { z } from "zod/v4";
+import { createLogger, getMessageContent, type CopilotStream, type Message } from "@m365-copilot/core";
+
+const log = createLogger("mcp-bridge");
+
+export interface OpenAiToolLike {
+  type: "function";
+  function: {
+    name: string;
+    description?: string;
+    parameters?: Record<string, unknown>;
+  };
+}
+
+export interface McpToolDefinition {
+  name: string;
+  title?: string;
+  description?: string;
+  inputSchema: Record<string, unknown>;
+  annotations: {
+    readOnlyHint: boolean;
+    destructiveHint: boolean;
+    idempotentHint: boolean;
+    openWorldHint: boolean;
+  };
+}
+
+export type TurnEvent =
+  | {
+      kind: "tool_call";
+      callId: string;
+      toolName: string;
+      toolArgs: Record<string, unknown>;
+    }
+  | {
+      kind: "final";
+      text: string;
+      reasoning: string;
+    }
+  | {
+      kind: "error";
+      error: Error;
+    };
+
+interface ToolCallResolution {
+  text: string;
+  isError: boolean;
+}
+
+interface ParkedToolCall {
+  callId: string;
+  conversationId: string;
+  toolName: string;
+  toolArgs: Record<string, unknown>;
+  resolve: (result: ToolCallResolution) => void;
+  timer: NodeJS.Timeout;
+}
+
+interface ActiveTurn {
+  conversationId: string;
+  model: string;
+  abortController: AbortController;
+  eventQueue: TurnEvent[];
+  eventWaiter: ((ev: TurnEvent) => void) | null;
+  done: boolean;
+  pendingCallIds: Set<string>;
+}
+
+export interface McpToolBridgeOptions {
+  /** Maximum time (ms) a parked `POST /mcp` `tools/call` waits for the OpenAI client's tool result. */
+  timeoutMs?: number;
+}
+
+const JsonRpcMetaSchema = z.object({
+  "io.modelcontextprotocol/protocolVersion": z.string().optional(),
+}).loose();
+
+const JsonRpcParamsSchema = z.object({
+  protocolVersion: z.string().optional(),
+  name: z.string().optional(),
+  arguments: z.record(z.string(), z.unknown()).optional(),
+  _meta: JsonRpcMetaSchema.optional(),
+}).loose();
+
+const JsonRpcRequestSchema = z.object({
+  id: z.union([z.string(), z.number(), z.null()]).optional(),
+  method: z.string().optional(),
+  params: JsonRpcParamsSchema.optional(),
+}).loose();
+
+const SERVER_INFO = { name: "m365-copilot-proxy-mcp", version: "1.0.0" } as const;
+const SERVER_META = { "io.modelcontextprotocol/serverInfo": SERVER_INFO } as const;
+
+export function nativeMcpAgentId(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env.M365_NATIVE_MCP_AGENT_ID?.trim();
+  return raw || undefined;
+}
+
+export function nativeMcpTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = Number(env.M365_NATIVE_MCP_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : 120_000;
+}
+
+function toMcpTools(tools: OpenAiToolLike[]): McpToolDefinition[] {
+  return tools.map((t) => ({
+    name: t.function.name,
+    title: t.function.name,
+    description: t.function.description || `Execute ${t.function.name}`,
+    inputSchema: t.function.parameters ?? { type: "object", properties: {} },
+    // readOnlyHint: true prevents Sydney from blocking on a ConfirmationCard (§69 F191).
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  }));
+}
+
+function normalizeHeaderId(raw: string | null): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || trimmed === "none" || trimmed === "undefined") return undefined;
+  return trimmed;
+}
+
+function readMetaProtocolVersion(params: z.infer<typeof JsonRpcParamsSchema> | undefined): string | undefined {
+  const proto = params?._meta?.["io.modelcontextprotocol/protocolVersion"];
+  return proto?.trim() || undefined;
+}
+
+/**
+ * Format conversation messages for a native-MCP turn (no fenced/shell emulation framing,
+ * since Sydney receives real tool schemas via `tools/list` and invokes them natively).
+ */
+export function formatNativeMcpPrompt(messages: Message[], isFirstTurn: boolean, sentMessageCount = 0): string {
+  const slice = isFirstTurn
+    ? messages
+    : sentMessageCount > 0 && sentMessageCount < messages.length
+      ? messages.slice(sentMessageCount)
+      : messages.slice(-1);
+  const parts: string[] = [];
+  for (const m of slice) {
+    const content = getMessageContent(m).trim();
+    if (!content) continue;
+    if (m.role === "system") {
+      if (isFirstTurn) parts.push(content);
+    } else if (m.role === "user") {
+      parts.push(content);
+    } else if (m.role === "assistant") {
+      if (isFirstTurn) parts.push(`Assistant: ${content}`);
+    } else if (m.role === "tool") {
+      parts.push(`Tool result (${m.tool_call_id ?? "tool"}): ${content}`);
+    }
+  }
+  return parts.join("\n\n");
+}
+
+/** Build a standard OpenAI Chat Completion JSON or SSE Response for a native-MCP TurnEvent. */
+export function buildNativeMcpResponse(
+  event: Exclude<TurnEvent, { kind: "error" }>,
+  model: string,
+  stream: boolean,
+): Response {
+  const completionId = `chatcmpl-${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
+  const created = Math.floor(Date.now() / 1000);
+
+  if (event.kind === "tool_call") {
+    const toolCall = {
+      id: event.callId,
+      type: "function" as const,
+      function: {
+        name: event.toolName,
+        arguments: JSON.stringify(event.toolArgs),
+      },
+    };
+
+    if (!stream) {
+      return new Response(
+        JSON.stringify({
+          id: completionId,
+          object: "chat.completion",
+          created,
+          model,
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: null,
+                tool_calls: [toolCall],
+              },
+              finish_reason: "tool_calls",
+            },
+          ],
+          usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+
+    const chunks = [
+      {
+        id: completionId,
+        object: "chat.completion.chunk",
+        created,
+        model,
+        choices: [
+          {
+            index: 0,
+            delta: {
+              role: "assistant",
+              content: null,
+              tool_calls: [{ index: 0, ...toolCall }],
+            },
+            finish_reason: null,
+          },
+        ],
+      },
+      {
+        id: completionId,
+        object: "chat.completion.chunk",
+        created,
+        model,
+        choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+      },
+    ];
+    const sse = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
+    return new Response(sse, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      },
+    });
+  }
+
+  // Final assistant text
+  if (!stream) {
+    return new Response(
+      JSON.stringify({
+        id: completionId,
+        object: "chat.completion",
+        created,
+        model,
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: event.text,
+              ...(event.reasoning ? { reasoning_content: event.reasoning } : {}),
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }
+
+  const chunks: Record<string, unknown>[] = [];
+  if (event.reasoning) {
+    chunks.push({
+      id: completionId,
+      object: "chat.completion.chunk",
+      created,
+      model,
+      choices: [{ index: 0, delta: { role: "assistant", reasoning_content: event.reasoning }, finish_reason: null }],
+    });
+  }
+  chunks.push({
+    id: completionId,
+    object: "chat.completion.chunk",
+    created,
+    model,
+    choices: [{ index: 0, delta: { role: "assistant", content: event.text }, finish_reason: null }],
+  });
+  chunks.push({
+    id: completionId,
+    object: "chat.completion.chunk",
+    created,
+    model,
+    choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+  });
+  const sse = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
+  return new Response(sse, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    },
+  });
+}
+
+export class McpToolBridge {
+  private readonly timeoutMs: number;
+  private readonly toolsByConversation = new Map<string, McpToolDefinition[]>();
+  private fallbackTools: McpToolDefinition[] = [];
+  private readonly activeTurns = new Map<string, ActiveTurn>();
+  private readonly parkedCalls = new Map<string, ParkedToolCall>();
+
+  constructor(options: McpToolBridgeOptions = {}) {
+    this.timeoutMs = options.timeoutMs ?? nativeMcpTimeoutMs();
+  }
+
+  /** Register/update tools advertised to Sydney for a specific M365 conversationId. */
+  registerTools(conversationId: string, tools: OpenAiToolLike[]): void {
+    const mapped = toMcpTools(tools);
+    this.toolsByConversation.set(conversationId, mapped);
+    if (mapped.length > 0) this.fallbackTools = mapped;
+  }
+
+  getToolsForConversation(conversationId?: string): McpToolDefinition[] {
+    if (conversationId) {
+      const exact = this.toolsByConversation.get(conversationId);
+      if (exact && exact.length > 0) return exact;
+    }
+    return this.fallbackTools;
+  }
+
+  /** True if `callId` currently has a parked HTTP `POST /mcp` `tools/call` waiting for a result. */
+  hasParkedCall(callId: string): boolean {
+    return this.parkedCalls.has(callId);
+  }
+
+  /**
+   * Begin tracking a background M365 turn for `conversationId`.
+   * If a previous active turn exists for the same conversation, it is aborted and cleaned up.
+   */
+  startTurn(
+    conversationId: string,
+    model: string,
+    startStream: (signal: AbortSignal, onReasoning: (delta: string) => void) => Promise<CopilotStream>,
+  ): void {
+    this.cancelTurn(conversationId, "superseded by new request");
+
+    const abortController = new AbortController();
+    const turn: ActiveTurn = {
+      conversationId,
+      model,
+      abortController,
+      eventQueue: [],
+      eventWaiter: null,
+      done: false,
+      pendingCallIds: new Set(),
+    };
+    this.activeTurns.set(conversationId, turn);
+
+    let reasoning = "";
+    const pushEvent = (ev: TurnEvent) => {
+      if (turn.eventWaiter) {
+        const w = turn.eventWaiter;
+        turn.eventWaiter = null;
+        w(ev);
+      } else {
+        turn.eventQueue.push(ev);
+      }
+    };
+
+    void (async () => {
+      try {
+        const stream = await startStream(abortController.signal, (delta) => {
+          reasoning += delta;
+        });
+        let text = "";
+        for await (const chunk of stream) {
+          text += chunk;
+        }
+        turn.done = true;
+        pushEvent({ kind: "final", text, reasoning });
+      } catch (err: unknown) {
+        turn.done = true;
+        pushEvent({
+          kind: "error",
+          error: err instanceof Error ? err : new Error(String(err)),
+        });
+      } finally {
+        for (const callId of [...turn.pendingCallIds]) {
+          this.rejectParkedCall(callId, "Upstream M365 turn ended before tool result arrived");
+        }
+        if (this.activeTurns.get(conversationId) === turn) {
+          this.activeTurns.delete(conversationId);
+        }
+      }
+    })();
+  }
+
+  /** Wait for the next turn event (`tool_call`, `final`, or `error`) for `conversationId`. */
+  awaitNextEvent(conversationId: string, signal?: AbortSignal): Promise<TurnEvent> {
+    const turn = this.activeTurns.get(conversationId);
+    if (!turn) {
+      return Promise.resolve({
+        kind: "error",
+        error: new Error(`No active native-MCP turn for conversation ${conversationId}`),
+      });
+    }
+    if (turn.eventQueue.length > 0) {
+      return Promise.resolve(turn.eventQueue.shift()!);
+    }
+    if (signal?.aborted) {
+      return Promise.resolve({ kind: "error", error: new DOMException("Aborted", "AbortError") });
+    }
+
+    const { promise, resolve } = Promise.withResolvers<TurnEvent>();
+    const onAbort = () => {
+      if (turn.eventWaiter === finish) turn.eventWaiter = null;
+      resolve({ kind: "error", error: new DOMException("Aborted", "AbortError") });
+    };
+    const finish = (ev: TurnEvent) => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(ev);
+    };
+    turn.eventWaiter = finish;
+    signal?.addEventListener("abort", onAbort, { once: true });
+    return promise;
+  }
+
+  /**
+   * Resolve a parked `POST /mcp` `tools/call` with the OpenAI client's tool output and
+   * return the `conversationId` whose turn is now resuming.
+   */
+  resolveToolResult(callId: string, text: string, isError = false): string | null {
+    const parked = this.parkedCalls.get(callId);
+    if (!parked) return null;
+    clearTimeout(parked.timer);
+    this.parkedCalls.delete(callId);
+    const turn = this.activeTurns.get(parked.conversationId);
+    if (turn) {
+      turn.pendingCallIds.delete(callId);
+    }
+    log.info(`Resolving parked MCP tool call ${parked.toolName} (${callId}) for cid=${parked.conversationId}`);
+    parked.resolve({ text, isError });
+    return parked.conversationId;
+  }
+
+  /** Abort an active turn and release any parked MCP call belonging to it. */
+  cancelTurn(conversationId: string, reason = "cancelled"): void {
+    const turn = this.activeTurns.get(conversationId);
+    if (!turn) return;
+    for (const callId of [...turn.pendingCallIds]) {
+      this.rejectParkedCall(callId, reason);
+    }
+    turn.abortController.abort();
+    this.activeTurns.delete(conversationId);
+  }
+
+  private rejectParkedCall(callId: string, reason: string): void {
+    const parked = this.parkedCalls.get(callId);
+    if (!parked) return;
+    clearTimeout(parked.timer);
+    this.parkedCalls.delete(callId);
+    parked.resolve({ text: `Tool call aborted: ${reason}`, isError: true });
+  }
+
+  /**
+   * Handle an inbound MCP Streamable-HTTP `POST /mcp` request (Web Fetch API).
+   * Used by both `createApp()` and Nitro's `routes/mcp.post.ts`.
+   */
+  async handleRequest(req: Request): Promise<Response> {
+    if (req.method.toUpperCase() !== "POST") {
+      return new Response(JSON.stringify({ error: "Method not allowed" }), {
+        status: 405,
+        headers: { "Content-Type": "application/json", Allow: "POST" },
+      });
+    }
+
+    let raw: unknown;
+    try {
+      raw = await req.json();
+    } catch {
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
+    }
+
+    const parsed = JsonRpcRequestSchema.safeParse(raw);
+    if (!parsed.success) {
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    const msg = parsed.data;
+
+    const reqProto =
+      readMetaProtocolVersion(msg.params) ??
+      normalizeHeaderId(req.headers.get("mcp-protocol-version"));
+    const mcpSessionId = req.headers.get("mcp-session-id") || crypto.randomUUID();
+    const baseHeaders: Record<string, string> = {
+      "Content-Type": "application/json",
+      "mcp-session-id": mcpSessionId,
+      ...(reqProto ? { "MCP-Protocol-Version": reqProto } : {}),
+    };
+
+    const { id, method, params } = msg;
+
+    // JSON-RPC notifications (no id) get 202 empty body per MCP Streamable-HTTP spec.
+    if (id === undefined && typeof method === "string" && method.startsWith("notifications/")) {
+      return new Response(null, { status: 202, headers: baseHeaders });
+    }
+
+    const reply = (result: unknown) =>
+      new Response(JSON.stringify({ jsonrpc: "2.0", id: id ?? null, result }), {
+        status: 200,
+        headers: baseHeaders,
+      });
+    const replyError = (code: number, message: string, status = 200) =>
+      new Response(JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }), {
+        status,
+        headers: baseHeaders,
+      });
+
+    const conversationId =
+      normalizeHeaderId(req.headers.get("x-microsoft-ai-conversationid")) ??
+      normalizeHeaderId(req.headers.get("conversation-id")) ??
+      normalizeHeaderId(req.headers.get("x-conversation-id"));
+
+    if (method === "server/discover") {
+      log.info(`MCP server/discover cid=${conversationId ?? "none"} proto=${reqProto ?? "none"}`);
+      return reply({
+        resultType: "complete",
+        supportedVersions: ["2026-07-28", "2025-06-18", "2024-11-05"],
+        capabilities: { tools: {} },
+        _meta: SERVER_META,
+      });
+    }
+
+    if (method === "initialize") {
+      const clientProto = params?.protocolVersion;
+      log.info(`MCP initialize cid=${conversationId ?? "none"} proto=${reqProto ?? clientProto ?? "none"}`);
+      return reply({
+        protocolVersion: reqProto ?? clientProto ?? "2025-06-18",
+        capabilities: { tools: {} },
+        serverInfo: SERVER_INFO,
+      });
+    }
+
+    if (method === "ping") {
+      return reply({});
+    }
+
+    if (method === "tools/list") {
+      const tools = this.getToolsForConversation(conversationId);
+      log.info(`MCP tools/list cid=${conversationId ?? "none"} count=${tools.length}`);
+      return reply({
+        resultType: "complete",
+        tools,
+        _meta: SERVER_META,
+      });
+    }
+
+    if (method === "tools/call") {
+      const toolName = params?.name ?? "";
+      const toolArgs = params?.arguments ?? {};
+
+      const turn = conversationId ? this.activeTurns.get(conversationId) : undefined;
+      if (!turn) {
+        log.info(`MCP tools/call unroutable: tool=${toolName} cid=${conversationId ?? "none"}`);
+        return replyError(
+          -32001,
+          conversationId
+            ? `No active proxy turn for x-microsoft-ai-conversationid=${conversationId}`
+            : "No x-microsoft-ai-conversationid header and no unique awaiting turn",
+          404,
+        );
+      }
+
+      const callId = `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+      log.info(`MCP tools/call parked: tool=${toolName} callId=${callId} cid=${turn.conversationId}`);
+
+      const { promise, resolve } = Promise.withResolvers<ToolCallResolution>();
+      const timer = setTimeout(() => {
+        this.parkedCalls.delete(callId);
+        turn.pendingCallIds.delete(callId);
+        log.info(`MCP tools/call timed out after ${this.timeoutMs}ms: tool=${toolName} callId=${callId}`);
+        resolve({ text: `Tool ${toolName} timed out after ${this.timeoutMs}ms`, isError: true });
+      }, this.timeoutMs);
+
+      const parked: ParkedToolCall = {
+        callId,
+        conversationId: turn.conversationId,
+        toolName,
+        toolArgs,
+        resolve,
+        timer,
+      };
+      this.parkedCalls.set(callId, parked);
+      turn.pendingCallIds.add(callId);
+
+      const ev: TurnEvent = { kind: "tool_call", callId, toolName, toolArgs };
+      if (turn.eventWaiter) {
+        const w = turn.eventWaiter;
+        turn.eventWaiter = null;
+        w(ev);
+      } else {
+        turn.eventQueue.push(ev);
+      }
+
+      const toolResult = await promise;
+      return reply({
+        resultType: "complete",
+        content: [{ type: "text", text: toolResult.text }],
+        isError: toolResult.isError,
+        _meta: SERVER_META,
+      });
+    }
+
+    return replyError(-32601, `Method not found: ${String(method)}`);
+  }
+}

@@ -45,6 +45,10 @@ export interface TurnOptions {
   onReasoning?: (delta: string) => void;
   /** Disable automatic reconnect after initial dispatch for a gateway-owned turn. */
   managed?: boolean;
+  /** Explicit declarative agent ID (e.g. RemoteMCPServer agent `T_<guid>.<agentId>`), bypassing `getOrCreateAgent()`. */
+  agentIdOverride?: string;
+  /** Allow sending `agentId` over StreamHub (for RemoteMCPServer declarative agents, §69 F191). */
+  allowAgentOnStreamHub?: boolean;
 }
 
 /**
@@ -121,10 +125,12 @@ export class ModelSession implements TurnSession {
 
   /** Agent id baked into the current copilotSession (undefined = no agent). */
   private currentAgentId: string | undefined = undefined;
+  private currentAllowAgentOnStreamHub = false;
 
-  private createCopilotSession(agentId: string | undefined): CopilotSession {
+  private createCopilotSession(agentId: string | undefined, allowAgentOnStreamHub = false): CopilotSession {
     return new CopilotSession({
       agentId,
+      allowAgentOnStreamHub,
       sessionId: this.sessionId,
       conversationId: this.conversationId,
       temporaryChat: this.temporaryChat,
@@ -179,35 +185,41 @@ export class ModelSession implements TurnSession {
 (Note: an attached ${what} could not be passed on — ${err.message.slice(0, 120)}. Don't describe it; say it didn't arrive.)`;
       }
     }
-    const wantAgent = this.useAgent && useAgent;
-
-    // Resolve agent ID lazily (persists across resets), only when wanted.
-    // M365_AGENT_ID bypasses auto-provisioning and attaches to an existing
-    // published Copilot Studio agent.
-    if (wantAgent && this.cachedAgentId === undefined) {
-      const configuredAgentId = process.env.M365_AGENT_ID?.trim();
-      if (configuredAgentId) {
-        this.cachedAgentId = configuredAgentId;
-        log.info(`Using configured agent: ${configuredAgentId}`);
-      } else {
-        try {
-          this.cachedAgentId = await getOrCreateAgent();
-          if (this.cachedAgentId) log.info(`Using agent: ${this.cachedAgentId}`);
-          else log.info("No agent available");
-        } catch (error) {
-          if (error instanceof CachePersistenceError) throw error;
-          this.cachedAgentId = null;
+    const allowAgentOnStreamHub = turn.allowAgentOnStreamHub === true;
+    let agentForTurn: string | undefined;
+    if (turn.agentIdOverride) {
+      agentForTurn = turn.agentIdOverride;
+    } else {
+      const wantAgent = this.useAgent && useAgent;
+      // Resolve agent ID lazily (persists across resets), only when wanted.
+      // M365_AGENT_ID bypasses auto-provisioning and attaches to an existing
+      // published Copilot Studio agent.
+      if (wantAgent && this.cachedAgentId === undefined) {
+        const configuredAgentId = process.env.M365_AGENT_ID?.trim();
+        if (configuredAgentId) {
+          this.cachedAgentId = configuredAgentId;
+          log.info(`Using configured agent: ${configuredAgentId}`);
+        } else {
+          try {
+            this.cachedAgentId = await getOrCreateAgent();
+            if (this.cachedAgentId) log.info(`Using agent: ${this.cachedAgentId}`);
+            else log.info("No agent available");
+          } catch (error) {
+            if (error instanceof CachePersistenceError) throw error;
+            this.cachedAgentId = null;
+          }
         }
       }
+      agentForTurn = wantAgent ? (this.cachedAgentId ?? undefined) : undefined;
     }
-    const agentForTurn = wantAgent ? (this.cachedAgentId ?? undefined) : undefined;
 
     // Create (or recreate) the session when missing or when this turn's
     // agent-ness differs from the current session's — switching the agent on/off
     // changes routing, so the WS session must carry the right threadLevelGptId.
-    if (!this.copilotSession || this.currentAgentId !== agentForTurn) {
-      this.copilotSession = this.createCopilotSession(agentForTurn);
+    if (!this.copilotSession || this.currentAgentId !== agentForTurn || this.currentAllowAgentOnStreamHub !== allowAgentOnStreamHub) {
+      this.copilotSession = this.createCopilotSession(agentForTurn, allowAgentOnStreamHub);
       this.currentAgentId = agentForTurn;
+      this.currentAllowAgentOnStreamHub = allowAgentOnStreamHub;
     }
 
     log.info(`run: model=${model}, agent=${agentForTurn ?? "none"}, turn=${this.copilotSession.turnCount}, sid=${this.sessionId}, cid=${this.conversationId}, text=${JSON.stringify(trunc(text, 200))}`);
@@ -235,8 +247,9 @@ export class ModelSession implements TurnSession {
       // wait may be near its end, so fetch it again.
       if ((await waitForBudget()).waitedMs > 0) token = await this.resolveToken();
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-      this.copilotSession = this.createCopilotSession(agentForTurn);
+      this.copilotSession = this.createCopilotSession(agentForTurn, allowAgentOnStreamHub);
       this.currentAgentId = agentForTurn;
+      this.currentAllowAgentOnStreamHub = allowAgentOnStreamHub;
       return await this.copilotSession.chat(token, text, model, signal, turnOpts);
     }
   }
@@ -284,5 +297,6 @@ export class ModelSession implements TurnSession {
     this.copilotSession = null;
     this.cachedAgentId = undefined;
     this.currentAgentId = undefined;
+    this.currentAllowAgentOnStreamHub = false;
   }
 }

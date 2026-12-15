@@ -1,4 +1,4 @@
-import { SessionPool } from "@m365-copilot/proxy-lib";
+import { McpToolBridge, SessionPool } from "@m365-copilot/proxy-lib";
 
 /**
  * Process-wide session pool shared by every request.
@@ -8,3 +8,4 @@ import { SessionPool } from "@m365-copilot/proxy-lib";
  * (it created one pool per app instance).
  */
 export const pool = new SessionPool();
+export const mcpBridge = new McpToolBridge();

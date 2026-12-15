@@ -90,6 +90,7 @@ export function checkAccess(
     };
   }
   if (!proxyKey || req.method === "OPTIONS" || req.pathname === "/health") return { kind: "allow" };
+  if (req.pathname === "/mcp" && process.env.M365_NATIVE_MCP_AGENT_ID?.trim()) return { kind: "allow" };
   const bearer = /^Bearer\s+(.+)$/i.exec(req.authorization ?? "")?.[1]?.trim();
   const given = bearer ?? req.apiKey?.trim();
   if (given && sameKey(given, proxyKey)) return { kind: "allow" };
