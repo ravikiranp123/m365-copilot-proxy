@@ -65,7 +65,7 @@ import {
 } from "@m365-copilot/core";
 import { ChatCompletionRequest } from "./schemas.js";
 import { McpToolBridge, buildNativeMcpResponse, formatNativeMcpPrompt, nativeMcpAgentId } from "./mcp-bridge.js";
-import { ProseSupervisor, hasPriorToolWork, supervisorMode } from "./prose-supervisor.js";
+import { ProseSupervisor, hasPriorToolWork, isAmbiguousToolCandidate, supervisorMode } from "./prose-supervisor.js";
 import { toolTurnNarration } from "./narration.js";
 import { chatImageDir, renderImagesMarkdown, withoutInlineImages } from "./chat-images.js";
 import { maxTurnParts, planFullPrompt, planText, turnChunkBytes } from "./replay.js";
@@ -2074,6 +2074,16 @@ export async function handleChatCompletion(
             },
           }),
         };
+      }
+    }
+
+    const mode = supervisorMode();
+    const realCalls = parsed.hasToolCalls ? parsed.toolCalls.filter((tc) => tc.function.name !== "reply") : [];
+    if (mode !== "off" && realCalls.length > 0 && isAmbiguousToolCandidate(fullText, body.tools)) {
+      const verdict = await pool.proseSupervisor.judgeToolCall(body, fullText, realCalls, opts.signal);
+      if (verdict) log.info(`Prose supervisor (${mode}): prose_example=${verdict.prose_example} — ${JSON.stringify(verdict.reason)}`);
+      if (mode === "recover" && verdict?.prose_example) {
+        return { kind: "text", text: plainFileNames(fullText), fromCall: true };
       }
     }
 

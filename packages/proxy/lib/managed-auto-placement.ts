@@ -22,11 +22,12 @@ export interface ManagedAutoPlacementOptions {
   failurePolicy: ProfileFailurePolicy;
   /** Maximum concurrently admitted requests per account. */
   capacity: number;
+  lowWatermark?: number | (() => number);
   now?: () => number;
 }
 
 export type ManagedAutoPlacementResult =
-  | { kind: "selected"; profile: string; lease: ManagedAutoPlacementLease }
+  | { kind: "selected"; profile: string; lease: ManagedAutoPlacementLease; needsWarmup?: boolean }
   | { kind: "none-eligible"; retryAfterMs: null };
 
 /**
@@ -88,6 +89,17 @@ export class ManagedAutoPlacement {
         );
       if (current.length === 0) return { kind: "none-eligible", retryAfterMs: null };
 
+      const watermark = typeof this.options.lowWatermark === "function"
+        ? this.options.lowWatermark()
+        : (this.options.lowWatermark ?? 10);
+      const hasComfortableHeadroom = observations.some(({ target, readiness }) => {
+        if (readiness.status !== "ready" || !this.isReadyForModel(readiness, input.model)) return false;
+        if (readiness.recharge && (readiness.recharge.waitMs > 0 || recharging.has(readiness.recharge.account))) return false;
+        if (input.excludingAccount && readiness.recharge?.account === input.excludingAccount) return false;
+        if (!profileEligibility({ name: target.profile, health: this.options.health.get(target.profile)! }, input.model, admissionNow).eligible) return false;
+        return readiness.budget === undefined || readiness.budget.remaining > watermark;
+      });
+
       const leastActive = Math.min(...current.map(({ name, health }) =>
         health.activeRequests + (this.reservations.get(name) ?? 0),
       ));
@@ -106,6 +118,7 @@ export class ManagedAutoPlacement {
       return {
         kind: "selected",
         profile,
+        needsWarmup: !hasComfortableHeadroom,
         lease: new ManagedAutoPlacementLease(
           profile,
           this.reservations,

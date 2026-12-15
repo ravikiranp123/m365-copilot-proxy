@@ -640,6 +640,44 @@ describe("terminal prose supervisor", () => {
     expect(judgeRequests[40]).toHaveLength(2);
   });
 
+  it("demotes prose-wrapped bash examples to text without triggering early-stop replay", async () => {
+    const tutorial = "Here is how to check the repository status manually.\n\n## Example\n\nYou can run this in your terminal:\n```bash\ngit status --short\n```\nLook for modified files in the output.";
+    scriptTask(tutorial);
+    scriptJudge(JSON.stringify({ prose_example: true, reason: "The reply gives documentation and asks the user to run an example command." }));
+    const msg = await message(send());
+    expect(msg.tool_calls).toBeUndefined();
+    expect(msg.content).toBe(tutorial);
+    expect(judgeRequests).toHaveLength(1);
+    expect(JSON.parse(judgeRequests[0][1].content)).toMatchObject({
+      candidate: tutorial,
+      detected_tool_calls: [{ name: "bash" }],
+    });
+    expect(scripted.newConversations).toBe(0);
+  });
+
+  it("executes ambiguous prose-wrapped tool calls when classifier says action or mode is observe", async () => {
+    const withPreamble = "I have traced the configuration error to how worker env vars are filtered and now I need to inspect the exact launcher implementation before editing anything.\n```bash\nsed -n '520,560p' scripts/profiles.ts\n```";
+    scriptTask(withPreamble, withPreamble);
+    scriptJudge(
+      JSON.stringify({ prose_example: false, reason: "The assistant is actively inspecting the file for the task." }),
+      JSON.stringify({ prose_example: true, reason: "Observes an example without blocking." }),
+    );
+    const activeMsg = await message(send());
+    expect(activeMsg.tool_calls).toHaveLength(1);
+    expect(JSON.parse(activeMsg.tool_calls[0].function.arguments).command).toContain("scripts/profiles.ts");
+
+    vi.stubEnv("M365_PROSE_SUPERVISOR", "observe");
+    const observedMsg = await message(send());
+    expect(observedMsg.tool_calls).toHaveLength(1);
+  });
+
+  it("bypasses the tool-intent classifier for short single-line action preambles", async () => {
+    scriptTask("Let me inspect the files first.\n```bash\nls -la\n```");
+    const msg = await message(send());
+    expect(msg.tool_calls).toHaveLength(1);
+    expect(judgeRequests).toHaveLength(0);
+  });
+
 });
 
 describe("a tool call the proxy can't read", () => {

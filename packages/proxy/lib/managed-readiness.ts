@@ -20,6 +20,12 @@ interface WorkerRecharge {
   waitMs: number;
 }
 
+export interface WorkerBudget {
+  remaining: number;
+  capacity: number;
+  reserve: number;
+}
+
 export type ManagedWorkerReadiness =
   | {
       profile: string;
@@ -27,6 +33,7 @@ export type ManagedWorkerReadiness =
       authReady: boolean;
       capabilities: ManagedWorkerCapabilities;
       recharge?: WorkerRecharge;
+      budget?: WorkerBudget;
       checkedAt: number;
       stale: boolean;
     }
@@ -37,6 +44,7 @@ interface WorkerReadinessPayload {
   authReady: boolean;
   capabilities: ManagedWorkerCapabilities;
   recharge?: WorkerRecharge;
+  budget?: WorkerBudget;
 }
 
 export interface ManagedWorkerReadinessOptions {
@@ -71,9 +79,19 @@ function parsePayload(value: unknown, expectedProfile: string): WorkerReadinessP
         !("waitMs" in rawRecharge) || typeof rawRecharge.waitMs !== "number" || !Number.isSafeInteger(rawRecharge.waitMs) || rawRecharge.waitMs < 0) return undefined;
     recharge = { account: rawRecharge.account, waitMs: rawRecharge.waitMs };
   }
+  const rawBudget = "budget" in value ? value.budget : undefined;
+  let budget: WorkerBudget | undefined;
+  if (rawBudget !== undefined) {
+    if (typeof rawBudget !== "object" || rawBudget === null ||
+        !("remaining" in rawBudget) || typeof rawBudget.remaining !== "number" || !Number.isSafeInteger(rawBudget.remaining) || rawBudget.remaining < 0 ||
+        !("capacity" in rawBudget) || typeof rawBudget.capacity !== "number" || !Number.isSafeInteger(rawBudget.capacity) || rawBudget.capacity < 1 ||
+        !("reserve" in rawBudget) || typeof rawBudget.reserve !== "number" || !Number.isSafeInteger(rawBudget.reserve) || rawBudget.reserve < 0) return undefined;
+    budget = { remaining: rawBudget.remaining, capacity: rawBudget.capacity, reserve: rawBudget.reserve };
+  }
   return {
     profile: expectedProfile,
     ...(recharge ? { recharge } : {}),
+    ...(budget ? { budget } : {}),
     authReady: value.authReady,
     capabilities: { backends: capabilities.backends, models: capabilities.models },
   };

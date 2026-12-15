@@ -21,6 +21,7 @@ import { managedThreadOwnership } from "./managed-thread-state.js";
 import { managedProfileControls } from "./managed-profile-controls.js";
 import { managedAutoPlacement } from "../server-profile-state.js";
 import {
+  managedUserPool,
   profileEvents,
   profileFailurePolicy,
   profileHealth,
@@ -295,6 +296,39 @@ async function observeResponse(
   return new Response(clientBody, { status: upstream.status, statusText: upstream.statusText, headers });
 }
 
+async function placeWithCsvPool(input: {
+  registry: ProfileRegistry;
+  model: string;
+  excludingAccount?: string;
+  signal?: AbortSignal;
+}) {
+  let currentRegistry = input.registry;
+  const targetsOf = (reg: ProfileRegistry) =>
+    Object.entries(reg.profiles).map(([name, config]) => ({ profile: name, port: config.port }));
+
+  let placement = await managedAutoPlacement.placeNewThread({
+    profiles: targetsOf(currentRegistry),
+    model: input.model,
+    ...(input.excludingAccount ? { excludingAccount: input.excludingAccount } : {}),
+  });
+
+  if (placement.kind === "none-eligible" && managedUserPool.enabled && !input.signal?.aborted) {
+    const provisioned = await managedUserPool.ensureCapacity({ reason: "exhausted", signal: input.signal });
+    if (provisioned) {
+      try { currentRegistry = loadProfileRegistry(); } catch { /* keep current */ }
+      placement = await managedAutoPlacement.placeNewThread({
+        profiles: targetsOf(currentRegistry),
+        model: input.model,
+        ...(input.excludingAccount ? { excludingAccount: input.excludingAccount } : {}),
+      });
+    }
+  } else if (placement.kind === "selected" && placement.needsWarmup && managedUserPool.enabled) {
+    void managedUserPool.ensureCapacity({ reason: "warmup" });
+  }
+
+  return { placement, registry: currentRegistry };
+}
+
 function profileTarget(
   registry: ProfileRegistry,
   profile: string,
@@ -365,7 +399,8 @@ async function handleFallbackManagedGatewayChat(input: {
   signal: AbortSignal;
   observation: ManagedChatObservation;
 }): Promise<Response> {
-  const { body, registry } = input;
+  let { registry } = input;
+  const { body } = input;
   const requestedRoute = resolveFixedModelRoute(body.model, registry);
   const resolved = requestedRoute.kind === "bare-model"
     ? { kind: "bare-model" as const }
@@ -397,14 +432,16 @@ async function handleFallbackManagedGatewayChat(input: {
       const readiness = await managedWorkerReadiness.refresh({ profile, port: currentPort });
       const recharge = readiness.status === "ready" && !readiness.stale ? readiness.recharge : undefined;
       if (readiness.status !== "ready" || readiness.stale || (recharge && recharge.waitMs > 0)) {
-        const placement = await managedAutoPlacement.placeNewThread({
-          profiles: Object.entries(registry.profiles).map(([name, config]) => ({ profile: name, port: config.port })),
+        const res = await placeWithCsvPool({
+          registry,
           model: body.model,
           ...(recharge?.account ? { excludingAccount: recharge.account } : {}),
+          signal: input.signal,
         });
-        if (placement.kind === "selected") {
-          profile = placement.profile;
-          lease = placement.lease;
+        registry = res.registry;
+        if (res.placement.kind === "selected") {
+          profile = res.placement.profile;
+          lease = res.placement.lease;
           placementReason = "scheduled";
         }
       }
@@ -412,16 +449,17 @@ async function handleFallbackManagedGatewayChat(input: {
   }
 
   if (!profile && autoBare) {
-    const candidates = Object.entries(registry.profiles).map(([name, config]) => ({
-      profile: name,
-      port: config.port,
-    }));
-    const placement = await managedAutoPlacement.placeNewThread({ profiles: candidates, model: body.model });
-    if (placement.kind !== "selected") {
+    const res = await placeWithCsvPool({
+      registry,
+      model: body.model,
+      signal: input.signal,
+    });
+    registry = res.registry;
+    if (res.placement.kind !== "selected") {
       return jsonError(503, "no_eligible_profile", "No managed profile is currently eligible for this new thread.", "upstream_error");
     }
-    profile = placement.profile;
-    lease = placement.lease;
+    profile = res.placement.profile;
+    lease = res.placement.lease;
     placementReason = "scheduled";
   }
   if (!profile) return jsonError(400, "model_selection_required", "Select a model with an explicit profile prefix.");
@@ -589,13 +627,15 @@ export async function handleManagedGatewayChat(input: {
     return jsonError(503, "profile_disabled", "The selected managed profile is disabled or draining for new threads.", "upstream_error");
   }
   if (!existing && autoBare) {
-    const candidates = Object.entries(registry.profiles).map(([name, config]) => ({
-      profile: name, port: config.port,
-    }));
-    const placement = await managedAutoPlacement.placeNewThread({ profiles: candidates, model: body.model });
-    if (placement.kind !== "selected") return jsonError(503, "no_eligible_profile", "No managed profile is currently eligible for this new thread.", "upstream_error");
-    profile = placement.profile;
-    lease = placement.lease;
+    const res = await placeWithCsvPool({
+      registry,
+      model: body.model,
+      signal: input.signal,
+    });
+    registry = res.registry;
+    if (res.placement.kind !== "selected") return jsonError(503, "no_eligible_profile", "No managed profile is currently eligible for this new thread.", "upstream_error");
+    profile = res.placement.profile;
+    lease = res.placement.lease;
     placementReason = "scheduled";
   }
   if (!profile) return jsonError(400, "model_selection_required", "Select a model with an explicit profile prefix.");
@@ -627,13 +667,17 @@ export async function handleManagedGatewayChat(input: {
       const readiness = await managedWorkerReadiness.refresh({ profile, port: configured.port });
       const recharge = readiness.status === "ready" && !readiness.stale ? readiness.recharge : undefined;
       if (recharge && recharge.waitMs > 0) {
-        const placement = canHandoff(body.messages, reservation.transcript) && !input.signal.aborted
-          ? await managedAutoPlacement.placeNewThread({
-            profiles: Object.entries(registry.profiles).map(([name, config]) => ({ profile: name, port: config.port })),
+        let placementResult: Awaited<ReturnType<typeof placeWithCsvPool>> | undefined;
+        if (canHandoff(body.messages, reservation.transcript) && !input.signal.aborted) {
+          placementResult = await placeWithCsvPool({
+            registry,
             model: body.model,
             excludingAccount: recharge.account,
-          })
-          : undefined;
+            signal: input.signal,
+          });
+          registry = placementResult.registry;
+        }
+        const placement = placementResult?.placement;
         if (placement?.kind !== "selected") {
           store.releaseBeforeDispatch(threadId);
           return rechargeWait(recharge.waitMs);

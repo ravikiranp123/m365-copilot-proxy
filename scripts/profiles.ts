@@ -49,6 +49,16 @@ import {
   type ProfileRegistry,
   type ProfileRoutingMode,
 } from "../packages/proxy-lib/src/profiles.js";
+import {
+  buildManagedGatewayEnv,
+  buildManagedWorkerEnv,
+  defaultProfileDataDir,
+  managedBaseEnvFrom,
+  profileDataDirOf,
+  profileDebugLogFile,
+  profileLogFile,
+  profilePidFile,
+} from "../packages/proxy-lib/src/worker-env.js";
 
 const ROOT = process.cwd();
 const PROXY_ENTRY = join(ROOT, "packages/proxy/bin/m365-proxy.mjs");
@@ -131,29 +141,26 @@ function writeRegistry(registry: ProfileRegistry): void {
 }
 
 function dataDirOf(name: string, profile: ProfileConfig): string {
-  return resolveDataDir(profile.dataDir ?? defaultDataDir(name));
+  return profileDataDirOf(name, profile);
 }
 
 function defaultDataDir(name: string): string {
   // Never inside the repo by default: credentials/MSAL-cache/logs are sensitive
   // and an in-repo dir gets walked by anything scanning the project tree (editors,
-  // LLM tools, `git add -A` typos). No special case for any particular profile
-  // name (not even the configured default) — config/profiles.json already sets
-  // an explicit `dataDir` for anything that predates this; this is only the
-  // fallback for `pnpm profiles add <name>` with no --data-dir.
-  return `~/.config/opencode-m365/profiles/${name}`;
+  // LLM tools, `git add -A` typos).
+  return defaultProfileDataDir(name);
 }
 
 function pidFile(name: string, profile: ProfileConfig): string {
-  return join(dataDirOf(name, profile), "proxy.pid");
+  return profilePidFile(name, profile);
 }
 
 function logFile(name: string, profile: ProfileConfig): string {
-  return join(dataDirOf(name, profile), "proxy.log");
+  return profileLogFile(name, profile);
 }
 
 function debugLogFile(name: string, profile: ProfileConfig): string {
-  return join(dataDirOf(name, profile), "debug.log");
+  return profileDebugLogFile(name, profile);
 }
 
 function readPid(file: string): number | undefined {
@@ -474,25 +481,6 @@ function securePrivateDirectory(path: string): void {
   chmodSync(path, 0o700);
 }
 
-const ACCOUNT_PRIVATE_ENV = [
-  "M365_AGENT_ID",
-  "M365_AUTH_MODE",
-  "M365_BROWSER_PROFILE",
-  "M365_CACHE_FILE",
-  "M365_EDGE_USER_DATA",
-  "M365_EMAIL",
-  "M365_PASSWORD",
-  "M365_MFA_SECRET",
-  "M365_OAUTH_TOKEN",
-  "M365_PROFILE",
-  "M365_SECRETS_FILE",
-  "M365_TRANSPORT",
-  "M365_CLIENT_SECRET",
-  "M365_ACCESS_TOKEN",
-  "M365_REFRESH_TOKEN",
-  "M365_API_KEY",
-] as const;
-const SENSITIVE_ENV_NAME = /(?:^|_)(?:TOKENS?|PASSWORD|PASSWD|SECRETS?|KEYS?|API_KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?)(?:_|$)/i;
 let projectDotenv: Record<string, string> | undefined;
 
 function projectDotenvEnv(): Record<string, string> {
@@ -507,56 +495,13 @@ function projectDotenvEnv(): Record<string, string> {
   return values;
 }
 
-function managedBaseEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(projectDotenvEnv())) {
-    if (!SENSITIVE_ENV_NAME.test(key)) {
-      env[key] = value;
-    }
-  }
-  for (const [key, value] of Object.entries(process.env)) {
-    if (
-      typeof value === "string" &&
-      !SENSITIVE_ENV_NAME.test(key)
-    ) env[key] = value;
-  }
-  return env;
-}
-
 function buildWorkerEnv(
   name: string,
   profile: ProfileConfig,
   registryFile: string,
 ): Record<string, string> {
-  const dir = dataDirOf(name, profile);
-  const env = managedBaseEnv();
-  for (const key of ACCOUNT_PRIVATE_ENV) env[key] = "";
-  Object.assign(env, profile.env ?? {});
-  for (const key of Object.keys(env)) {
-    if (SENSITIVE_ENV_NAME.test(key)) env[key] = "";
-  }
-  for (const key of ACCOUNT_PRIVATE_ENV) {
-    if (key !== "M365_AGENT_ID" && key !== "M365_TRANSPORT") env[key] = "";
-  }
-  env.PORT = String(profile.port);
-  env.NITRO_PORT = String(profile.port);
-  env.HOST = "127.0.0.1";
-  env.NITRO_HOST = "127.0.0.1";
-  env.M365_ROLE = "worker";
-  env.M365_PROFILES_FILE = registryFile;
-  env.M365_PROFILE = name;
-  env.M365_AVOID_THROTTLING ??= "1";
-  env.M365_BACKENDS = "chat";
-  env.M365_TRANSPORT ||= "streamhub";
-  // Extra history must be explicitly scoped to this Microsoft account.
-  env.M365_BUDGET_LOGS = profile.env?.M365_BUDGET_LOGS ?? "";
-  env.M365_LOG_FILE = debugLogFile(name, profile);
-  env.M365_FRAME_DIR = join(dir, "frames");
-  env.M365_SECRETS_FILE = join(dir, "secrets.json");
-  env.M365_CACHE_FILE = join(dir, "msal-cache.json");
-  env.M365_BROWSER_PROFILE = join(dir, "browser-profile");
-  delete env.M365_ROUTING_MODE;
-  return env;
+  const baseEnv = managedBaseEnvFrom(projectDotenvEnv(), process.env, false);
+  return buildManagedWorkerEnv(name, profile, registryFile, baseEnv);
 }
 
 function buildGatewayEnv(
@@ -565,20 +510,8 @@ function buildGatewayEnv(
   routingMode: ProfileRoutingMode,
   gatewayDir: string,
 ): Record<string, string> {
-  const env = managedBaseEnv();
-  for (const key of ACCOUNT_PRIVATE_ENV) env[key] = "";
-  env.PORT = String(port);
-  env.NITRO_PORT = String(port);
-  env.M365_ROLE = "gateway";
-  env.M365_PROFILES_FILE = registryFile;
-  env.M365_ROUTING_MODE = resolveProfileRoutingMode(env.M365_ROUTING_MODE, routingMode);
-  env.M365_BACKENDS = "chat";
-  env.M365_LOG_FILE = join(gatewayDir, "debug.log");
-  env.M365_FRAME_DIR = join(gatewayDir, "frames");
-  env.M365_AVOID_THROTTLING ??= "1";
-  env.HOST = "127.0.0.1";
-  env.NITRO_HOST = "127.0.0.1";
-  return env;
+  const baseEnv = managedBaseEnvFrom(projectDotenvEnv(), process.env, true);
+  return buildManagedGatewayEnv(registryFile, port, routingMode, gatewayDir, baseEnv);
 }
 
 export function buildManagedProcessSpecs(

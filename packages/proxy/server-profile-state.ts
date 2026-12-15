@@ -8,6 +8,7 @@ import {
 } from "@m365-copilot/proxy-lib";
 import { ManagedAutoPlacement } from "./lib/managed-auto-placement.js";
 import { ManagedWorkerReadinessClient } from "./lib/managed-readiness.js";
+import { ManagedUserPoolProvisioner } from "./lib/managed-user-pool.js";
 import { managedProfileControls } from "./lib/managed-profile-controls.js";
 import { managedThreadOwnership } from "./lib/managed-thread-state.js";
 import { managedWorkerReadinessForProfile } from "./lib/managed-admin-diagnostics.js";
@@ -17,6 +18,10 @@ export const profileScheduler = new ProfileScheduler();
 export const profileFailurePolicy = new ProfileFailurePolicy();
 export const profileEvents = new ProfileEventLedger();
 export const managedWorkerReadiness = new ManagedWorkerReadinessClient();
+export const managedUserPool = new ManagedUserPoolProvisioner({
+  readiness: managedWorkerReadiness,
+  onRegistryUpdated: () => seedConfiguredProfiles(),
+});
 export const managedAutoPlacement = new ManagedAutoPlacement({
   readiness: managedWorkerReadiness,
   enabled: (profile) => process.env.M365_ROLE !== "gateway" || managedProfileControls().availableForNewThreads(profile),
@@ -24,6 +29,7 @@ export const managedAutoPlacement = new ManagedAutoPlacement({
   scheduler: profileScheduler,
   failurePolicy: profileFailurePolicy,
   capacity: 2,
+  lowWatermark: () => managedUserPool.lowWatermark,
   now: () => Date.now(),
 });
 export const adminService = new AdminService(

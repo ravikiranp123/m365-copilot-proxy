@@ -22,6 +22,16 @@ export function workerRechargeStatus() {
   return { account, waitMs: Math.min(Number.MAX_SAFE_INTEGER, Math.ceil(decision.waitMs)) };
 }
 
+export function workerBudgetStatus(): { remaining: number; capacity: number; reserve: number } | undefined {
+  if (!account) return undefined;
+  const cfg = budgetConfig();
+  const now = Date.now();
+  const budget = proxyBudgetStatus(now, cfg);
+  const decision = decide(budget, 1, now, cfg);
+  const remaining = decision.ok ? Math.max(0, Math.floor(budget.level - cfg.reserve)) : 0;
+  return { remaining, capacity: cfg.capacity, reserve: cfg.reserve };
+}
+
 export function setWorkerAuthReady(ready: boolean): void {
   authReady = ready;
 }

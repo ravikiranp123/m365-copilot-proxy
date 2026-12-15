@@ -99,6 +99,30 @@ export {
   stripGatewayToolTipsFromMessages,
 } from "./harness.js";
 export { checkAccess, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy } from "./access.js";
+export {
+  ACCOUNT_PRIVATE_ENV,
+  SENSITIVE_ENV_NAME,
+  buildManagedGatewayEnv,
+  buildManagedWorkerEnv,
+  defaultProfileDataDir,
+  managedBaseEnvFrom,
+  profileDataDirOf,
+  profileDebugLogFile,
+  profileLogFile,
+  profilePidFile,
+} from "./worker-env.js";
+export {
+  CsvUserPoolStore,
+  allocateWorkerPort,
+  deriveProfileName,
+  isTcpPortAvailable,
+  parseCsvFields,
+  scanExistingProfileEmails,
+  writeProfileRegistryAtomic,
+  writeProfileSecretsFile,
+  type CsvPoolEntry,
+  type CsvPoolState,
+} from "./user-pool.js";
 
 // Re-export tool utilities from core
 export {
