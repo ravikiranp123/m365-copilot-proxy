@@ -66,11 +66,69 @@
           },
           "notes": {
             "type": "string"
+          },
+          "observe": {
+            "type": "object",
+            "description": "Opt-in observability for this profile's worker (OBSERVABILITY-PLAN.md).",
+            "properties": {
+              "accessLog": { "type": "boolean", "description": "Emit the per-turn [access] log line." },
+              "probeTransport": { "type": "string", "enum": ["auto", "chathub", "streamhub"], "description": "Force the worker's transport for probing; 'auto' leaves the default." }
+            },
+            "additionalProperties": false
+          },
+          "modelPolicy": {
+            "type": "object",
+            "description": "Per-profile model policy (\u00a771): cost-tier filtering, route-axis allow/deny, and per-model default routes. Serialized to the worker's M365_MODEL_POLICY.",
+            "properties": {
+              "allowCredits": { "type": "boolean", "description": "Allow credit-billed routes (Astra, Fable, cowork/code). Default false (credit-safe)." },
+              "allowMetered": { "type": "boolean", "description": "Allow metered daily-budget routes (Opus 5.5, Sonnet 5.5, Sol paid). Default true." },
+              "rules": {
+                "type": "array",
+                "description": "Ordered allow/deny rules. Deny wins; if any allow rule exists a route must match one.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "deny": { "$ref": "#/$defs/routeSelector" },
+                    "allow": { "$ref": "#/$defs/routeSelector" }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "routes": {
+                "type": "object",
+                "description": "Per-model default route for a bare id, keyed by model name.",
+                "additionalProperties": { "$ref": "#/$defs/defaultRoute" }
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
       }
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "routeSelector": {
+      "type": "object",
+      "description": "Matches a route on any subset of axes; an omitted field is a wildcard.",
+      "properties": {
+        "model": { "type": "string", "description": "Glob over the base model id (e.g. gpt-6*)." },
+        "transport": { "type": "string", "enum": ["chathub", "streamhub"] },
+        "scenario": { "type": "string", "enum": ["included", "paid", "officeweb"] },
+        "agent": { "type": "string", "enum": ["native", "agentless"] },
+        "tier": { "type": "string", "enum": ["free", "metered", "credit"] }
+      },
+      "additionalProperties": false
+    },
+    "defaultRoute": {
+      "type": "object",
+      "properties": {
+        "transport": { "type": "string", "enum": ["chathub", "streamhub"] },
+        "scenario": { "type": "string", "enum": ["included", "paid", "officeweb"] },
+        "agent": { "type": "string", "enum": ["native", "agentless"] }
+      },
+      "additionalProperties": false
+    }
+  }
 }
