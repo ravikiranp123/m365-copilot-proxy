@@ -76,6 +76,24 @@ dead here (contrast t10011, where the same ids served Opus 5.5 / Sonnet 5.5).
 | `gpt-6.2-sol` | DeepLeo | GPT-6 reasoning (self-ID, cutoff June 2026) | served; budget 39/day, 64/wk |
 | `gpt-6-think-deeper` | DeepLeo | **GPT-5 chat model** (self-ID) | `tone=Gpt_6_Reasoning`, `turn_consumed=true`; same GPT-5-not-GPT-6 self-ID as t10011 |
 
+### Transport axis — chathub vs streamhub (`2026-12-18`)
+
+Swept every premium model under `-streamhub-…-paid` on both accounts to fill the
+transport column the first sweeps missed. **Transport does not change premium
+identity on either account** — streamhub matched chathub model-for-model:
+- **t10011 streamhub-paid:** Opus 5.5, Sonnet 5.5, Sonnet 5, GPT-6 Sol ×3 all
+  served as on chathub; `gpt-6-think-deeper` still GPT-5.6; `claude-auto` → Opus 5.5.
+- **h2564 streamhub-paid:** Claude (`opus-5.5`, `sonnet-5.5`, `sonnet-5`,
+  **and `claude-auto`**) all `InternalError` ×2, same as chathub; GPT-6 Sol ×3 +
+  think-deeper served. So h2564's whole-Claude dead-route holds across transports,
+  and `claude-auto` (Opus 5.5 by self-ID) dies with the rest of Claude there.
+
+So for premium models the identity matrix collapses on the transport axis: only
+**scenario × account** move identity; `-chathub`/`-streamhub` and `-native`/
+`-agentless` do not (same conclusion Fable reached, F71.3). Transport still
+matters for *budget* (`claude-auto` spends 0 on streamhub) and for native-MCP
+tool survival (H71e), just not for which model answers.
+
 **Metering read from the wire (answers an open cell):** h2564's turns log
 `Opus 37/32 · Sonnet 79/149 · GPT-6.1 Sol 39/72 · GPT-6.2 Sol 39/64` — so the
 GPT-6.x Sol budgets **do** tick on this account (one off 40), confirming Sol paid
