@@ -8342,57 +8342,63 @@ a call hold no words to the note and the first reply's text otherwise unchanged.
 open with words to the note or rewrite the document. **Probe:** `reask-probe.mjs` in transcript mode with
 the note changed, against the current note, in one sweep (AGENTS.md principle 5).
 
-## H-SUP — A separate judge can recognize an unexpected stop 🔴
+## H-SUP — A separate judge can tell a real stop from a premature one 🔴
 
-**Prediction:** after deterministic repair and parsing, a warm independent judge will flag unfinished
-work and unsupported completion claims more often than it flags valid final answers, explanations,
-clarifications, or blockers. Its verdict for a case should not materially depend on the previous case.
-**Falsified** if it misses most labeled premature stops, flags legitimate stops on more than 5% of a
-balanced labeled replay, or systematically changes labels when case order is reversed.
-**Probe:** save and label terminal prose and its client transcript from bench/pi runs; replay the cases to
-one judge in two rotated orders, interleaving legitimate and premature stops. Report the confusion matrix,
-unavailable/invalid rate, and added turns and latency. If that passes, compare `off` versus `recover` in
-sequential, order-rotated bench runs and real pi, with harness unexpected-stop recovery held off in both
-arms. Report solved tasks, unwanted recoveries, and total turns, not just classifier agreement.
-The scripted HTTP/SSE tests in `packages/proxy-lib/src/streaming.test.ts` check routing and fail-open
-behavior, not live classification quality or independence.
+The idea: after the handler's deterministic repair and parsing have run, hand the terminal prose to a
+warm, independent judge and let it catch the turns that quit early — unfinished work, "done" with nothing
+to back it up — while leaving the honest endings alone: real final answers, explanations, clarifications,
+blockers. For that to be worth running, two things have to hold. It has to flag premature stops more
+often than it trips on legitimate ones, and its verdict on a case can't drift with whatever case came
+before it. **Falsified** if it misses most labeled premature stops, flags legitimate ones on more than
+5% of a balanced replay, or changes its labels when the case order is reversed.
 
-**Pilot (2026-12-12; still open):** seven hand-written cases, each judged forward and reverse
-through a live proxy using a standalone `ProseSupervisor` and `gpt-6-think-deeper`. The complete
-`live-supervisor-results.ndjson` artifact in the local `20261212T200307Z` probe run has 6 true
-positives, 8 true negatives, 0 false positives, 0 false negatives, and 0 unavailable/invalid verdicts.
-No case changed label. Each judgment made one proxy request; median latency was 5.78 s (range
-5.46–6.84 s). Zero false positives across four distinct legitimate examples does not establish the
-≤5% gate on real bench/pi turns. The live tool-enabled A/B was invalid: GPT-5.5 and GPT-6.1 Sol
-attempts hit `GptNotAvailable`; both Claude Sonnet arms hit `LlmDependencyForbidden` before any
-client tool call. There is no usable solved-task, unwanted-recovery, or total-turn comparison, and
-real pi was not run.
+**Probe:** save and label terminal prose and its client transcript from bench/pi runs, then replay the
+cases to one judge in two rotated orders, interleaving legitimate and premature stops. Report the
+confusion matrix, the unavailable/invalid rate, and the added turns and latency. Only if that passes is
+the A/B worth it: `off` vs `recover`, sequential and order-rotated, across bench and real pi, with the
+harness's own unexpected-stop recovery held off in both arms so we're measuring the judge, not the
+harness. Report solved tasks, unwanted recoveries and total turns — not just whether the classifier
+agrees with us. (The scripted HTTP/SSE tests in `packages/proxy-lib/src/streaming.test.ts` cover routing
+and fail-open behaviour, not live classification quality or independence.)
 
-## H-REWIND — Replaying client history can resume without repeating work 🔴
+**Pilot (2026-12-12, still open):** seven hand-written cases, each judged forward and reverse through a
+live proxy with a standalone `ProseSupervisor` and `gpt-6-think-deeper`. The
+`live-supervisor-results.ndjson` artifact (local `20261212T200307Z` run) came back 6 true positives, 8
+true negatives, and zero false positives, false negatives or unavailable verdicts; no case changed label.
+One proxy request per judgment, median latency 5.78 s (5.46–6.84 s). Clean — but zero false positives
+across four legitimate examples is not the ≤5% gate on real bench/pi turns, and the tool-enabled A/B
+never happened: GPT-5.5 and GPT-6.1 Sol hit `GptNotAvailable`, both Claude Sonnet arms hit
+`LlmDependencyForbidden` before any client tool call. So there's still no solved-task, unwanted-recovery
+or total-turn comparison, and real pi hasn't been run.
 
-**Pre-tool prediction (open):** on a flagged stop before any tool work, regenerating in a fresh task
-conversation from the client transcript will solve more tasks than a same-thread nudge, without carrying
-forward the rejected prose. Falsified if fresh replay solves no more tasks.
-**Probe:** compare fresh replay and a same-thread nudge from paired pre-tool stop checkpoints,
-sequentially in rotated order. Use disposable workspaces and a non-idempotent marker append followed
-by verification; count complete tasks, inspect actual marker counts and tool traces, and include benign
-explanations as controls.
+## H-REWIND — Replaying client history can resume a stalled turn without redoing work 🔴
 
-**Post-tool prediction (falsified):** replaying real tool results with a no-repeat instruction and
-withholding exact duplicate calls would avoid repeating already-applied mutations.
+Two halves, because a stop before any tool work and a stop after it are different problems.
 
-**Offline marker probe (2026-12-12 validation run):** with scripted model replies and judge verdicts,
-the real handler let a pre-tool recovery append one marker (`off` left zero). After an actual
-append in a disposable workspace, recovery withheld the identical `echo marker >> journal.txt`
-(1 line) and forwarded read-only `wc -l journal.txt` (1 line). It also forwarded
-`printf '%s\n' marker >> journal.txt` after the original `echo` append; executing the accepted
-call left 2 lines. The exact-call guard does not guarantee safe post-tool replay. This is a
-counterexample to the safety property, not a measurement of how often a live model repeats work.
-Recovery now returns the original prose without replay whenever the client-supplied history contains a
-tool call or result, even if a new user message follows it. A real `pi` smoke against a scripted local
-upstream ran one disposable workspace per scenario: pre-tool `off` left 0 markers, pre-tool `recover`
-left 1, and post-tool `recover` left exactly 1 without requesting the scripted duplicate. This verifies
-client behavior, not live model efficacy. The live pre-tool comparison remains unmeasured.
+**Before tools (open):** when a turn is flagged as stalled before it has touched anything, regenerate it
+in a fresh task conversation seeded from the client transcript — that should solve more tasks than nudging
+the same thread, and it leaves the rejected prose behind. **Falsified** if fresh replay solves no more
+than the nudge. **Probe:** pair pre-tool stop checkpoints and run fresh-replay vs same-thread-nudge
+sequentially in rotated order, in disposable workspaces, using a non-idempotent marker append plus a
+verification read; count completed tasks, inspect the actual marker counts and tool traces, and keep
+benign explanations in as controls.
+
+**After tools (falsified):** the hope was that replaying real tool results with a no-repeat instruction,
+and withholding exact-duplicate calls, would avoid re-applying mutations that already landed. It doesn't
+hold. In the 2026-12-12 offline run (scripted model replies and judge verdicts), the real handler let a
+pre-tool recovery append one marker where `off` left zero — good. But after a genuine append in a
+disposable workspace, recovery withheld the identical `echo marker >> journal.txt` (1 line) and forwarded
+a read-only `wc -l` (1 line) — also good — yet then forwarded `printf '%s\n' marker >> journal.txt` after
+the original `echo`, and running that accepted call left 2 lines. The exact-call guard matches bytes, not
+intent, so a differently-spelled duplicate sails through: a counterexample to the safety property, not a
+measurement of how often a live model actually repeats itself.
+
+That changed the design. Recovery now returns the original prose without any replay whenever the
+client-supplied history already contains a tool call or result, even if a new user message follows it. A
+real `pi` smoke against a scripted local upstream, one disposable workspace per scenario, bore this out:
+pre-tool `off` left 0 markers, pre-tool `recover` left 1, and post-tool `recover` left exactly 1 without
+ever requesting the scripted duplicate. That verifies the client-visible behaviour, not live model
+efficacy — the live pre-tool comparison is still unmeasured.
 
 ### Managed multi-profile scope correction (2026-12-13)
 
@@ -8654,19 +8660,140 @@ cannot rewrite history or dispatch a second turn.
 
 ---
 
-### §70a — Pinned MCP and OpenAPI action selection (`2026-12-15`) 🟢 DISPROVED (pinning does not fix StreamHub Turn ≥ 1)
-- **Hypothesis:** Replacing dynamic `tools/list` (`functions: []`, `run_for_functions: ["*"]`) with static/pinned `RemoteMCPServer` declarations (`functions[]` + `mcp_tool_description.tools[]` + `run_for_functions`) keeps native tools bound on StreamHub Turn ≥ 1.
-- **Evidence:**
-  1. Earlier Admin Center sideloads (`Sentinel MCP Fixed` / `Sentinel Pinned`) stalled prior to consent/matching (`enabledPlugins` without `matchedFunctionCandidates`).
-  2. Personally installed pinned `RemoteMCPServer` via Agents Toolkit (`T_773122ae-d4ec-ce70-e890-c4e636301d59.sentinelMcpFixedAgent`, v1.0.4) hit `server/discover` and presented a one-time **`Allow` / `Cancel` consent card** in `copilot.cloud.microsoft` (`conversation/919b7d1a-68d5-4a80-ad14-6bba1d89a1e4`). After clicking **Allow**, it ran `server/discover` → `tools/call` (zero `tools/list`) and returned `SENTINEL-S-ZQ`.
-  3. Matched 2-turn probe (`scripts/da-app/streamhub-multiturn-probe.mjs`) on that verified working pinned agent:
-     - `chathub-ctrl` (`1797359637649_chathub-ctrl.json`): Turn 0 `["server/discover","tools/call"]` + Turn 1 `["server/discover","tools/call"]` (`SENTINEL-S-ZQ` on both turns).
-     - `s1-astra` (`1797359669124_s1-astra.json`): Turn 0 `["server/discover","tools/call"]` → Turn 1 `mcpMethods=[]` (`"the tool is not currently available to me"`).
-     - `s6-midgard-full` (`1797359711318_s6-midgard-full.json`): Turn 0 `["server/discover","tools/call"]` → Turn 1 `mcpMethods=[]` (`"the tool is not currently available to me"`).
-- **Conclusion:** StreamHub Turn ≥ 1 tool loss happens with **both** dynamic (`sentinelMcpDevAgent`) and static/pinned (`sentinelMcpFixedAgent`) `RemoteMCPServer` declarations. Pinning tools does **not** make StreamHub multi-turn native tools work; `M365_TRANSPORT=chathub` is required for multi-turn native tool calling. See `docs/streamhub-tool-seeding.md`.
+### §70 — Native tools vanish on StreamHub after turn 0 (`2026-12-15`) 🟢
 
-### §70 — Native MCP StreamHub Turn ≥ 1 Tool Loss (`2026-12-15`) 🟢
-- **Symptom:** Under `M365_TRANSPORT=streamhub`, `RemoteMCPServer` declarative-agent turns (`sentinelMcpDevAgent` → `:4241`) succeed on Turn 0 (`server/discover` → `tools/list` → `tools/call`) but lose `api_tool_call_tool` on Turn ≥ 1 (`turnCountServer=2`, `mcpMethods=[]`, model reports tool unavailable).
-- **Controlled sweep (`scripts/da-app/streamhub-multiturn-probe.mjs`, 11 arms `s1..s12`):** Reusing one WS/stream (`s3`, `s11`), `isStartOfSession: true` (`s2`), removing `disableMemory=1` (`s4`), query `ConversationId` + skill flags (`s5`), full Midgard `optionsSets` + `variants` (`s6`), `ConversationAction=Create`/`Continue` (`s7`, `s11`), omitting `gpts` on Turn 1 (`s8b`), `enablePluginsWithGpt: true` (`s12`), and `tone: "Magic"` (`s10-magic`) all passed Turn 0 and dropped MCP tools on Turn 1.
-- **1P web client (`copilot.cloud.microsoft` via Orca browser):** Live `window.__m365FeatureContextV1.flags` show `enableFluxV4PubSubFor3P: false`, `enableFluxV4AgentStreamHub: false`, `enableFluxV4StreamHub: false`, `enableFluxV4ForStarterUsers: false`; Microsoft's own UI routes `sentinelMcpDevAgent` to **Chathub**, not StreamHub (`chatViaChathub`).
-- **Config/env interaction:** When `M365_TRANSPORT=streamhub` is active (default for managed workers in `scripts/profiles.ts:550` and required by `packages/proxy/lib/managed-runtime.ts:110`), `handler.ts` only resets `session.newConversation()` for `!managed` sessions, leaving `managed` threads on the same StreamHub `conversationId` where Turn ≥ 1 drops tools. Setting `M365_TRANSPORT=chathub` in config selects Chathub where `RemoteMCPServer` persists across turns. Details: [`docs/native-mcp-tool-loss.md`](native-mcp-tool-loss.md) §8.
+The symptom, first: under `M365_TRANSPORT=streamhub`, a `RemoteMCPServer`
+declarative-agent turn (`sentinelMcpDevAgent` → `:4241`) works fine on turn 0 —
+it runs `server/discover` → `tools/list` → `tools/call` — and then on turn ≥ 1
+the tools are simply gone: `turnCountServer=2`, `mcpMethods=[]`, and the model
+says the tool isn't available to it. One transport, one agent, tools present
+then absent across a single turn boundary.
+
+We tried to configure our way out of it and couldn't. The sweep
+(`scripts/da-app/streamhub-multiturn-probe.mjs`, 11 arms `s1..s12`) threw
+everything at turn 1: reusing one WS/stream (`s3`, `s11`), `isStartOfSession:
+true` (`s2`), dropping `disableMemory=1` (`s4`), query `ConversationId` + skill
+flags (`s5`), the full Midgard `optionsSets` + `variants` (`s6`),
+`ConversationAction=Create`/`Continue` (`s7`, `s11`), omitting `gpts` on turn 1
+(`s8b`), `enablePluginsWithGpt: true` (`s12`), even `tone: "Magic"`
+(`s10-magic`). Every arm passed turn 0 and lost the MCP tools on turn 1.
+
+The reason turned out to be upstream, not us. In the 1P web client
+(`copilot.cloud.microsoft`, read live via the Orca browser),
+`window.__m365FeatureContextV1.flags` has `enableFluxV4PubSubFor3P`,
+`enableFluxV4AgentStreamHub`, `enableFluxV4StreamHub` and
+`enableFluxV4ForStarterUsers` all `false` — Microsoft's own UI routes
+`sentinelMcpDevAgent` to **Chathub** (`chatViaChathub`), never StreamHub. So
+multi-turn native MCP over StreamHub isn't a thing we're misconfiguring; it
+isn't enabled server-side.
+
+That collides with our own defaults. `M365_TRANSPORT=streamhub` is the managed
+worker default (`scripts/profiles.ts:550`, required by
+`packages/proxy/lib/managed-runtime.ts:110`), and `handler.ts` only resets
+`session.newConversation()` for `!managed` sessions — so a managed thread stays
+on the same StreamHub `conversationId` straight into the turn ≥ 1 dead zone. The
+fix is `M365_TRANSPORT=chathub` in config, where `RemoteMCPServer` persists
+across turns. Full write-up: [`docs/native-mcp-tool-loss.md`](native-mcp-tool-loss.md) §8.
+
+### §70a — Pinning the tools doesn't rescue it either (`2026-12-15`) 🟢 DISPROVED
+
+Natural next guess: maybe the loss is about *dynamic discovery* — turn 1 re-runs
+`tools/list` and comes back empty. So pin the tools instead. Replace the dynamic
+declaration (`functions: []`, `run_for_functions: ["*"]`) with a static
+`RemoteMCPServer` (`functions[]` + `mcp_tool_description.tools[]` +
+`run_for_functions`) and the tools should stay bound without a turn-1 list. They
+don't.
+
+Getting a genuinely-pinned agent in front of the model took two tries. Admin
+Center sideloads (`Sentinel MCP Fixed` / `Sentinel Pinned`) stalled before
+consent even matched (`enabledPlugins` with no `matchedFunctionCandidates`).
+Installing the pinned `RemoteMCPServer` through the Agents Toolkit instead
+(`T_773122ae-d4ec-ce70-e890-c4e636301d59.sentinelMcpFixedAgent`, v1.0.4) worked:
+it hit `server/discover`, showed a one-time **Allow / Cancel** consent card in
+`copilot.cloud.microsoft` (`conversation/919b7d1a-68d5-4a80-ad14-6bba1d89a1e4`),
+and after **Allow** ran `server/discover` → `tools/call` with zero `tools/list`
+and returned `SENTINEL-S-ZQ`. A truly pinned agent, confirmed working.
+
+Then the matched 2-turn probe on that agent told the same story as §70. The
+Chathub control (`chathub-ctrl`, `1797359637649`) kept its tools on both turns
+(`SENTINEL-S-ZQ` each time). Both StreamHub arms — `s1-astra` (`1797359669124`)
+and `s6-midgard-full` (`1797359711318`) — passed turn 0 and came back
+`mcpMethods=[]` on turn 1, "the tool is not currently available to me."
+
+So turn ≥ 1 tool loss hits **both** the dynamic (`sentinelMcpDevAgent`) and the
+pinned (`sentinelMcpFixedAgent`) declaration. Pinning is not the lever; the
+transport is. Multi-turn native tools need `M365_TRANSPORT=chathub`, full stop.
+See [`docs/streamhub-tool-seeding.md`](streamhub-tool-seeding.md).
+
+## §71 — Which model am I really using, and how does each behave? (`2026-12-18`)
+
+Phase 1 shipped the route telemetry: `buildRouteInfo()` in `handler.ts` attaches
+an `x_m365_route` block to every response's `usage` and logs one `[access]` line
+per turn, gated by the `observe` profile block (`profiles.ts`, `worker-env.ts`).
+The block names the served model, the scenario (so included-vs-paid — Opus 4.8
+vs 5.5 — is visible), the transport, whether the agent attached or was dropped,
+native MCP, and the budget drawn. The point of all of it is the five questions
+below: swap a model, do a real run, read back what actually happened.
+
+Rig: real runs go through pi with an isolated config dir (`scripts/pi-local.sh`;
+omp is oh-my-pi — pi with more bells and whistles, same harness), so the agent
+spends only the fenced daily budgets. Wire-level truth — the fields the proxy
+doesn't surface — comes from standalone raw-WS probes
+(`scripts/_probe-chat.mjs::oneTurn`). Sequential, `M365_AVOID_THROTTLING=1
+M365_DEBUG=1`; stop on `TurnBudgetHold`/`PerUserThrottled`. Record n and service
+version.
+
+### H71a — the route block names the model that actually served 🔴
+Each model in the list is a label; what serves it depends on tone, scenario and
+transport, and on Chathub the tool agent can quietly demote a Claude or
+`*_Reasoning` tone to GPT-5. So "which model did I just use?" isn't the id I
+asked for — it's what `x_m365_route` should tell me. **Probe:** for each model
+you'd select, run one turn through the proxy and read
+`x_m365_route.served_model` / `scenario` / `agent` against a raw-WS `oneTurn`
+capture of the same payload, with a "which model are you?" turn as the oracle.
+**Prediction:** the block matches the wire on transport, scenario (4.8 vs 5.5)
+and agent disposition. **Falsified** if any field disagrees — e.g. it reads
+Claude where the wire served GPT-5 and only the self-ID text betrays it, in which
+case `model_possibly_overridden` is the honest ceiling (decision A).
+
+### H71b — each model behaves differently across transport and native-agent 🔴
+One label behaves differently per transport and per whether the native agent is
+attached, and the only way to know is to run it. The matrix is each model
+(Fable, and the rest) × {chathub, streamhub} × {native agent, agent-less} — one
+combination per item. **Probe:** a real pi task for each cell, reading `[access]`
+per turn: does it finish, stop early, struggle with or drop tool calls, fall
+back? **Prediction:** chathub + native agent keeps tools across turns; streamhub
+drops them on turn ≥ 1 (H71e); the tone-sensitive models risk the GPT-5 demotion
+on chathub (H71a). **Falsified** per cell where the observed behaviour
+contradicts what the route block claims.
+
+### H71c — an in-band ask keeps a budgeted premium model on turn 0, free 🔴
+The premium models (Opus 5.5, Sonnet 5.5, GPT-6.x Sol) spend one priority-access
+unit per turn. If the proxy answers in-band with an ask/clarification so the turn
+never actually ends, turn 0 stays open and no budget is drawn while the work
+keeps going. **Probe:** `scripts/streamhub-turn0-probe.mjs` (and a chathub arm) —
+drive a multi-exchange turn that feeds the next input in-band, reading
+`turnCountServer` and `throttling.metering` per frame. **Prediction:** the turn
+stays 0 and metering is flat across exchanges. **Falsified** if `turnCount`
+increments or metering decrements on the in-band continuation.
+
+### H71d — the same trick keeps a streamhub premium model from losing tools 🔴
+If H71c holds and turn 0 never advances, then a streamhub model never reaches
+turn ≥ 1, which is exactly where native tools drop (§70). So staying on turn 0
+in-band might sidestep the tool loss as a side effect of never incrementing the
+counter. **Probe:** on streamhub with the native agent, keep one turn open via
+in-band ask and attempt a tool call on the second in-band exchange; check
+`mcpMethods` is still populated. **Prediction:** tools survive because the server
+still thinks it's turn 0. **Falsified** if tools drop even without a turn
+increment — meaning the loss is tied to something other than the turn counter,
+and H71d is dead on arrival.
+
+### H71e — models really do lose native tools on streamhub turn 2 🔴 (re-verify)
+§70 showed `sentinelMcpDevAgent` loses `api_tool_call_tool` on streamhub turn ≥ 1,
+but that was one agent; #5 is to confirm it holds per model before we build H71d
+on top of it. **Probe:** `scripts/da-app/streamhub-multiturn-probe.mjs` across the
+model matrix — a tool call on turn 0, another on turn 1, reading `mcpMethods` both
+turns. **Prediction:** turn 0 lists the tools, turn 1 comes back empty and the
+model says the tool is unavailable, reproducing §70. **Falsified** for any model
+that keeps its tools on streamhub turn 1 — which would also reopen whether §70 is
+agent-specific.
