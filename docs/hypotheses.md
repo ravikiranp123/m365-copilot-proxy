@@ -8812,3 +8812,45 @@ turns. **Prediction:** turn 0 lists the tools, turn 1 comes back empty and the
 model says the tool is unavailable, reproducing §70. **Falsified** for any model
 that keeps its tools on streamhub turn 1 — which would also reopen whether §70 is
 agent-specific.
+
+### F71.1 — Fable's identity is license/scenario-bound, not transport-bound (`2026-12-18`) 🟡
+The §45 note said StreamHub Fable self-IDs as "Claude Fable 5.1" (June-2026
+cutoff) while Chathub Fable self-IDs as GPT-5, i.e. transport decides. On
+**t10011 (Starter license)** that is **false both ways**: n=1 per cell, omp via
+the :4241 proxy, wire-verified.
+- `claude-fable-chathub-agentless` → `tone=Claude_Fable scenario=OfficeWebIncludedCopilot transport=chathub` → "**GPT-5 chat model**, cutoff **August 2025**."
+- `claude-fable-streamhub-agentless` → `tone=Claude_Fable scenario=OfficeWebIncludedCopilot transport=streamhub` (confirmed by `message_part`/`request_end` frames) → "**GPT-5 chat model**, cutoff not disclosed." No `billing_info` frame, `turn_consumed=false` — **no credit charge observed**.
+
+So on this license Fable is GPT-5 on **both** transports, and the transport is
+not the lever the old note implied. The variable that still differs from the §45
+reading is the **scenario**: both turns here ran under `OfficeWebIncludedCopilot`
+(Starter's included scenario), not the paid/Premium pair. Working hypothesis
+(**H71f**): real Claude Fable 5.1 needs a **premium license + paid scenario**, and
+under the included scenario the `Claude_Fable` tone is served by GPT-5 and bills
+no credits — the same scenario-gates-identity pattern as `Claude_Sonnet`
+(4.6 included vs 5.5 paid). **Probe:** a `-paid` scenario suffix (to build) on the
+`ato` premium account: `claude-fable-streamhub-paid`, read self-ID + any
+`billing_info`. **Falsified** if premium+paid still self-IDs as GPT-5, or if a
+Starter turn ever self-IDs as Fable.
+
+**H71f CONFIRMED — scenario is the gate (`2026-12-18`, wire-verified).** Built the
+`-included`/`-paid` scenario suffix (forces the scenario/licenseType pair,
+bypassing `M365_SCENARIO`) and ran `claude-fable-streamhub-agentless-paid` on
+t10011 (Starter). The forced paid pair went out (`scenario=OfficeWebPaidCopilot
+transport=streamhub`) and upstream answered differently from the included cell:
+- `request_end outcome.category=OutOfCredits`, message **"This model requires AI
+  credits. Contact your admin to purchase or enable credits."**
+- `content_origin=MaestroGrain` — a **distinct backend** from the included cell's
+  `DeepLeo` (the GPT-5 impostor path). `turn_consumed=false`, no credit spent (refused).
+
+So the included "Fable" (DeepLeo, GPT-5, free) and the paid Fable (MaestroGrain,
+credit-billed) are **different backends selected by scenario** — exactly the
+Sonnet-style scenario gate. Transport was never the lever (§45 was wrong or
+account-specific). Real Claude Fable 5.1 sits behind **paid scenario + AI
+credits**; a creditless Starter account is refused `OutOfCredits` before it
+serves, so this account can confirm the gate and the backend split but cannot
+make real Fable *answer*. Open remainder (**H71f.1**): run
+`claude-fable-streamhub-paid` on an account **with AI credits** to read real
+Fable's self-ID and judge its quality; `content_origin=MaestroGrain` +
+`OutOfCredits` is the signature to expect to clear. `-paid` suffix lives in core
+(`forcedScenario`/`getTurnRouting`), tested.
