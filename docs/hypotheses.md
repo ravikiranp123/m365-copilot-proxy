@@ -8908,3 +8908,54 @@ scenario, not the bare model id, so an unmetered included route stays reachable.
 (`notePriorityAccessExhausted(budget ?? model, ...)` in handler.ts falls back to
 the model id when `meteredBudgetOf` is null — which it is for the credit-billed
 Fable, since Fable isn't in METERED_BUDGETS.)
+
+### F71.4 — Metered budget spend is transport-dependent, not model/tool-dependent (`2026-12-18`) 🟢
+From the `[access]` log (debug.log) and a direct `x_m365_route` probe on the two
+metered Claudes (Opus 5.5, Sonnet 5.5) under the `paid` scenario:
+- **chathub-paid charges a daily unit** — `turn_consumed=true`, budget key
+  `ClaudeOpusQueryDaily` ticked down (observed 16→15→14 across two chathub cells).
+- **streamhub-paid serves the same real model for free** — `turn_consumed=false`,
+  `budget=none`, across agentless, native, officeweb and included variants.
+- The **agent axis does not change spend**: both chathub cells charged, both
+  streamhub cells did not. Tool count is irrelevant — spend is set by transport.
+
+So `budget−1` belongs only on chathub-paid metered cells. This is why a
+streamhub-paid route is a zero-budget way to reach the 5.5-class models.
+
+### F71.5 — For `claude-auto`, the served model is structurally unobservable; concrete-id self-ID is scenario-driven and id-independent (`2026-12-18`) 🟡
+`claude-auto` sends M365's `Claude_Auto` tone — a server-side auto-router. The
+proxy relays only tone+scenario and never learns which model the router picked;
+`content_origin=DeepLeo` is the generic Claude-path backend, identical for Opus
+and Sonnet. So there is **no wire field** naming the model, and "Opus 5.5" rests
+entirely on self-report.
+
+The id-swap test bounds what self-report proves: requesting **`claude-opus-4.8`**
+while sending Opus's tone + **paid** scenario makes the model self-ID as
+**"Claude Opus 5.5"** — the same id under **included** self-IDs as "4.8". So the
+id string is irrelevant; **self-ID tracks the served scenario, not the requested
+id.** This rules out the weak worry ("it just echoes the requested id") and shows
+the paid scenario genuinely elicits a distinct, newer model. It does **not**
+cryptographically prove Opus 5.5 — M365 could self-report uniformly by scenario —
+which is the ceiling of what this interface can observe.
+
+### F71.6 — Two telemetry-honesty notes on the `[access]`/`x_m365_route` block (`2026-12-18`) 🟡
+1. **`agent=` restates F144 rather than measuring it.** `buildRouteInfo` hardcodes
+   `transport === "streamhub" ? "dropped_streamhub" : "attached"` for an
+   agent-carrying turn — it never observes whether streamhub actually dropped the
+   agent, so the field cannot be used to test F144. (`native_mcp=used/unavailable`
+   IS measured and is the real native-MCP signal — distinct from `agent=`.)
+2. **omp drives its own tool loop, so M365's declarative `agent` is moot for omp.**
+   In a real omp multi-tool session on `claude-auto-streamhub-native-paid`, the
+   access lines showed `native_mcp=used` (the native MCP bridge harnessed tools)
+   while `agent=none`; omp's own read/bash/task loop did the tool-calling. The
+   `-native` vs `-agentless` suffix only matters to a client that uses M365's own
+   agent/tools, not to omp.
+
+### Decision — default route for the omp eval harness (`2026-12-18`)
+**`claude-opus-5.5-streamhub-native-paid`** is the chosen default (set as
+`modelRoles.default` in the omp `m365exp` profile). Rationale: concrete id pins
+`tone=Claude_Opus` (so identity is as verifiable as this interface allows, unlike
+`claude-auto`'s unobservable router), native MCP confirmed `used`, and
+`turn_consumed=false` on streamhub — real Opus-5.5-class model at zero daily
+budget (F71.4/F71.5). Caveat: "free" = no metered daily unit; it still draws the
+continuously-refilling turn-rate bucket, so heavy use can still 429.
