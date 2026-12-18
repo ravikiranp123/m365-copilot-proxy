@@ -135,6 +135,14 @@ const RUNTIME_MODELS: ReadonlyArray<{ base: string; runtimeModel: string; window
   { base: "claude-sonnet-5.5", runtimeModel: "sonnet-5.5", window: 640_000 },
 ];
 
+/** Whether a Chat model's turns are charged to the account's Copilot credits
+ *  (the web picker's "Uses credits" mark). Scenario-independent catalog fact;
+ *  callers that care about Fable's scenario split handle it (model-policy costTier). */
+export function modelUsesCredits(base: string): boolean {
+  const id = base.trim().toLowerCase();
+  return CHAT_MODELS.some((m) => m.base === id && m.credits === true) || /claude-fable/.test(id);
+}
+
 /** The agent runtime's entry for a model, by its Chat name or its runtime ID. */
 function runtimeEntry(model: string): (typeof RUNTIME_MODELS)[number] | undefined {
   const id = model.trim().toLowerCase();

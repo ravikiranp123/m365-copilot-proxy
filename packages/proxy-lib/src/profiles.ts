@@ -30,6 +30,26 @@ export interface ProfileConfig {
    *  Mapped to M365_* env in buildManagedWorkerEnv; enabling it restarts only
    *  this profile, never the one you're actively using. */
   observe?: ObserveConfig;
+  /** Per-profile model policy (§71): cost-tier filtering, route-level allow/deny,
+   *  and per-model default routes. Mapped to M365_* env in buildManagedWorkerEnv. */
+  modelPolicy?: ModelPolicyConfig;
+}
+
+/** Per-profile model policy (ProfileConfig.modelPolicy). Allow/deny globs match
+ *  the FULL route id (model + suffixes), so a rule can target a transport/scenario
+ *  combo, e.g. deny `claude-opus-5.5-chathub-*`. */
+export interface ModelPolicyConfig {
+  /** Allow credit-billed routes (Astra, cowork/code, paid Fable). Default true. */
+  allowCredits?: boolean;
+  /** Allow metered daily-budget routes (Opus 5.5, Sonnet 5.5, Sol paid). Default true. */
+  allowMetered?: boolean;
+  /** Deny globs over the full route id, e.g. ["*-astra*", "claude-opus-5.5-chathub-*"]. */
+  deny?: string[];
+  /** Allow globs; when set, a route must match one. */
+  allow?: string[];
+  /** Per-model default route suffix for a bare id, e.g. {"claude-auto":"streamhub",
+   *  "claude-opus-5.5":"streamhub-agentless-paid"}. Requester's own suffixes win. */
+  routes?: Record<string, string>;
 }
 
 /** Per-profile observability knobs (ProfileConfig.observe). */

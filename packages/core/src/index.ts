@@ -165,12 +165,28 @@ export {
   formatModelId,
   formatWindow,
   listModelEntries,
+  modelUsesCredits,
+  parseRouteSuffixes,
   resolveModelRoute,
   runtimeModelFor,
   type Backend,
   type ModelEntry,
   type ModelRoute,
+  type TransportOverride,
+  type AgentOverride,
+  type ScenarioOverride,
 } from "./backends.js";
+
+export {
+  costTier,
+  parseModelPolicy,
+  applyDefaultRoute,
+  policyAllows,
+  filterCatalog,
+  type CostTier,
+  type ModelPolicy,
+  type PolicyDecision,
+} from "./model-policy.js";
 
 export {
   formatMessages,

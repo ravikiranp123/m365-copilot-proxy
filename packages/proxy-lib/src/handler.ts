@@ -7,6 +7,9 @@ import {
   type CopilotStream,
   type Backend,
   resolveModelRoute,
+  parseModelPolicy,
+  applyDefaultRoute,
+  policyAllows,
   createLogger,
   trunc,
   getToneForModel,
@@ -831,8 +834,17 @@ export async function handleChatCompletion(
     tools: promptMode === "lean" ? leanHarnessTools(request.tools) : request.tools,
   };
   if (promptMode !== "off") log.debug(`Harness prompt: ${promptMode}`);
+  // Per-profile model policy (§71): apply this profile's default route to a bare
+  // id, then enforce allow/deny + cost-tier (credits/metered) on the full route.
+  const policy = parseModelPolicy();
+  const effectiveModelId = applyDefaultRoute(request.model, policy);
+  const policyDecision = policyAllows(effectiveModelId, policy);
+  if (!policyDecision.allowed) {
+    log.info(`Model ${effectiveModelId}: ${policyDecision.reason}`);
+    return jsonResponse(403, { error: { message: policyDecision.reason, type: "invalid_request_error", code: "model_not_permitted", param: "model" } });
+  }
   // The model ID names a backend: Chat, or the agent runtime's Cowork / Code (core backends.ts).
-  const route = resolveModelRoute(request.model);
+  const route = resolveModelRoute(effectiveModelId);
   if (route.error) {
     log.info(`Model ${request.model}: ${route.error}`);
     return jsonResponse(400, { error: { message: route.error, type: "invalid_request_error", code: "model_backend_not_enabled", param: "model" } });

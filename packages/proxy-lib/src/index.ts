@@ -1,4 +1,4 @@
-import { type ModelSessionOptions, enabledBackends, formatModelId, getAvailableModels, listModelEntries, runtimeCatalog } from "@m365-copilot/core";
+import { type ModelSessionOptions, enabledBackends, formatModelId, getAvailableModels, listModelEntries, runtimeCatalog, parseModelPolicy, filterCatalog } from "@m365-copilot/core";
 import { ChatCompletionRequest } from "./schemas.js";
 import { SessionPool, handleChatCompletion } from "./handler.js";
 import { ImageGenerationRequest, handleImageGeneration } from "./images.js";
@@ -191,11 +191,14 @@ export function routeVariantIds(): string[] {
 const CATALOG_HIDDEN = /^claude-fable/;
 
 function chatModelsPayload(created: number) {
+  const policy = parseModelPolicy();
+  const base = filterCatalog(getAvailableModels().filter((id) => !CATALOG_HIDDEN.test(id)), policy);
+  const variants = filterCatalog(routeVariantIds(), policy);
   return {
     object: "list" as const,
     data: [
-      ...getAvailableModels().filter((id) => !CATALOG_HIDDEN.test(id)).map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created)),
-      ...routeVariantIds().map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created, { x_m365_route_variant: true })),
+      ...base.map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created)),
+      ...variants.map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created, { x_m365_route_variant: true })),
     ],
   };
 }

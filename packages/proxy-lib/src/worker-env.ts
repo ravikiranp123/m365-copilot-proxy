@@ -104,6 +104,18 @@ export function buildManagedWorkerEnv(
     if (profile.observe.accessLog !== undefined) env.M365_ACCESS_LOG = profile.observe.accessLog ? "1" : "0";
     if (profile.observe.probeTransport && profile.observe.probeTransport !== "auto") env.M365_TRANSPORT = profile.observe.probeTransport;
   }
+  // Per-profile model policy (profile.modelPolicy) -> the worker's M365_MODEL_* env.
+  // Allow/deny globs match the full route id; routes set per-model default suffixes.
+  const mp = profile.modelPolicy;
+  if (mp) {
+    if (mp.allowCredits !== undefined) env.M365_ALLOW_CREDITS = mp.allowCredits ? "1" : "0";
+    if (mp.allowMetered !== undefined) env.M365_ALLOW_METERED = mp.allowMetered ? "1" : "0";
+    if (mp.deny?.length) env.M365_MODEL_DENY = mp.deny.join(",");
+    if (mp.allow?.length) env.M365_MODEL_ALLOW = mp.allow.join(",");
+    if (mp.routes && Object.keys(mp.routes).length) {
+      env.M365_MODEL_ROUTES = Object.entries(mp.routes).map(([m, s]) => `${m}=${s}`).join(",");
+    }
+  }
   env.M365_BUDGET_LOGS = profile.env?.M365_BUDGET_LOGS ?? "";
   env.M365_LOG_FILE = profileDebugLogFile(name, profile);
   env.M365_FRAME_DIR = join(dir, "frames");
