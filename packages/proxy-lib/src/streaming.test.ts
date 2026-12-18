@@ -3030,10 +3030,14 @@ describe("the agent runtime backends: Cowork and Code (§48)", () => {
     scripted.result = null;
     scripted.queue = [];
     runtimeRuns.length = 0;
+    // These exercise the credit-billed runtime backends; opt into credits since
+    // the policy now defaults allowCredits=false (§71).
+    process.env.M365_MODEL_POLICY = JSON.stringify({ allowCredits: true });
   });
   afterEach(() => {
     delete process.env.M365_BACKENDS;
     delete process.env.M365_TURN_CHUNK_BYTES;
+    delete process.env.M365_MODEL_POLICY;
     scripted.queue = [];
   });
 
@@ -3407,6 +3411,7 @@ describe("the model's chain of thought as reasoning_content", () => {
 
   it("streams a Cowork turn's steps, the tool calls of the runtime's own agent, as they start", async () => {
     process.env.M365_BACKENDS = "chat,cowork";
+    process.env.M365_MODEL_POLICY = JSON.stringify({ allowCredits: true }); // credit backend; opt in (§71)
     try {
       const steps = ["- web_search: Node.js LTS\n", "- Bash: Calculate the exact power of two\n"];
       scripted.queue = [{ fullText: "Done.", reasoning: steps }];
@@ -3415,6 +3420,7 @@ describe("the model's chain of thought as reasoning_content", () => {
       expect(deltas.findIndex((d) => d.reasoning_content)).toBeLessThan(deltas.findIndex((d) => d.content));
     } finally {
       delete process.env.M365_BACKENDS;
+      delete process.env.M365_MODEL_POLICY;
     }
   });
 

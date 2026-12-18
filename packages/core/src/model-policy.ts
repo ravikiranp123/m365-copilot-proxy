@@ -1,32 +1,32 @@
 // Per-profile model policy: cost-tier filtering, route-level allow/deny, and
-// per-model default routing (§71 config work). One mechanism, because "deny
-// opus-5.5 on chathub" means allow/deny must match the FULL route id (model +
-// -chathub/-streamhub/-native/-agentless/-included/-paid suffixes), the same
-// granularity a per-model default route sets. Everything is env-driven
-// (profiles.json -> buildManagedWorkerEnv), no request headers.
+// per-model default routing (§71 config work). Driven by a single JSON env
+// M365_MODEL_POLICY (profiles.json `modelPolicy` -> buildManagedWorkerEnv), no
+// request headers. Allow/deny rules match on the DECOMPOSED route axes
+// { model, transport, scenario, agent, tier } rather than a flattened string,
+// so a rule can target a transport/scenario combo (deny opus-5.5 on chathub)
+// without encoding the suffix grammar or caring about suffix order.
 
-import { modelUsesCredits, parseRouteSuffixes } from "./backends.js";
-import { getToneForModel } from "./copilot.js";
+import { type AgentOverride, type ScenarioOverride, type TransportOverride, modelUsesCredits, resolveModelRoute } from "./backends.js";
 import { meteredBudgetOf } from "./copilot.js";
 
 /**
  * What a route costs the account per turn:
- * - `credit`: real Copilot credits (Astra, cowork/code, paid Fable). Filterable.
+ * - `credit`: real Copilot credits (Astra, cowork/code, and Fable — which on
+ *   every account we read serves a GPT-5 impostor on the free scenarios and only
+ *   reaches the real credit-billed backend on paid, §71 F71.1-F71.3). Filterable.
  * - `metered`: a daily/weekly priority-access budget that replenishes (Opus 5.5,
  *   Sonnet 5.5, GPT-6.x Sol on paid). NOT filtered by the credit flag.
  * - `free`: neither (Opus 4.8, Sonnet 5, included GPT).
- * The tier is route-dependent: the same model is `free` on the included scenario
- * and `metered`/`credit` on the paid one (§71 F71.x), so pass the scenario override.
+ * The metered/free split is route-dependent (the same model is free on included,
+ *   metered on paid), so pass the scenario override.
  */
 export type CostTier = "free" | "metered" | "credit";
 
-export function costTier(model: string, scenarioOverride?: "included" | "paid" | "officeweb"): CostTier {
-  // Credits win: a credit-billed model stays credit whatever the budget says.
-  // Fable only bills credits on the paid scenario; on included it's the free impostor.
-  if (modelUsesCredits(model)) {
-    if (getToneForModel(model) === "Claude_Fable") return scenarioOverride === "paid" ? "credit" : "free";
-    return "credit";
-  }
+export function costTier(model: string, scenarioOverride?: ScenarioOverride): CostTier {
+  // Credits win. Fable is `credit` unconditionally: its free included/default
+  // routes are a GPT-5 impostor (not a cheap Fable), so surfacing them as `free`
+  // would be misleading — real Fable only exists behind paid+credits (§71).
+  if (modelUsesCredits(model)) return "credit";
   // meteredBudgetOf only returns a budget under the paid scenario; pass the override.
   const budget = scenarioOverride === "paid" || scenarioOverride === undefined
     ? meteredBudgetOf(model, scenarioOverride)
@@ -34,45 +34,62 @@ export function costTier(model: string, scenarioOverride?: "included" | "paid" |
   return budget ? "metered" : "free";
 }
 
-/** A profile's model policy, parsed from its M365_MODEL_* env. */
+/** A route selector: any subset of axes; an omitted field is a wildcard.
+ *  `model` is a glob over the base id; the rest are exact matches on the route's
+ *  override (a bare id with no such suffix has that axis undefined — so a
+ *  transport selector only matches a route that actually names a transport). */
+export interface RouteSelector {
+  model?: string;
+  transport?: TransportOverride;
+  scenario?: ScenarioOverride;
+  agent?: AgentOverride;
+  tier?: CostTier;
+}
+
+/** One allow or deny rule. Deny wins; if any allow rule exists a route must
+ *  match at least one of them. */
+export interface PolicyRule {
+  deny?: RouteSelector;
+  allow?: RouteSelector;
+}
+
+/** A per-model default route applied to a bare id. The requester's own suffixes win. */
+export interface DefaultRoute {
+  transport?: TransportOverride;
+  agent?: AgentOverride;
+  scenario?: ScenarioOverride;
+}
+
+/** A profile's model policy (profiles.json `modelPolicy`, serialized to M365_MODEL_POLICY). */
 export interface ModelPolicy {
-  /** Allow credit-billed routes. Default true. From M365_ALLOW_CREDITS. */
+  /** Allow credit-billed routes. Default FALSE — credit-safe unless opted in. */
   allowCredits: boolean;
-  /** Allow metered (daily-budget) routes. Default true — daily limits are fine. From M365_ALLOW_METERED. */
+  /** Allow metered daily-budget routes. Default TRUE — daily limits are fine. */
   allowMetered: boolean;
-  /** Deny globs matched against the full requested route id. From M365_MODEL_DENY (comma list). */
-  deny: string[];
-  /** Allow globs; when non-empty, a route must match one. From M365_MODEL_ALLOW. */
-  allow: string[];
-  /** Per-model default suffix applied to a bare id, e.g. {"claude-opus-5.5":"streamhub-agentless-paid"}.
-   *  From M365_MODEL_ROUTES (`model=suffix,model=suffix`). The requester's explicit suffixes still win. */
-  routes: Record<string, string>;
+  /** Ordered allow/deny rules over the route axes. */
+  rules: PolicyRule[];
+  /** Per-model default route for a bare id, e.g. {"claude-auto":{transport,scenario}}. */
+  routes: Record<string, DefaultRoute>;
 }
 
-function boolEnv(v: string | undefined, dflt: boolean): boolean {
-  if (v === undefined) return dflt;
-  const s = v.trim().toLowerCase();
-  if (s === "0" || s === "false" || s === "off" || s === "no") return false;
-  if (s === "1" || s === "true" || s === "on" || s === "yes") return true;
-  return dflt;
-}
-
-function list(v: string | undefined): string[] {
-  return (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-}
+export const DEFAULT_POLICY: ModelPolicy = { allowCredits: false, allowMetered: true, rules: [], routes: {} };
 
 export function parseModelPolicy(env: NodeJS.ProcessEnv = process.env): ModelPolicy {
-  const routes: Record<string, string> = {};
-  for (const pair of list(env.M365_MODEL_ROUTES)) {
-    const eq = pair.indexOf("=");
-    if (eq > 0) routes[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim().replace(/^-+/, "");
+  let raw: Partial<ModelPolicy> = {};
+  if (env.M365_MODEL_POLICY) {
+    try {
+      const parsed = JSON.parse(env.M365_MODEL_POLICY);
+      if (parsed && typeof parsed === "object") raw = parsed;
+    } catch {
+      // A malformed policy must not silently widen access; fall back to the
+      // credit-safe default rather than an empty permissive one.
+    }
   }
   return {
-    allowCredits: boolEnv(env.M365_ALLOW_CREDITS, true),
-    allowMetered: boolEnv(env.M365_ALLOW_METERED, true),
-    deny: list(env.M365_MODEL_DENY),
-    allow: list(env.M365_MODEL_ALLOW),
-    routes,
+    allowCredits: typeof raw.allowCredits === "boolean" ? raw.allowCredits : false,
+    allowMetered: typeof raw.allowMetered === "boolean" ? raw.allowMetered : true,
+    rules: Array.isArray(raw.rules) ? raw.rules : [],
+    routes: raw.routes && typeof raw.routes === "object" ? raw.routes : {},
   };
 }
 
@@ -84,6 +101,34 @@ function globMatch(pattern: string, s: string): boolean {
   return rx.test(s.toLowerCase());
 }
 
+/** The decomposed axes a rule matches against. */
+interface RouteAxes {
+  base: string;
+  transport?: TransportOverride;
+  scenario?: ScenarioOverride;
+  agent?: AgentOverride;
+  tier: CostTier;
+}
+
+function routeAxes(fullId: string): RouteAxes {
+  // resolveModelRoute recovers the clean base from a decorated catalog id
+  // (`gpt-6.2-astra(chat)_272k_credit` -> `gpt-6.2-astra`) and a route-variant id
+  // (`claude-opus-5.5-chathub-paid`) alike, and parses the suffix overrides. A
+  // non-chat backend (cowork/code) always spends credits.
+  const r = resolveModelRoute(fullId.trim());
+  const tier: CostTier = r.backend !== "chat" ? "credit" : costTier(r.model, r.scenarioOverride);
+  return { base: r.model, transport: r.transportOverride, scenario: r.scenarioOverride, agent: r.agentOverride, tier };
+}
+
+function selectorMatches(sel: RouteSelector, a: RouteAxes): boolean {
+  if (sel.model && !globMatch(sel.model, a.base)) return false;
+  if (sel.transport && sel.transport !== a.transport) return false;
+  if (sel.scenario && sel.scenario !== a.scenario) return false;
+  if (sel.agent && sel.agent !== a.agent) return false;
+  if (sel.tier && sel.tier !== a.tier) return false;
+  return true;
+}
+
 /**
  * Apply a profile's per-model default route to a BARE requested id (one carrying
  * no transport/agent/scenario suffix). An explicit suffix from the requester
@@ -91,10 +136,11 @@ function globMatch(pattern: string, s: string): boolean {
  * when no default applies.
  */
 export function applyDefaultRoute(requested: string, policy: ModelPolicy): string {
-  const { base, transportOverride, agentOverride, scenarioOverride } = parseRouteSuffixes(requested.trim());
-  if (transportOverride || agentOverride || scenarioOverride) return requested; // requester already chose
-  const suffix = policy.routes[base];
-  return suffix ? `${base}-${suffix}` : requested;
+  const route = resolveModelRoute(requested.trim());
+  if (route.transportOverride || route.agentOverride || route.scenarioOverride) return requested; // requester already chose
+  const d = policy.routes[route.model];
+  if (!d) return requested;
+  return [route.model, d.transport, d.agent, d.scenario].filter(Boolean).join("-");
 }
 
 export interface PolicyDecision {
@@ -105,12 +151,16 @@ export interface PolicyDecision {
 /** Whether a profile's policy permits this (already route-defaulted) id. */
 export function policyAllows(fullId: string, policy: ModelPolicy): PolicyDecision {
   const id = fullId.trim();
-  if (policy.deny.some((g) => globMatch(g, id))) return { allowed: false, reason: `${id} is denied by this profile's M365_MODEL_DENY.` };
-  if (policy.allow.length > 0 && !policy.allow.some((g) => globMatch(g, id))) return { allowed: false, reason: `${id} is not in this profile's M365_MODEL_ALLOW.` };
-  const { base, scenarioOverride } = parseRouteSuffixes(id);
-  const tier = costTier(base, scenarioOverride);
-  if (tier === "credit" && !policy.allowCredits) return { allowed: false, reason: `${id} spends Copilot credits and M365_ALLOW_CREDITS=0.` };
-  if (tier === "metered" && !policy.allowMetered) return { allowed: false, reason: `${id} spends a priority-access budget and M365_ALLOW_METERED=0.` };
+  const a = routeAxes(id);
+  for (const rule of policy.rules) {
+    if (rule.deny && selectorMatches(rule.deny, a)) return { allowed: false, reason: `${id} is denied by this profile's model policy.` };
+  }
+  const allowRules = policy.rules.filter((r) => r.allow).map((r) => r.allow!);
+  if (allowRules.length > 0 && !allowRules.some((sel) => selectorMatches(sel, a))) {
+    return { allowed: false, reason: `${id} matches no allow rule in this profile's model policy.` };
+  }
+  if (a.tier === "credit" && !policy.allowCredits) return { allowed: false, reason: `${id} spends Copilot credits and this profile sets allowCredits=false.` };
+  if (a.tier === "metered" && !policy.allowMetered) return { allowed: false, reason: `${id} spends a priority-access budget and this profile sets allowMetered=false.` };
   return { allowed: true };
 }
 

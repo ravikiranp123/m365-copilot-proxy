@@ -1,76 +1,88 @@
 import { describe, expect, it } from "vitest";
 import { costTier, parseModelPolicy, applyDefaultRoute, policyAllows, filterCatalog } from "./model-policy.js";
 
+const policy = (obj: unknown) => parseModelPolicy({ M365_MODEL_POLICY: JSON.stringify(obj) });
+
 describe("costTier", () => {
-  it("free for unmetered models, metered for paid Opus/Sonnet, credit for Astra", () => {
+  it("free for unmetered, metered for paid Opus/Sonnet, credit for Astra", () => {
     expect(costTier("claude-opus-4.8")).toBe("free");
     expect(costTier("claude-sonnet-5")).toBe("free");
     expect(costTier("claude-opus-5.5", "paid")).toBe("metered");
     expect(costTier("claude-sonnet-5.5", "paid")).toBe("metered");
     expect(costTier("gpt-6.2-astra")).toBe("credit");
-    expect(costTier("gpt-6.3-astra")).toBe("credit");
   });
-  it("Fable is free on included, credit on paid (scenario-dependent)", () => {
-    expect(costTier("claude-fable", "included")).toBe("free");
+  it("Fable is credit on every scenario (its free routes are a GPT-5 impostor)", () => {
+    expect(costTier("claude-fable")).toBe("credit");
+    expect(costTier("claude-fable", "included")).toBe("credit");
     expect(costTier("claude-fable", "paid")).toBe("credit");
-    expect(costTier("claude-fable")).toBe("free");
   });
 });
 
 describe("parseModelPolicy", () => {
-  it("defaults permissive; reads M365_MODEL_* env", () => {
-    expect(parseModelPolicy({})).toEqual({ allowCredits: true, allowMetered: true, deny: [], allow: [], routes: {} });
-    const p = parseModelPolicy({
-      M365_ALLOW_CREDITS: "0",
-      M365_MODEL_DENY: "*-astra*, claude-opus-5.5-chathub-*",
-      M365_MODEL_ROUTES: "claude-auto=streamhub, claude-opus-5.5=streamhub-agentless-paid",
-    });
-    expect(p.allowCredits).toBe(false);
-    expect(p.deny).toEqual(["*-astra*", "claude-opus-5.5-chathub-*"]);
-    expect(p.routes).toEqual({ "claude-auto": "streamhub", "claude-opus-5.5": "streamhub-agentless-paid" });
+  it("defaults are credit-safe: allowCredits false, allowMetered true", () => {
+    expect(parseModelPolicy({})).toEqual({ allowCredits: false, allowMetered: true, rules: [], routes: {} });
+  });
+  it("reads the M365_MODEL_POLICY JSON", () => {
+    const p = policy({ allowCredits: true, rules: [{ deny: { tier: "credit" } }], routes: { "claude-auto": { transport: "streamhub", scenario: "paid" } } });
+    expect(p.allowCredits).toBe(true);
+    expect(p.rules).toEqual([{ deny: { tier: "credit" } }]);
+    expect(p.routes["claude-auto"]).toEqual({ transport: "streamhub", scenario: "paid" });
+  });
+  it("falls back to the credit-safe default on malformed JSON", () => {
+    expect(parseModelPolicy({ M365_MODEL_POLICY: "{not json" })).toEqual({ allowCredits: false, allowMetered: true, rules: [], routes: {} });
   });
 });
 
 describe("applyDefaultRoute", () => {
-  const policy = parseModelPolicy({ M365_MODEL_ROUTES: "claude-auto=streamhub,claude-opus-5.5=streamhub-agentless-paid" });
-  it("adds the profile's default suffix to a bare id", () => {
-    expect(applyDefaultRoute("claude-auto", policy)).toBe("claude-auto-streamhub");
-    expect(applyDefaultRoute("claude-opus-5.5", policy)).toBe("claude-opus-5.5-streamhub-agentless-paid");
+  const p = policy({ routes: { "claude-auto": { transport: "streamhub", scenario: "paid" }, "claude-opus-5.5": { scenario: "paid" } } });
+  it("builds the suffixed id from a bare request", () => {
+    expect(applyDefaultRoute("claude-auto", p)).toBe("claude-auto-streamhub-paid");
+    expect(applyDefaultRoute("claude-opus-5.5", p)).toBe("claude-opus-5.5-paid");
   });
-  it("leaves an id the requester already suffixed, and an unmapped model, untouched", () => {
-    expect(applyDefaultRoute("claude-auto-chathub", policy)).toBe("claude-auto-chathub");
-    expect(applyDefaultRoute("gpt-6-sol", policy)).toBe("gpt-6-sol");
+  it("leaves an already-suffixed id and an unmapped model untouched", () => {
+    expect(applyDefaultRoute("claude-auto-chathub", p)).toBe("claude-auto-chathub");
+    expect(applyDefaultRoute("gpt-6-sol", p)).toBe("gpt-6-sol");
   });
 });
 
 describe("policyAllows", () => {
-  it("denies by full-route glob (transport-specific)", () => {
-    const p = parseModelPolicy({ M365_MODEL_DENY: "claude-opus-5.5-chathub-*" });
+  it("deny rule matches on decomposed axes (transport-specific)", () => {
+    const p = policy({ allowCredits: true, rules: [{ deny: { model: "claude-opus-5.5", transport: "chathub" } }] });
     expect(policyAllows("claude-opus-5.5-chathub-native-paid", p).allowed).toBe(false);
     expect(policyAllows("claude-opus-5.5-streamhub-native-paid", p).allowed).toBe(true);
   });
-  it("filters credit tier when allowCredits=0, but never metered", () => {
-    const p = parseModelPolicy({ M365_ALLOW_CREDITS: "0" });
+  it("deny by tier blocks all credit routes", () => {
+    const p = policy({ allowCredits: true, rules: [{ deny: { tier: "credit" } }] });
     expect(policyAllows("gpt-6.2-astra", p).allowed).toBe(false);
-    expect(policyAllows("claude-fable-streamhub-agentless-paid", p).allowed).toBe(false);
-    expect(policyAllows("claude-fable-chathub-agentless-included", p).allowed).toBe(true); // free on included
-    expect(policyAllows("claude-opus-5.5-chathub-agentless-paid", p).allowed).toBe(true); // metered, not credit
+    expect(policyAllows("claude-opus-4.8", p).allowed).toBe(true);
   });
-  it("allowMetered=0 blocks daily-budget routes", () => {
-    const p = parseModelPolicy({ M365_ALLOW_METERED: "0" });
+  it("allowCredits=false (default) filters credit but never metered", () => {
+    const p = parseModelPolicy({});
+    expect(policyAllows("gpt-6.2-astra", p).allowed).toBe(false);
+    expect(policyAllows("claude-fable-chathub-agentless-included", p).allowed).toBe(false);
+    expect(policyAllows("claude-opus-5.5-chathub-agentless-paid", p).allowed).toBe(true); // metered, kept
+    expect(policyAllows("claude-opus-4.8", p).allowed).toBe(true);
+  });
+  it("allowMetered=false blocks daily-budget routes", () => {
+    const p = policy({ allowMetered: false });
     expect(policyAllows("claude-opus-5.5-chathub-agentless-paid", p).allowed).toBe(false);
     expect(policyAllows("claude-opus-4.8", p).allowed).toBe(true);
   });
-  it("allowlist requires a match", () => {
-    const p = parseModelPolicy({ M365_MODEL_ALLOW: "gpt-6*" });
+  it("allow rules require a match", () => {
+    const p = policy({ allowCredits: true, rules: [{ allow: { model: "gpt-6*" } }] });
     expect(policyAllows("gpt-6-sol", p).allowed).toBe(true);
     expect(policyAllows("claude-opus-4.8", p).allowed).toBe(false);
+  });
+  it("deny wins over allow", () => {
+    const p = policy({ allowCredits: true, rules: [{ allow: { model: "gpt-6*" } }, { deny: { model: "gpt-6-think-deeper" } }] });
+    expect(policyAllows("gpt-6-sol", p).allowed).toBe(true);
+    expect(policyAllows("gpt-6-think-deeper", p).allowed).toBe(false);
   });
 });
 
 describe("filterCatalog", () => {
-  it("drops denied and credit-tier ids", () => {
-    const p = parseModelPolicy({ M365_ALLOW_CREDITS: "0", M365_MODEL_DENY: "*-think-deeper*" });
+  it("drops credit-tier and denied ids under the default policy", () => {
+    const p = policy({ rules: [{ deny: { model: "*-think-deeper" } }] });
     const ids = ["claude-opus-4.8", "gpt-6.2-astra", "gpt-6-think-deeper", "gpt-6-sol"];
     expect(filterCatalog(ids, p)).toEqual(["claude-opus-4.8", "gpt-6-sol"]);
   });

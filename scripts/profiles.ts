@@ -695,6 +695,15 @@ function startEnv(name: string, profile: ProfileConfig): Record<string, string> 
   // `.env` must not leak another profile's agent into an agent-less profile.
   if (!profile.env?.M365_AGENT_ID) delete env.M365_AGENT_ID;
 
+  // Credit-safety + policy invariants the managed path (buildManagedWorkerEnv)
+  // enforces, applied here too so a standalone `pnpm profiles start` isn't a
+  // weaker path: chat-only backends keep credit-charged cowork/code unreachable,
+  // throttle-avoidance stays on, and the per-profile model policy reaches the
+  // worker as the single M365_MODEL_POLICY JSON.
+  env.M365_BACKENDS = profile.env?.M365_BACKENDS ?? "chat";
+  if (env.M365_AVOID_THROTTLING === undefined) env.M365_AVOID_THROTTLING = "1";
+  if (profile.modelPolicy) env.M365_MODEL_POLICY = JSON.stringify(profile.modelPolicy);
+
   return env;
 }
 

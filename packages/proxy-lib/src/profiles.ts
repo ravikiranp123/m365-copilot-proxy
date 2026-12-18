@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { DefaultRoute, PolicyRule } from "@m365-copilot/core";
 
 /**
  * Account profiles: one M365 identity (credentials + MSAL cache + optional
@@ -35,21 +36,20 @@ export interface ProfileConfig {
   modelPolicy?: ModelPolicyConfig;
 }
 
-/** Per-profile model policy (ProfileConfig.modelPolicy). Allow/deny globs match
- *  the FULL route id (model + suffixes), so a rule can target a transport/scenario
- *  combo, e.g. deny `claude-opus-5.5-chathub-*`. */
+/** Per-profile model policy (ProfileConfig.modelPolicy), serialized verbatim to
+ *  the worker's M365_MODEL_POLICY JSON. Allow/deny rules match the decomposed
+ *  route axes { model (glob), transport, scenario, agent, tier }, so a rule can
+ *  target a transport/scenario combo — e.g. deny opus-5.5 on chathub — without
+ *  encoding the suffix grammar. Shape mirrors core ModelPolicy (all optional). */
 export interface ModelPolicyConfig {
-  /** Allow credit-billed routes (Astra, cowork/code, paid Fable). Default true. */
+  /** Allow credit-billed routes (Astra, Fable, cowork/code). Default FALSE (credit-safe). */
   allowCredits?: boolean;
-  /** Allow metered daily-budget routes (Opus 5.5, Sonnet 5.5, Sol paid). Default true. */
+  /** Allow metered daily-budget routes (Opus 5.5, Sonnet 5.5, Sol paid). Default TRUE. */
   allowMetered?: boolean;
-  /** Deny globs over the full route id, e.g. ["*-astra*", "claude-opus-5.5-chathub-*"]. */
-  deny?: string[];
-  /** Allow globs; when set, a route must match one. */
-  allow?: string[];
-  /** Per-model default route suffix for a bare id, e.g. {"claude-auto":"streamhub",
-   *  "claude-opus-5.5":"streamhub-agentless-paid"}. Requester's own suffixes win. */
-  routes?: Record<string, string>;
+  /** Ordered allow/deny rules. Deny wins; if any allow rule exists a route must match one. */
+  rules?: PolicyRule[];
+  /** Per-model default route for a bare id, e.g. {"claude-auto":{"transport":"streamhub","scenario":"paid"}}. */
+  routes?: Record<string, DefaultRoute>;
 }
 
 /** Per-profile observability knobs (ProfileConfig.observe). */

@@ -103,7 +103,9 @@ export function budgetConfig(env: Record<string, string | undefined> = process.e
     windowMin: 360,
     maxWindowMin: MAX_WINDOW_MIN,
     maxWaitMin: num(env.M365_BUDGET_MAX_WAIT_MIN, 15),
-    enabled: !!env.M365_AVOID_THROTTLING && env.M365_AVOID_THROTTLING !== "0",
+    // On by default (§71): throttle-avoidance is the safe posture. Off only when
+    // M365_AVOID_THROTTLING is explicitly "0".
+    enabled: env.M365_AVOID_THROTTLING !== "0",
     dirs: [
       ...(env.M365_ROLE === "worker" ? [] : [CONFIG_DIR]),
       ...(env.M365_LOG_FILE ? [resolve(CONFIG_DIR, env.M365_LOG_FILE)] : []),

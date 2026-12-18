@@ -183,9 +183,13 @@ export {
   applyDefaultRoute,
   policyAllows,
   filterCatalog,
+  DEFAULT_POLICY,
   type CostTier,
   type ModelPolicy,
   type PolicyDecision,
+  type PolicyRule,
+  type RouteSelector,
+  type DefaultRoute,
 } from "./model-policy.js";
 
 export {

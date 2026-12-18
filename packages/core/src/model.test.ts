@@ -65,15 +65,16 @@ describe("ModelSession.run's reconnect", () => {
     expect(wire.events).toEqual(["chat:tok1"]);
   });
 
-  it("waits with awaitTurnBudget by default (a no-op unless M365_AVOID_THROTTLING is set)", async () => {
+  it("waits with awaitTurnBudget by default (a no-op when M365_AVOID_THROTTLING=0)", async () => {
     const saved = process.env.M365_AVOID_THROTTLING;
-    delete process.env.M365_AVOID_THROTTLING;
+    process.env.M365_AVOID_THROTTLING = "0";
     try {
       wire.failures = 1;
       await session().run("hi", "claude-sonnet", undefined, false);
       expect(wire.events).toEqual(["chat:tok1", "chat:tok1"]);
     } finally {
       if (saved !== undefined) process.env.M365_AVOID_THROTTLING = saved;
+      else delete process.env.M365_AVOID_THROTTLING;
     }
   });
 });

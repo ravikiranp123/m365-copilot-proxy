@@ -1,4 +1,4 @@
-import { type ModelSessionOptions, enabledBackends, formatModelId, getAvailableModels, listModelEntries, runtimeCatalog, parseModelPolicy, filterCatalog } from "@m365-copilot/core";
+import { type ModelSessionOptions, enabledBackends, formatModelId, getAvailableModels, listModelEntries, runtimeCatalog, parseModelPolicy, policyAllows, filterCatalog } from "@m365-copilot/core";
 import { ChatCompletionRequest } from "./schemas.js";
 import { SessionPool, handleChatCompletion } from "./handler.js";
 import { ImageGenerationRequest, handleImageGeneration } from "./images.js";
@@ -218,18 +218,21 @@ export async function buildModelsPayload() {
   const created = Math.floor(Date.now() / 1000);
   const backends = enabledBackends();
   const catalog = backends.some((b) => b !== "chat") ? await runtimeCatalog() : null;
+  const policy = parseModelPolicy();
   return {
     object: "list" as const,
     data: [
       ...chatModelsPayload(created).data,
-      ...listModelEntries(backends, catalog).map((m) =>
-        modelEntry(formatModelId(m), m.window ?? CONTEXT_WINDOW_TOKENS, created, {
-          x_m365_backend: m.backend,
-          x_m365_model: m.base,
-          x_m365_uses_credits: m.credits,
-          ...(m.window ? { x_m365_measured_window: m.window } : {}),
-        }),
-      ),
+      ...listModelEntries(backends, catalog)
+        .filter((m) => policyAllows(formatModelId(m), policy).allowed)
+        .map((m) =>
+          modelEntry(formatModelId(m), m.window ?? CONTEXT_WINDOW_TOKENS, created, {
+            x_m365_backend: m.backend,
+            x_m365_model: m.base,
+            x_m365_uses_credits: m.credits,
+            ...(m.window ? { x_m365_measured_window: m.window } : {}),
+          }),
+        ),
     ],
   };
 }

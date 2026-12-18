@@ -117,8 +117,8 @@ describe("turn-budget", () => {
     expect(lines.at(-1)).toMatch(/^\[t\] turn budget: resumed after/);
   });
 
-  it("is off unless M365_AVOID_THROTTLING is set, and then never waits", async () => {
-    expect(budgetConfig({}).enabled).toBe(false);
+  it("is on by default, off only when M365_AVOID_THROTTLING=0, and then never waits", async () => {
+    expect(budgetConfig({}).enabled).toBe(true);
     expect(budgetConfig({ M365_AVOID_THROTTLING: "0" }).enabled).toBe(false);
     expect(budgetConfig({ M365_AVOID_THROTTLING: "1" }).enabled).toBe(true);
     const res = await waitForBudget({ cfg: { ...cfg, enabled: false }, sleep: () => { throw new Error("slept"); } });
