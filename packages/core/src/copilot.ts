@@ -604,6 +604,9 @@ export const INCLUDED_SCENARIO = DEFAULT_SCENARIO;
 /** The scenario/licenseType pair a `-included`/`-paid` suffix forces, bypassing
  *  M365_SCENARIO: an explicit request to be served under that entitlement. */
 export function forcedScenario(override: ScenarioOverride): ScenarioRouting {
+  // `officeweb` is StreamHub's own scenario (the new web client's), paired with
+  // Premium, distinct from the Chathub-era included/paid split (getStreamHubScenario).
+  if (override === "officeweb") return { scenario: "officeweb", licenseType: PAID_LICENSE_TYPE };
   const paid = override === "paid";
   return {
     scenario: paid ? PAID_SCENARIO : DEFAULT_SCENARIO,

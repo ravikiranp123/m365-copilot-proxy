@@ -185,8 +185,8 @@ export function listModelEntries(backends: readonly Backend[] = enabledBackends(
 export type TransportOverride = "chathub" | "streamhub";
 /** A per-request agent override from a `-native`/`-agentless` model-ID suffix. */
 export type AgentOverride = "native" | "agentless";
-/** A per-request scenario override from a `-included`/`-paid` model-ID suffix. */
-export type ScenarioOverride = "included" | "paid";
+/** A per-request scenario override from a `-included`/`-paid`/`-officeweb` model-ID suffix. */
+export type ScenarioOverride = "included" | "paid" | "officeweb";
 
 /** What a requested model ID resolves to. */
 export interface ModelRoute {
@@ -220,7 +220,7 @@ const SUFFIXED_ID = /^(.+?)\((chat|cowork|code)\)((?:_[a-z0-9.]+)*)$/i;
 
 const TRANSPORT_SUFFIX: Readonly<Record<string, TransportOverride>> = { chathub: "chathub", streamhub: "streamhub" };
 const AGENT_SUFFIX: Readonly<Record<string, AgentOverride>> = { native: "native", agentless: "agentless" };
-const SCENARIO_SUFFIX: Readonly<Record<string, ScenarioOverride>> = { included: "included", paid: "paid" };
+const SCENARIO_SUFFIX: Readonly<Record<string, ScenarioOverride>> = { included: "included", paid: "paid", officeweb: "officeweb" };
 
 /**
  * Strip trailing `-chathub`/`-streamhub` and `-native`/`-agentless` tokens off a
