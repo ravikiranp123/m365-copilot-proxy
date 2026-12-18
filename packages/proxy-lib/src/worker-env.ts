@@ -97,6 +97,13 @@ export function buildManagedWorkerEnv(
   env.M365_AVOID_THROTTLING ??= "1";
   env.M365_BACKENDS = "chat";
   env.M365_TRANSPORT ||= "streamhub";
+  // Opt-in observability (profile.observe) -> the worker's M365_* flags. Only
+  // this profile's worker restarts to pick these up; the active profile is
+  // untouched. Nested config keys aren't otherwise passed through to env.
+  if (profile.observe) {
+    if (profile.observe.accessLog !== undefined) env.M365_ACCESS_LOG = profile.observe.accessLog ? "1" : "0";
+    if (profile.observe.probeTransport && profile.observe.probeTransport !== "auto") env.M365_TRANSPORT = profile.observe.probeTransport;
+  }
   env.M365_BUDGET_LOGS = profile.env?.M365_BUDGET_LOGS ?? "";
   env.M365_LOG_FILE = profileDebugLogFile(name, profile);
   env.M365_FRAME_DIR = join(dir, "frames");

@@ -26,6 +26,20 @@ export interface ProfileConfig {
   /** Deprecated configuration metadata; never restricts execution or discovery. */
   models?: string[];
   notes?: string;
+  /** Opt-in observability for this profile's worker (OBSERVABILITY-PLAN.md).
+   *  Mapped to M365_* env in buildManagedWorkerEnv; enabling it restarts only
+   *  this profile, never the one you're actively using. */
+  observe?: ObserveConfig;
+}
+
+/** Per-profile observability knobs (ProfileConfig.observe). */
+export interface ObserveConfig {
+  /** Emit the per-turn `[access]` log line (M365_ACCESS_LOG). Unset defaults to
+   *  on under M365_DEBUG. */
+  accessLog?: boolean;
+  /** Pin this worker's transport for diagnosis without the global M365_TRANSPORT.
+   *  "auto" keeps the per-model default (getTransportForModel). */
+  probeTransport?: "auto" | "chathub" | "streamhub";
 }
 
 export type ProfileRoutingMode = "fixed" | "auto";

@@ -14,6 +14,7 @@ import {
   getTransportForModel,
   INCLUDED_SCENARIO,
   requestUsesAgent,
+  toolRequestUsesAgent,
   isPremiumOnlyModel,
   noteAgentRouteDead,
   noteAgentRouteAlive,
@@ -2259,6 +2260,65 @@ export async function handleChatCompletion(
   // Estimated token counts (usage.ts): the whole request as the model reads it,
   // and the reply.
   let promptTokens: number | undefined;
+  // The ID the client asked for (suffixes and all), unless a fallback model answered.
+  const responseModel = () => (model === route.model ? request.model : model);
+
+  type RouteInfo = {
+    requested_model: string;
+    served_model: string;
+    tone: string;
+    scenario: string | null;
+    included: boolean | null;
+    transport: string;
+    agent: "attached" | "none" | "dropped_streamhub" | "dead_fallback_agentless" | "n/a";
+    native_mcp: "used" | "unavailable" | "n/a";
+    content_origin: string | null;
+    turn_consumed: boolean;
+    budget: { key: string; remaining: number } | null;
+    model_possibly_overridden?: boolean;
+  };
+  // --- Route telemetry (OBSERVABILITY-PLAN.md §1/§3/§5) -------------------------
+  // buildRouteInfo(): the truthful per-turn facts the proxy already computes
+  // (model/tone/scenario/transport, agent disposition, native MCP, budget drawn),
+  // assembled once and fed to two sinks — the always-on `x_m365_route` block on
+  // `usage` and the `[access]` log line below. No new routing is computed here.
+  const buildRouteInfo = (info: { emptyReply?: boolean } = {}): RouteInfo => {
+    const transport = getTransportForModel(model);
+    const routing = chat ? getTurnRouting(model) : null;
+    // Agent disposition: what the declarative agent actually did this turn.
+    let agent: "attached" | "none" | "dropped_streamhub" | "dead_fallback_agentless" | "n/a";
+    if (!chat) agent = "n/a";
+    else if (useToolAgent) agent = transport === "streamhub" ? "dropped_streamhub" : "attached";
+    else if (hasTools && toolRequestUsesAgent(getToneForModel(model)))
+      agent = transport === "streamhub" ? "dropped_streamhub" : "dead_fallback_agentless";
+    else agent = "none";
+    const nativeMcp: "used" | "unavailable" | "n/a" =
+      !chat || sideChannel ? "n/a" : mcpAgentId && mcpBridge && !conv.managedUnavailable ? "used" : "unavailable";
+    const budgetKind = chat ? meteredBudgetOf(model) : null;
+    const left = budgetKind ? meteredAllowance(lastMetering, budgetKind) : null;
+    const budget = budgetKind && left?.daily !== undefined
+      ? { key: METERED_BUDGETS[budgetKind].daily, remaining: left.daily }
+      : null;
+    const route: RouteInfo = {
+      requested_model: request.model,
+      served_model: responseModel(),
+      tone,
+      scenario: routing?.scenario ?? null,
+      included: routing ? routing.scenario === INCLUDED_SCENARIO : null,
+      transport,
+      agent,
+      native_mcp: nativeMcp,
+      content_origin: lastContentOrigin ?? null,
+      turn_consumed: chat && transport !== "streamhub" && !info.emptyReply,
+      budget,
+    };
+    // A declarative-agent turn on a non-GPT-5 model can be silently demoted to
+    // GPT-5 on chathub — undetectable per-turn (plan check #2). Owner's call:
+    // flag the uncertainty rather than claim the requested model served.
+    if (agent === "attached" && !/gpt-5/i.test(model)) route.model_possibly_overridden = true;
+    return route;
+  };
+
   const usage = (reply: string) => {
     const tokens = reportsUsage()
       ? {
@@ -2266,10 +2326,35 @@ export async function handleChatCompletion(
         completion: estimateTokens(reply),
       }
       : undefined;
-    return buildUsage(lastThrottle, lastContentOrigin, lastMessageType, lastScores, lastTurnCount, lastMetering, tokens, requestCredits);
+    return {
+      ...buildUsage(lastThrottle, lastContentOrigin, lastMessageType, lastScores, lastTurnCount, lastMetering, tokens, requestCredits),
+      x_m365_route: buildRouteInfo({ emptyReply: reply.length === 0 }),
+    };
   };
-  // The ID the client asked for (suffixes and all), unless a fallback model answered.
-  const responseModel = () => (model === route.model ? request.model : model);
+
+  // The `[access]` line: the same facts, greppable, one per turn at settle.
+  // Gated by M365_ACCESS_LOG (default on under M365_DEBUG); the `observe`
+  // profile block can force it per-profile without restarting the active one.
+  const accessLogEnabled = () => {
+    const v = process.env.M365_ACCESS_LOG?.trim().toLowerCase();
+    if (v === "1" || v === "true" || v === "on") return true;
+    if (v === "0" || v === "false" || v === "off") return false;
+    return process.env.M365_DEBUG === "1";
+  };
+  let accessLogged = false;
+  const emitAccessLog = (outcome: { toolCalls: number; emptyReply: boolean }) => {
+    if (accessLogged || !accessLogEnabled()) return;
+    accessLogged = true;
+    const r = buildRouteInfo({ emptyReply: outcome.emptyReply });
+    const budget = r.budget ? `${r.budget.key}:${r.budget.remaining}` : "none";
+    log.info(
+      `[access] profile=${process.env.M365_PROFILE ?? "default"} model=${r.served_model} ` +
+      `requested=${r.requested_model} tone=${r.tone} scenario=${r.scenario} transport=${r.transport} ` +
+      `agent=${r.agent} native_mcp=${r.native_mcp} turn_consumed=${r.turn_consumed} budget=${budget} ` +
+      `content_origin=${r.content_origin} tool_calls=${outcome.toolCalls} cid=${session.conversationId} ` +
+      `elapsed_ms=${Date.now() - created * 1000}${r.model_possibly_overridden ? " model_possibly_overridden=true" : ""}`,
+    );
+  };
   const callsText = (calls: { function: { name: string; arguments: string } }[]) =>
     calls.map((c) => `${c.function.name} ${c.function.arguments}`).join("\n");
   let firstOutputObserved = false;
@@ -2281,6 +2366,7 @@ export async function handleChatCompletion(
 
   if (!body.stream) {
     const p = await produceTurn();
+    emitAccessLog({ toolCalls: p.kind === "tools" ? p.toolCalls.length : 0, emptyReply: p.kind === "text" ? p.text.length === 0 : false });
     if (p.kind === "error") return p.resp;
     const thought = reasoning ? { reasoning_content: reasoning } : {};
     if (p.kind === "tools") {
@@ -2414,6 +2500,7 @@ export async function handleChatCompletion(
       } catch {
         // client likely disconnected mid-emit — nothing more to do
       } finally {
+        emitAccessLog({ toolCalls: p.kind === "tools" ? p.toolCalls.length : 0, emptyReply: p.kind === "text" ? p.text.length === 0 : false });
         try { controller.enqueue(enc.encode("data: [DONE]\n\n")); controller.close(); } catch {}
       }
     },
