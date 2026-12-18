@@ -8735,13 +8735,22 @@ vs 5.5 — is visible), the transport, whether the agent attached or was dropped
 native MCP, and the budget drawn. The point of all of it is the five questions
 below: swap a model, do a real run, read back what actually happened.
 
-Rig: real runs go through pi with an isolated config dir (`scripts/pi-local.sh`;
-omp is oh-my-pi — pi with more bells and whistles, same harness), so the agent
-spends only the fenced daily budgets. Wire-level truth — the fields the proxy
-doesn't surface — comes from standalone raw-WS probes
+Rig: real runs go through **omp** (the default Orca agent, full tool suite —
+read, bash, edit, grep, lsp, task, web_search), launched manually against an
+isolated home dir and pointed at this worktree's own gateway on a non-default
+port. The owner drives one thread per model-combo and judges the work directly:
+how thorough, how deep, does it stop early, does it keep its tools. Each combo is
+a selectable model id (Option A suffixes, below). Wire-level truth the proxy
+doesn't surface still comes from standalone raw-WS probes
 (`scripts/_probe-chat.mjs::oneTurn`). Sequential, `M365_AVOID_THROTTLING=1
 M365_DEBUG=1`; stop on `TurnBudgetHold`/`PerUserThrottled`. Record n and service
 version.
+
+**Method note (why this section exists):** the §70/F144 findings this plan
+touches — "StreamHub always drops the declarative agent", "multi-turn native
+tools need chathub, full stop" — were NOT established cleanly, and are treated
+here as **unverified prior claims to re-test**, not facts. Nothing below assumes
+them; `streamhub + native` is a live cell like any other.
 
 ### H71a — the route block names the model that actually served 🔴
 Each model in the list is a label; what serves it depends on tone, scenario and
@@ -8758,14 +8767,18 @@ case `model_possibly_overridden` is the honest ceiling (decision A).
 
 ### H71b — each model behaves differently across transport and native-agent 🔴
 One label behaves differently per transport and per whether the native agent is
-attached, and the only way to know is to run it. The matrix is each model
-(Fable, and the rest) × {chathub, streamhub} × {native agent, agent-less} — one
-combination per item. **Probe:** a real pi task for each cell, reading `[access]`
-per turn: does it finish, stop early, struggle with or drop tool calls, fall
-back? **Prediction:** chathub + native agent keeps tools across turns; streamhub
-drops them on turn ≥ 1 (H71e); the tone-sensitive models risk the GPT-5 demotion
-on chathub (H71a). **Falsified** per cell where the observed behaviour
-contradicts what the route block claims.
+attached, and the only way to know is to run it. The full matrix is each model
+(Fable, and the rest) × {chathub, streamhub} × {native agent, agent-less} — **all
+four cells per model**, `streamhub + native` included. Prior work (F144) claimed
+StreamHub drops the agent, so that cell would collapse into agent-less; that
+claim is unverified and this matrix tests it rather than assuming it. **Probe:** a
+real omp thread per cell, the owner reading each turn's work and the `[access]`
+line: does it finish, stop early, struggle with or drop tool calls, fall back,
+get demoted? **Prediction (to be checked, not assumed):** chathub + native keeps
+tools across turns; whether streamhub keeps or drops the agent and its tools is
+exactly what H71e re-tests; tone-sensitive models may hit the GPT-5 demotion on
+chathub (H71a). **Falsified** per cell where the observed behaviour contradicts
+what the route block claims.
 
 ### H71c — an in-band ask keeps a budgeted premium model on turn 0, free 🔴
 The premium models (Opus 5.5, Sonnet 5.5, GPT-6.x Sol) spend one priority-access
@@ -8788,10 +8801,12 @@ still thinks it's turn 0. **Falsified** if tools drop even without a turn
 increment — meaning the loss is tied to something other than the turn counter,
 and H71d is dead on arrival.
 
-### H71e — models really do lose native tools on streamhub turn 2 🔴 (re-verify)
-§70 showed `sentinelMcpDevAgent` loses `api_tool_call_tool` on streamhub turn ≥ 1,
-but that was one agent; #5 is to confirm it holds per model before we build H71d
-on top of it. **Probe:** `scripts/da-app/streamhub-multiturn-probe.mjs` across the
+### H71e — do models actually lose native tools on streamhub turn 2? 🔴 (re-verify from scratch)
+§70 *claimed* `sentinelMcpDevAgent` loses `api_tool_call_tool` on streamhub
+turn ≥ 1, and F144 that StreamHub drops the agent outright — but neither was
+established cleanly, so this re-tests the base fact per model before anything is
+built on it. The agent may well survive on StreamHub; that's an open question
+here, not a settled no. **Probe:** `scripts/da-app/streamhub-multiturn-probe.mjs` across the
 model matrix — a tool call on turn 0, another on turn 1, reading `mcpMethods` both
 turns. **Prediction:** turn 0 lists the tools, turn 1 comes back empty and the
 model says the tool is unavailable, reproducing §70. **Falsified** for any model
