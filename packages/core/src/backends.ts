@@ -176,6 +176,11 @@ export function listModelEntries(backends: readonly Backend[] = enabledBackends(
   return out;
 }
 
+/** A per-request transport override from a `-chathub`/`-streamhub` model-ID suffix. */
+export type TransportOverride = "chathub" | "streamhub";
+/** A per-request agent override from a `-native`/`-agentless` model-ID suffix. */
+export type AgentOverride = "native" | "agentless";
+
 /** What a requested model ID resolves to. */
 export interface ModelRoute {
   /** The ID the request named; responses echo it. */
@@ -190,12 +195,42 @@ export interface ModelRoute {
   model: string;
   /** The agent runtime's model ID (`cowork` and `code`). */
   runtimeModel?: string;
+  /** Chat only: force the transport for this request. A `-chathub`/`-streamhub`
+   *  model-ID suffix wins over M365_TRANSPORT and STREAMHUB_MODELS. */
+  transportOverride?: TransportOverride;
+  /** Chat only: force the native agent on (`native`) or off (`agentless`), from
+   *  a `-native`/`-agentless` model-ID suffix. */
+  agentOverride?: AgentOverride;
   /** Set when the request can't be served: the backend isn't enabled. */
   error?: string;
 }
 
 // `<base>(<backend>)` and any `_<tag>` suffixes after it.
 const SUFFIXED_ID = /^(.+?)\((chat|cowork|code)\)((?:_[a-z0-9.]+)*)$/i;
+
+const TRANSPORT_SUFFIX: Readonly<Record<string, TransportOverride>> = { chathub: "chathub", streamhub: "streamhub" };
+const AGENT_SUFFIX: Readonly<Record<string, AgentOverride>> = { native: "native", agentless: "agentless" };
+
+/**
+ * Strip trailing `-chathub`/`-streamhub` and `-native`/`-agentless` tokens off a
+ * Chat model ID, in any order, collecting the overrides they name. No real model
+ * base ends in one of these words (they end in a version like `-5.5` or a word
+ * like `-sol`), so the strip is unambiguous; each kind is read at most once.
+ */
+export function parseRouteSuffixes(base: string): { base: string; transportOverride?: TransportOverride; agentOverride?: AgentOverride } {
+  let rest = base.trim();
+  let transportOverride: TransportOverride | undefined;
+  let agentOverride: AgentOverride | undefined;
+  for (;;) {
+    const m = /^(.*)-([a-z]+)$/i.exec(rest);
+    if (!m) break;
+    const tok = m[2].toLowerCase();
+    if (!transportOverride && TRANSPORT_SUFFIX[tok]) { transportOverride = TRANSPORT_SUFFIX[tok]; rest = m[1]; continue; }
+    if (!agentOverride && AGENT_SUFFIX[tok]) { agentOverride = AGENT_SUFFIX[tok]; rest = m[1]; continue; }
+    break;
+  }
+  return { base: rest, transportOverride, agentOverride };
+}
 
 /** Route a requested model ID to its backend (see the notes at the top of this file). */
 export function resolveModelRoute(requested: string): ModelRoute {
@@ -204,20 +239,24 @@ export function resolveModelRoute(requested: string): ModelRoute {
   if (!m) {
     const fallback = defaultBackend();
     if (fallback !== "chat" && runtimeEntry(id)) return runtimeRoute(requested, fallback, id);
-    return { requested, backend: "chat", model: id };
+    const { base, transportOverride, agentOverride } = parseRouteSuffixes(id);
+    return { requested, backend: "chat", model: base, transportOverride, agentOverride };
   }
   const backend = m[2].toLowerCase() as Backend;
-  const base = m[1].trim();
-  if (backend === "chat") return { requested, backend, model: base };
+  const rawBase = m[1].trim();
+  if (backend === "chat") {
+    const { base, transportOverride, agentOverride } = parseRouteSuffixes(rawBase);
+    return { requested, backend, model: base, transportOverride, agentOverride };
+  }
   if (!enabledBackends().includes(backend)) {
     return {
       requested,
       backend,
-      model: base,
+      model: rawBase,
       error: `The ${backend} backend isn't enabled, so ${requested} can't be served: its turns spend Copilot credits. Add it to M365_BACKENDS (now "${enabledBackends().join(",")}").`,
     };
   }
-  return runtimeRoute(requested, backend, base);
+  return runtimeRoute(requested, backend, rawBase);
 }
 
 function runtimeRoute(requested: string, backend: Backend, base: string): ModelRoute {

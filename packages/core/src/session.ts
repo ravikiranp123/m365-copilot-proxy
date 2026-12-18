@@ -455,6 +455,9 @@ export interface ChatTurnOptions {
   onReasoning?: (delta: string) => void;
   /** Run this turn once without reconnecting if the initial dispatch fails. */
   managed?: boolean;
+  /** Force this turn's transport, from a `-chathub`/`-streamhub` model-ID suffix;
+   *  wins over M365_TRANSPORT and STREAMHUB_MODELS (getTurnRouting). */
+  transportOverride?: "chathub" | "streamhub";
 }
 
 export class IncompleteUpstreamTurnError extends Error {
@@ -635,7 +638,7 @@ export class CopilotSession {
     // the paid one only.
     // See getScenarioForModel / docs §5.
     const tone = getToneForModel(model);
-    const { transport, scenario, licenseType } = getTurnRouting(model);
+    const { transport, scenario, licenseType } = getTurnRouting(model, turn.transportOverride);
     const streamHub = transport === "streamhub";
     const agentId = streamHub && !this.allowAgentOnStreamHub ? undefined : this.agentId;
     const nativeMcp = !!agentId && this.allowAgentOnStreamHub;

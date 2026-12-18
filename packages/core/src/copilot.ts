@@ -562,7 +562,8 @@ export const STREAMHUB_MODELS: ReadonlySet<string> = new Set([
 ]);
 
 /** The transport this model's turns travel on: StreamHub for STREAMHUB_MODELS, else getTransport. */
-export function getTransportForModel(model: string): Transport {
+export function getTransportForModel(model: string, override?: Transport): Transport {
+  if (override) return override;
   return STREAMHUB_MODELS.has(model) ? "streamhub" : getTransport();
 }
 
@@ -606,7 +607,11 @@ export const INCLUDED_SCENARIO = DEFAULT_SCENARIO;
  * Chathub. A model in STREAMHUB_MODELS goes over StreamHub under its own pair,
  * whatever the variable says. The session logs it as its "Routing:" line.
  */
-export function getTurnRouting(model: string): ScenarioRouting & { transport: Transport } {
+export function getTurnRouting(model: string, override?: Transport): ScenarioRouting & { transport: Transport } {
+  // An explicit per-request override (a `-chathub`/`-streamhub` model-ID suffix)
+  // wins over M365_TRANSPORT and STREAMHUB_MODELS. StreamHub takes the new web
+  // client's scenario pair, as the env-streamhub path does; Chathub the model's own.
+  if (override) return { transport: override, ...(override === "streamhub" ? getStreamHubScenario() : getScenarioForModel(model)) };
   if (STREAMHUB_MODELS.has(model)) return { transport: "streamhub", ...getScenarioForModel(model) };
   const transport = getTransport();
   return { transport, ...(transport === "streamhub" ? getStreamHubScenario() : getScenarioForModel(model)) };

@@ -167,10 +167,31 @@ function modelEntry(id: string, window: number, created: number, extra: Record<s
   };
 }
 
+// Experiment harness (docs/hypotheses.md §71): with M365_LIST_ROUTE_VARIANTS=1 the
+// catalog also advertises explicit transport/agent combos as selectable model IDs,
+// so a harness (omp) can pick e.g. `claude-opus-5.5-streamhub-native` and the proxy
+// parses the suffixes (core resolveModelRoute). Off by default so normal catalogs
+// stay clean. The base set is the newer models worth comparing.
+const ROUTE_VARIANT_BASES = [
+  "claude-opus-4.8", "claude-opus-5.5", "claude-sonnet-5.5", "claude-sonnet-5",
+  "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6-think-deeper",
+  "claude-fable", "claude-auto",
+];
+const ROUTE_VARIANT_SUFFIXES = ["chathub-native", "chathub-agentless", "streamhub-native", "streamhub-agentless"];
+
+/** The suffixed combo IDs to advertise under M365_LIST_ROUTE_VARIANTS=1; empty otherwise. */
+export function routeVariantIds(): string[] {
+  if (process.env.M365_LIST_ROUTE_VARIANTS !== "1") return [];
+  return ROUTE_VARIANT_BASES.flatMap((b) => ROUTE_VARIANT_SUFFIXES.map((s) => `${b}-${s}`));
+}
+
 function chatModelsPayload(created: number) {
   return {
     object: "list" as const,
-    data: getAvailableModels().map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created)),
+    data: [
+      ...getAvailableModels().map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created)),
+      ...routeVariantIds().map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created, { x_m365_route_variant: true })),
+    ],
   };
 }
 

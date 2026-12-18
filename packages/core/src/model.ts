@@ -49,6 +49,8 @@ export interface TurnOptions {
   agentIdOverride?: string;
   /** Allow sending `agentId` over StreamHub (for RemoteMCPServer declarative agents, §69 F191). */
   allowAgentOnStreamHub?: boolean;
+  /** Force this turn's Chat transport, from a `-chathub`/`-streamhub` model-ID suffix. */
+  transportOverride?: "chathub" | "streamhub";
 }
 
 /**
@@ -229,7 +231,7 @@ export class ModelSession implements TurnSession {
     // the tool-calling agent path — image optionsSets are agent-less, and we don't
     // want the image tool competing with fenced tool-call emission. Opt out with
     // M365_NO_IMAGE_GEN for a pure-text agent-less turn.
-    const turnOpts = { generateImages: !agentForTurn && !process.env.M365_NO_IMAGE_GEN, images: annotations, onReasoning: turn.onReasoning, managed: turn.managed };
+    const turnOpts = { generateImages: !agentForTurn && !process.env.M365_NO_IMAGE_GEN, images: annotations, onReasoning: turn.onReasoning, managed: turn.managed, transportOverride: turn.transportOverride };
 
     try {
       return await this.copilotSession.chat(token, text, model, signal, turnOpts);

@@ -29,9 +29,51 @@ import {
   toneUsesToolAgent,
   toolRequestUsesAgent,
 } from "./copilot.js";
+import { resolveModelRoute, parseRouteSuffixes } from "./backends.js";
 
 const INCLUDED = { scenario: "OfficeWebIncludedCopilot", licenseType: "Starter" };
 const PAID = { scenario: "OfficeWebPaidCopilot", licenseType: "Premium" };
+
+describe("model-ID route suffixes (§71 Option A)", () => {
+  afterEach(() => {
+    delete process.env.M365_TRANSPORT;
+  });
+
+  it("parses transport and agent suffixes off a chat model id, in any order", () => {
+    expect(parseRouteSuffixes("claude-opus-5.5")).toEqual({ base: "claude-opus-5.5" });
+    expect(parseRouteSuffixes("claude-opus-5.5-streamhub-native")).toEqual({ base: "claude-opus-5.5", transportOverride: "streamhub", agentOverride: "native" });
+    expect(parseRouteSuffixes("claude-opus-5.5-native-streamhub")).toEqual({ base: "claude-opus-5.5", transportOverride: "streamhub", agentOverride: "native" });
+    expect(parseRouteSuffixes("gpt-6.1-sol-chathub-agentless")).toEqual({ base: "gpt-6.1-sol", transportOverride: "chathub", agentOverride: "agentless" });
+  });
+
+  it("does not mistake a real model base ending in a word for a suffix", () => {
+    expect(parseRouteSuffixes("gpt-6-sol")).toEqual({ base: "gpt-6-sol" });
+    expect(parseRouteSuffixes("claude-sonnet")).toEqual({ base: "claude-sonnet" });
+    expect(parseRouteSuffixes("claude-auto")).toEqual({ base: "claude-auto" });
+  });
+
+  it("resolveModelRoute strips suffixes to the base model and records the overrides", () => {
+    expect(resolveModelRoute("claude-opus-5.5-streamhub-native")).toMatchObject({
+      requested: "claude-opus-5.5-streamhub-native",
+      backend: "chat",
+      model: "claude-opus-5.5",
+      transportOverride: "streamhub",
+      agentOverride: "native",
+    });
+    const plain = resolveModelRoute("claude-opus-5.5");
+    expect(plain).toMatchObject({ backend: "chat", model: "claude-opus-5.5" });
+    expect(plain.transportOverride).toBeUndefined();
+    expect(plain.agentOverride).toBeUndefined();
+  });
+
+  it("getTurnRouting / getTransportForModel honour a transport override over env and STREAMHUB_MODELS", () => {
+    process.env.M365_TRANSPORT = "streamhub";
+    expect(getTurnRouting("claude-opus", "chathub")).toEqual({ transport: "chathub", ...PAID });
+    expect(getTransportForModel("claude-opus", "chathub")).toBe("chathub");
+    expect(getTransportForModel("claude-auto", "chathub")).toBe("chathub");
+    expect(getTurnRouting("claude-opus", "streamhub")).toEqual({ transport: "streamhub", scenario: "officeweb", licenseType: "Premium" });
+  });
+});
 
 describe("Sonnet routing — one tone, two models", () => {
   // `Claude_Sonnet` is Sonnet 4.6 on the included scenario and Sonnet 5.5 on

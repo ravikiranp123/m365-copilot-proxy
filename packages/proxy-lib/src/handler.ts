@@ -878,12 +878,15 @@ export async function handleChatCompletion(
   conv.chain = null;
   const hasTools = !sideChannel && body.tools && body.tools.length > 0 && body.tool_choice !== "none";
   const requestedModel = route.model;
-  const turnOptions = { reasoningEffort: body.reasoning_effort };
+  // transportOverride carries a `-chathub`/`-streamhub` model-ID suffix down to
+  // getTurnRouting on every session.run in this request (spread into each call).
+  const turnOptions = { reasoningEffort: body.reasoning_effort, transportOverride: route.transportOverride };
 
   // Managed threads retain their gateway-owned upstream identity while using native tools.
   const mcpAgentId = chat && !sideChannel ? nativeMcpAgentId() : undefined;
   const mcpBridge = opts.mcpBridge;
-  if (mcpAgentId && mcpBridge) {
+  // `-agentless` suffix opts this request out of the native MCP declarative agent.
+  if (mcpAgentId && mcpBridge && route.agentOverride !== "agentless") {
     const finishNativeMcpEvent = (ev: Exclude<Awaited<ReturnType<McpToolBridge["awaitNextEvent"]>>, { kind: "error" }>) => {
       conv.sentMessageCount = body.messages.length;
       conv.servedModel = requestedModel;
@@ -957,10 +960,13 @@ export async function handleChatCompletion(
         session.newConversation();
         conv.sentMessageCount = 0;
         conv.lastReply = null;
-      } else if (!managed && session.turnCount > 0 && getTransportForModel(requestedModel) === "streamhub") {
-        // StreamHub drops RemoteMCPServer tool binding on turn >= 1 (docs/native-mcp-tool-loss.md),
-        // so on StreamHub each new user turn starts a fresh turn=0 thread with full history.
-        log.info("Native MCP StreamHub follow-up: opening fresh turn=0 conversation with full history");
+      } else if (!managed && session.turnCount > 0 && streamHubMcpReset() && getTransportForModel(requestedModel, route.transportOverride) === "streamhub") {
+        // The §70/F144 workaround: StreamHub was believed to drop RemoteMCPServer
+        // tool binding on turn >= 1, so each follow-up restarted a fresh turn=0
+        // thread. That belief is under re-test (docs/hypotheses.md §71 H71e) and the
+        // reset makes the turn-2 behaviour unobservable, so it is OFF by default now
+        // and only runs under M365_STREAMHUB_MCP_RESET=1.
+        log.info("Native MCP StreamHub follow-up: opening fresh turn=0 conversation with full history (M365_STREAMHUB_MCP_RESET=1)");
         session.newConversation();
         conv.sentMessageCount = 0;
         conv.lastReply = null;
@@ -1059,6 +1065,10 @@ export async function handleChatCompletion(
   // agent-less GPT models need (not the `<system>`-tagged baseline).
   let framingVariant = currentFramingVariant(defaultFramingForModel(model) ?? (chat ? undefined : "relay_batch"));
   let useToolAgent = chat && requestUsesAgent(model, !!hasTools);
+  // A `-native`/`-agentless` model-ID suffix forces the fenced tool agent on or
+  // off for this request; the native MCP path (above) is gated by agentOverride too.
+  if (chat && route.agentOverride === "agentless") useToolAgent = false;
+  else if (chat && route.agentOverride === "native") useToolAgent = !!hasTools;
 
   // A turn too long for M365 to keep goes up in parts (replay.ts): these are
   // sent ahead of `text`, which carries the request.
@@ -1814,7 +1824,7 @@ export async function handleChatCompletion(
       // the empties counted as the thread-rate throttle (degradation backoff).
       // Agent-less turns only: an agent's empty reply keeps the deleted-agent
       // recovery below. Not counted toward the backoff: it isn't a throttle.
-      const routing = chat ? getTurnRouting(model) : null;
+      const routing = chat ? getTurnRouting(model, route.transportOverride) : null;
       if (routing && !useToolAgent && routing.scenario !== INCLUDED_SCENARIO && progressOnlyTurn(copilotStream)) {
         log.info(`${model} got no answer under ${routing.scenario} (${routing.transport}): a progress message and nothing else — 502, no retry (#150)`);
         return { error: scenarioNotServedResponse(model, routing) };
@@ -2283,8 +2293,8 @@ export async function handleChatCompletion(
   // assembled once and fed to two sinks — the always-on `x_m365_route` block on
   // `usage` and the `[access]` log line below. No new routing is computed here.
   const buildRouteInfo = (info: { emptyReply?: boolean } = {}): RouteInfo => {
-    const transport = getTransportForModel(model);
-    const routing = chat ? getTurnRouting(model) : null;
+    const transport = getTransportForModel(model, route.transportOverride);
+    const routing = chat ? getTurnRouting(model, route.transportOverride) : null;
     // Agent disposition: what the declarative agent actually did this turn.
     let agent: "attached" | "none" | "dropped_streamhub" | "dead_fallback_agentless" | "n/a";
     if (!chat) agent = "n/a";
@@ -2299,7 +2309,7 @@ export async function handleChatCompletion(
     const budget = budgetKind && left?.daily !== undefined
       ? { key: METERED_BUDGETS[budgetKind].daily, remaining: left.daily }
       : null;
-    const route: RouteInfo = {
+    const routeInfo: RouteInfo = {
       requested_model: request.model,
       served_model: responseModel(),
       tone,
@@ -2315,8 +2325,8 @@ export async function handleChatCompletion(
     // A declarative-agent turn on a non-GPT-5 model can be silently demoted to
     // GPT-5 on chathub — undetectable per-turn (plan check #2). Owner's call:
     // flag the uncertainty rather than claim the requested model served.
-    if (agent === "attached" && !/gpt-5/i.test(model)) route.model_possibly_overridden = true;
-    return route;
+    if (agent === "attached" && !/gpt-5/i.test(model)) routeInfo.model_possibly_overridden = true;
+    return routeInfo;
   };
 
   const usage = (reply: string) => {
@@ -2572,6 +2582,15 @@ function buildUsage(
 }
 
 // --- Helpers ---
+
+/** Whether a StreamHub native-MCP follow-up restarts at turn 0 (the §70/F144
+ *  workaround). OFF by default: §71 H71e re-tests whether StreamHub actually
+ *  loses native tools on turn >= 1, and the reset would mask it. Set
+ *  M365_STREAMHUB_MCP_RESET=1 to restore the old behaviour. */
+function streamHubMcpReset(): boolean {
+  const v = process.env.M365_STREAMHUB_MCP_RESET?.trim().toLowerCase();
+  return v === "1" || v === "true" || v === "on";
+}
 
 function managedThreadErrorResponse(code: ManagedThreadSessionError["code"]): Response {
   const status = code === "managed_thread_identity_conflict" ? 409 : 503;
