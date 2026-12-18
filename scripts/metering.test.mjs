@@ -154,7 +154,7 @@ describe("profile usage", () => {
       { TotalTurnUsageDaily: 0 }, { value: "OutOfCredits", errorCode: "TotalTurnDailyQuotaExhausted" },
     ));
     expect(usage).toMatchObject({
-      scenario: "NON-PREMIUM", totalTurnDaily: 0, serviceVersion: "1.2.3",
+      tier: "NON-PREMIUM", totalTurnDaily: 0, serviceVersion: "1.2.3",
       metering: { TotalTurnUsageDaily: 0 }, failure: "OutOfCredits, TotalTurnDailyQuotaExhausted",
     });
     const text = meteringScript.formatProfileUsage("work", usage, now);
@@ -165,7 +165,7 @@ describe("profile usage", () => {
 
   it("reports premium budgets, missing allowances, and the next UTC resets", () => {
     const usage = meteringScript.usageSnapshot("user@example.com", turnWith({ [opus.daily]: 12 }));
-    expect(usage).toMatchObject({ scenario: "PREMIUM", totalTurnDaily: null, failure: null });
+    expect(usage).toMatchObject({ tier: "PREMIUM", totalTurnDaily: null, failure: null });
     const text = meteringScript.formatProfileUsage("work", usage, now);
     expect(text).toContain("work: user@example.com (PREMIUM)");
     expect(text).toMatch(/^\s*Opus\s+12\s+-\s+/m);
@@ -177,7 +177,7 @@ describe("profile usage", () => {
 
   it("does not infer premium status or print budgets when the turn has no map", () => {
     const usage = meteringScript.usageSnapshot("user@example.com", turnWith({}));
-    expect(usage).toMatchObject({ scenario: null, metering: null, totalTurnDaily: null });
+    expect(usage).toMatchObject({ tier: null, metering: null, totalTurnDaily: null });
     expect(meteringScript.formatProfileUsage("work", usage, now)).toBe(
       "work: user@example.com — The turn carried no metering map",
     );

@@ -37,7 +37,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv, stripVTControlCharacters } from "node:util";
 import YAML from "yaml";
-import type { UsageSnapshot } from "./metering.mjs";
+import type { UsageSnapshot } from "./metering-types.js";
 
 import {
   DEFAULT_PROFILES_FILE,

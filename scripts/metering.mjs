@@ -150,15 +150,7 @@ export function failureOf(turn) {
   return message ? `${what}: ${message}` : what;
 }
 
-/**
- * @typedef {object} UsageSnapshot
- * @property {string | null} account
- * @property {"PREMIUM" | "NON-PREMIUM" | null} scenario
- * @property {Record<string, number | string> | null} metering
- * @property {number | null} totalTurnDaily
- * @property {string | null} serviceVersion
- * @property {string | null} failure
- */
+/** @typedef {import("./metering-types.js").UsageSnapshot} UsageSnapshot */
 
 /** JSON-safe snapshot of the account's allowances, including any failed turn result.
  * @returns {UsageSnapshot}
@@ -171,7 +163,7 @@ export function usageSnapshot(account, turn) {
   // (`TotalTurnUsageDaily` in `throttling.metering`)"; "A premium account reports none."
   return {
     account: account ?? null,
-    scenario: metering ? (metering.has(TOTAL_TURN_DAILY) ? "NON-PREMIUM" : "PREMIUM") : null,
+    tier: metering ? (metering.has(TOTAL_TURN_DAILY) ? "NON-PREMIUM" : "PREMIUM") : null,
     metering: metering ? Object.fromEntries(metering) : null,
     totalTurnDaily: metering?.has(TOTAL_TURN_DAILY) ? parseMetering(raw)?.[TOTAL_TURN_DAILY] ?? null : null,
     serviceVersion: turn.serviceVersion ?? null,
@@ -184,7 +176,7 @@ export function usageSnapshot(account, turn) {
  * @param {UsageSnapshot} usage
  */
 export function formatProfileUsage(name, usage, now = new Date()) {
-  const { account, scenario, metering, totalTurnDaily, serviceVersion, failure } = usage;
+  const { account, tier, metering, totalTurnDaily, serviceVersion, failure } = usage;
   const identity = account ? `${name}: ${account}` : name;
   if (!metering) return `${identity} — ${failure ? `Turn failed: ${failure}` : "The turn carried no metering map"}`;
 
@@ -196,14 +188,14 @@ export function formatProfileUsage(name, usage, now = new Date()) {
     return chatModels.some(({ base }) => base === id) ? `${label} (${id})` : label;
   });
   return [
-    `${identity} (${scenario})`,
+    `${identity} (${tier})`,
     ...(serviceVersion ? [`  Chathub service version: ${serviceVersion}`] : []),
     ...(failure ? [`  Turn failed: ${failure}`] : []),
     ...formatBudgetTable(budgetRows(new Map(Object.entries(metering)))).split("\n").map((line) => `  ${line}`),
     `  Daily reset (UTC): ${nextUtcMidnight(now).toISOString()}`,
     `  Weekly reset (UTC): ${nextUtcMonday(now).toISOString()}`,
     `  Models with tracked priority-access budgets (Chat catalog): ${meteredModels.join(", ")}`,
-    `  Account-wide daily turns remaining: ${scenario === "PREMIUM" ? "n/a (premium)" : totalTurnDaily ?? "-"}`,
+    `  Account-wide daily turns remaining: ${tier === "PREMIUM" ? "n/a (premium)" : totalTurnDaily ?? "-"}`,
   ].join("\n");
 }
 
