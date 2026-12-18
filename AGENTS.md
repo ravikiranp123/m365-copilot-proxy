@@ -17,6 +17,16 @@ of truth; keep it in sync if you change protocol behaviour.
 tool-call compliance experiments, the search for token/context-window data, the
 "how do we improve this proxy" backlog. Update it whenever an experiment lands.
 
+**Writing to the notebook — match its voice.** It reads as a lab log, not a spec:
+narrative prose in the first-person plural ("we tried…", "turned out to be"), each
+entry telling the story symptom → what we tried → what the wire showed → what it
+means. State **n** (sample size) and the **account/service version** a reading was
+taken on, and a **falsification criterion** for anything still open. Use the status
+glyphs (🟢 confirmed · 🟡 partial · 🔴 untested · ⚫ disproved) and the
+**Hypothesis / Prediction / Falsified / Probe** shape for open items. Keep facts in
+the prose, not in dense nested bullet dumps; cite the code anchor or capture id that
+backs a claim. Never assert as settled something only seen once — say "n=1".
+
 [`docs/prompt-engineering.md`](docs/prompt-engineering.md) is the distilled
 reference for **prompting the Copilot model into tool-calling** — the load-bearing
 levers, the confirmed dead-ends, and the A/B scoreboard. Read it before tinkering
