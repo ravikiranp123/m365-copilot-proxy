@@ -8880,3 +8880,31 @@ the account it was taken on. This is the core reason the prior notebook, written
 largely on one or two accounts, is treated here as unverified. The route
 telemetry (`x_m365_route` / `[access]`) plus the per-request suffixes are what
 make this account-by-account sweep tractable.
+
+### F71.3 — Full Fable matrix (all transport×agent×scenario, two accounts) (`2026-12-18`) 🟢
+Swept every Fable cell on both accounts via the suffixes, reading
+`x_m365_route` per cell.
+
+**Identity is set by scenario×account; transport and agent change nothing.**
+Across all 8 free (non-paid) cells on each account — both transports, native and
+agent-less — the self-ID and backend were identical within an account:
+- **t10011:** every included/default cell → `content_origin=DeepLeo`, **GPT-5 chat model** (Aug-2025 cutoff). `-paid` → `content_origin=MaestroGrain`, **OutOfCredits** (real Fable backend, no credits on this account).
+- **h2564:** every cell → `DeepLeo`. Scenario picks the GPT *version*: included → GPT-5 (Aug-2025); paid / streamhub-default (`officeweb`) → **GPT-5.6** (Dec-2025). **Never** MaestroGrain — paid Fable does not reach the credit backend on h2564 at all.
+
+So `-native`/`-agentless` and `-chathub`/`-streamhub` are **irrelevant to Fable's
+identity**; only **scenario × account** move it. Real Fable (MaestroGrain) is
+reachable only on t10011's paid scenario, and only a credited account could make
+it answer (H71f.1, still open).
+
+**Behaviour bug found — over-broad priority-access exhaustion cache.** A single
+`-paid` cell returning `OutOfCredits` makes the proxy cache exhaustion under the
+model key `claude-fable` (not scoped to the paid scenario), so **every**
+subsequent Fable request — including the free included/default cells that need no
+credits — is 429'd "priority access used up" without contacting M365, until the
+worker restarts or midnight UTC. Reproduced twice: the free cells serve until the
+first paid cell, then all following cells (free included ones too) are falsely
+refused. The exhaustion key should be scoped to the metered budget / paid
+scenario, not the bare model id, so an unmetered included route stays reachable.
+(`notePriorityAccessExhausted(budget ?? model, ...)` in handler.ts falls back to
+the model id when `meteredBudgetOf` is null — which it is for the credit-billed
+Fable, since Fable isn't in METERED_BUDGETS.)
