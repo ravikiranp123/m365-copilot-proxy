@@ -9,6 +9,7 @@ Trust content_origin over self-id. "MISSED"=not run; "THROTTLED (retry)"=blocked
 - **native**: no demotion; same self-id + DeepLeo as agentless. (x_m365_route.agent reads 'none' on native — MCP-bridge path doesn't fill it; agent-attach mechanism needs a cleaner probe.)
 - **officeweb**: behaves like paid for identity — claude-opus-4.8 under officeweb serves **Opus 5.5**, not 4.8. Not a distinct identity.
 - **transport & agent do not change identity**; only scenario × account do.
+- **BUDGET SPEND IS TRANSPORT-DEPENDENT (F71.4, verified n=1 each):** for metered Claude (Opus 5.5, Sonnet 5.5) under `paid`, **chathub charges a daily unit** (`turn_consumed=true`, ClaudeOpusQueryDaily 16→15→14 across the two chathub cells) while **streamhub serves the same real model for free** (`turn_consumed=false`, no budget key). So `budget−1` tags belong ONLY on chathub-paid metered cells; streamhub-paid metered cells are **free**. This is why `claude-auto→streamhub/paid` (Opus 5.5) is a zero-cost default. Agent axis (native vs agentless) does NOT change spend — both chathub cells charged, both streamhub cells did not.
 
 | account | model | scenario | transport | agent | result |
 |---|---|---|---|---|---|
