@@ -73,6 +73,28 @@ describe("model-ID route suffixes (§71 Option A)", () => {
     expect(getTransportForModel("claude-auto", "chathub")).toBe("chathub");
     expect(getTurnRouting("claude-opus", "streamhub")).toEqual({ transport: "streamhub", scenario: "officeweb", licenseType: "Premium" });
   });
+
+  it("parses a -included/-paid scenario suffix alongside transport and agent", () => {
+    expect(parseRouteSuffixes("claude-fable-streamhub-paid")).toEqual({ base: "claude-fable", transportOverride: "streamhub", scenarioOverride: "paid" });
+    expect(parseRouteSuffixes("claude-opus-5.5-chathub-native-included")).toEqual({ base: "claude-opus-5.5", transportOverride: "chathub", agentOverride: "native", scenarioOverride: "included" });
+    expect(resolveModelRoute("claude-fable-streamhub-paid")).toMatchObject({ model: "claude-fable", transportOverride: "streamhub", scenarioOverride: "paid" });
+  });
+
+  it("getTurnRouting forces the scenario pair on a -included/-paid override, bypassing M365_SCENARIO", () => {
+    process.env.M365_SCENARIO = "OfficeWebIncludedCopilot";
+    process.env.M365_LICENSE_TYPE = "Starter";
+    // -paid forces the paid pair even though env pins included
+    expect(getTurnRouting("claude-fable", "streamhub", "paid")).toEqual({ transport: "streamhub", ...PAID });
+    expect(getTurnRouting("claude-fable", "chathub", "included")).toEqual({ transport: "chathub", ...INCLUDED });
+    delete process.env.M365_SCENARIO;
+    delete process.env.M365_LICENSE_TYPE;
+  });
+
+  it("meteredBudgetOf follows a scenario override: -paid meters Opus, -included frees it", () => {
+    expect(meteredBudgetOf("claude-opus-4.8")).toBeNull();
+    expect(meteredBudgetOf("claude-opus-4.8", "paid")).toBe("opus");
+    expect(meteredBudgetOf("claude-opus-5.5", "included")).toBeNull();
+  });
 });
 
 describe("Sonnet routing — one tone, two models", () => {

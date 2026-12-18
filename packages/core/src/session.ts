@@ -458,6 +458,9 @@ export interface ChatTurnOptions {
   /** Force this turn's transport, from a `-chathub`/`-streamhub` model-ID suffix;
    *  wins over M365_TRANSPORT and STREAMHUB_MODELS (getTurnRouting). */
   transportOverride?: "chathub" | "streamhub";
+  /** Force this turn's scenario/licenseType pair, from a `-included`/`-paid`
+   *  model-ID suffix; wins over M365_SCENARIO (getTurnRouting). */
+  scenarioOverride?: "included" | "paid";
 }
 
 export class IncompleteUpstreamTurnError extends Error {
@@ -638,7 +641,7 @@ export class CopilotSession {
     // the paid one only.
     // See getScenarioForModel / docs §5.
     const tone = getToneForModel(model);
-    const { transport, scenario, licenseType } = getTurnRouting(model, turn.transportOverride);
+    const { transport, scenario, licenseType } = getTurnRouting(model, turn.transportOverride, turn.scenarioOverride);
     const streamHub = transport === "streamhub";
     const agentId = streamHub && !this.allowAgentOnStreamHub ? undefined : this.agentId;
     const nativeMcp = !!agentId && this.allowAgentOnStreamHub;

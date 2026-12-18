@@ -180,6 +180,8 @@ export function listModelEntries(backends: readonly Backend[] = enabledBackends(
 export type TransportOverride = "chathub" | "streamhub";
 /** A per-request agent override from a `-native`/`-agentless` model-ID suffix. */
 export type AgentOverride = "native" | "agentless";
+/** A per-request scenario override from a `-included`/`-paid` model-ID suffix. */
+export type ScenarioOverride = "included" | "paid";
 
 /** What a requested model ID resolves to. */
 export interface ModelRoute {
@@ -201,6 +203,9 @@ export interface ModelRoute {
   /** Chat only: force the native agent on (`native`) or off (`agentless`), from
    *  a `-native`/`-agentless` model-ID suffix. */
   agentOverride?: AgentOverride;
+  /** Chat only: force the scenario/licenseType pair (`included`/`paid`) from a
+   *  `-included`/`-paid` model-ID suffix; wins over M365_SCENARIO. */
+  scenarioOverride?: ScenarioOverride;
   /** Set when the request can't be served: the backend isn't enabled. */
   error?: string;
 }
@@ -210,6 +215,7 @@ const SUFFIXED_ID = /^(.+?)\((chat|cowork|code)\)((?:_[a-z0-9.]+)*)$/i;
 
 const TRANSPORT_SUFFIX: Readonly<Record<string, TransportOverride>> = { chathub: "chathub", streamhub: "streamhub" };
 const AGENT_SUFFIX: Readonly<Record<string, AgentOverride>> = { native: "native", agentless: "agentless" };
+const SCENARIO_SUFFIX: Readonly<Record<string, ScenarioOverride>> = { included: "included", paid: "paid" };
 
 /**
  * Strip trailing `-chathub`/`-streamhub` and `-native`/`-agentless` tokens off a
@@ -217,19 +223,21 @@ const AGENT_SUFFIX: Readonly<Record<string, AgentOverride>> = { native: "native"
  * base ends in one of these words (they end in a version like `-5.5` or a word
  * like `-sol`), so the strip is unambiguous; each kind is read at most once.
  */
-export function parseRouteSuffixes(base: string): { base: string; transportOverride?: TransportOverride; agentOverride?: AgentOverride } {
+export function parseRouteSuffixes(base: string): { base: string; transportOverride?: TransportOverride; agentOverride?: AgentOverride; scenarioOverride?: ScenarioOverride } {
   let rest = base.trim();
   let transportOverride: TransportOverride | undefined;
   let agentOverride: AgentOverride | undefined;
+  let scenarioOverride: ScenarioOverride | undefined;
   for (;;) {
     const m = /^(.*)-([a-z]+)$/i.exec(rest);
     if (!m) break;
     const tok = m[2].toLowerCase();
     if (!transportOverride && TRANSPORT_SUFFIX[tok]) { transportOverride = TRANSPORT_SUFFIX[tok]; rest = m[1]; continue; }
     if (!agentOverride && AGENT_SUFFIX[tok]) { agentOverride = AGENT_SUFFIX[tok]; rest = m[1]; continue; }
+    if (!scenarioOverride && SCENARIO_SUFFIX[tok]) { scenarioOverride = SCENARIO_SUFFIX[tok]; rest = m[1]; continue; }
     break;
   }
-  return { base: rest, transportOverride, agentOverride };
+  return { base: rest, transportOverride, agentOverride, scenarioOverride };
 }
 
 /** Route a requested model ID to its backend (see the notes at the top of this file). */
@@ -239,14 +247,14 @@ export function resolveModelRoute(requested: string): ModelRoute {
   if (!m) {
     const fallback = defaultBackend();
     if (fallback !== "chat" && runtimeEntry(id)) return runtimeRoute(requested, fallback, id);
-    const { base, transportOverride, agentOverride } = parseRouteSuffixes(id);
-    return { requested, backend: "chat", model: base, transportOverride, agentOverride };
+    const { base, transportOverride, agentOverride, scenarioOverride } = parseRouteSuffixes(id);
+    return { requested, backend: "chat", model: base, transportOverride, agentOverride, scenarioOverride };
   }
   const backend = m[2].toLowerCase() as Backend;
   const rawBase = m[1].trim();
   if (backend === "chat") {
-    const { base, transportOverride, agentOverride } = parseRouteSuffixes(rawBase);
-    return { requested, backend, model: base, transportOverride, agentOverride };
+    const { base, transportOverride, agentOverride, scenarioOverride } = parseRouteSuffixes(rawBase);
+    return { requested, backend, model: base, transportOverride, agentOverride, scenarioOverride };
   }
   if (!enabledBackends().includes(backend)) {
     return {

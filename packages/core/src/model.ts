@@ -51,6 +51,8 @@ export interface TurnOptions {
   allowAgentOnStreamHub?: boolean;
   /** Force this turn's Chat transport, from a `-chathub`/`-streamhub` model-ID suffix. */
   transportOverride?: "chathub" | "streamhub";
+  /** Force this turn's scenario/licenseType pair, from a `-included`/`-paid` model-ID suffix. */
+  scenarioOverride?: "included" | "paid";
 }
 
 /**
@@ -231,7 +233,7 @@ export class ModelSession implements TurnSession {
     // the tool-calling agent path — image optionsSets are agent-less, and we don't
     // want the image tool competing with fenced tool-call emission. Opt out with
     // M365_NO_IMAGE_GEN for a pure-text agent-less turn.
-    const turnOpts = { generateImages: !agentForTurn && !process.env.M365_NO_IMAGE_GEN, images: annotations, onReasoning: turn.onReasoning, managed: turn.managed, transportOverride: turn.transportOverride };
+    const turnOpts = { generateImages: !agentForTurn && !process.env.M365_NO_IMAGE_GEN, images: annotations, onReasoning: turn.onReasoning, managed: turn.managed, transportOverride: turn.transportOverride, scenarioOverride: turn.scenarioOverride };
 
     try {
       return await this.copilotSession.chat(token, text, model, signal, turnOpts);

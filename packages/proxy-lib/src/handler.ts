@@ -880,7 +880,7 @@ export async function handleChatCompletion(
   const requestedModel = route.model;
   // transportOverride carries a `-chathub`/`-streamhub` model-ID suffix down to
   // getTurnRouting on every session.run in this request (spread into each call).
-  const turnOptions = { reasoningEffort: body.reasoning_effort, transportOverride: route.transportOverride };
+  const turnOptions = { reasoningEffort: body.reasoning_effort, transportOverride: route.transportOverride, scenarioOverride: route.scenarioOverride };
 
   // Managed threads retain their gateway-owned upstream identity while using native tools.
   const mcpAgentId = chat && !sideChannel ? nativeMcpAgentId() : undefined;
@@ -990,7 +990,7 @@ export async function handleChatCompletion(
   // 429 here. A refused turn costs no allowance, but it does cost an M365 turn
   // and often a fresh conversation — what the account's thread-rate throttle
   // counts.
-  const requestedBudget = chat ? meteredBudgetOf(requestedModel) : null;
+  const requestedBudget = chat ? meteredBudgetOf(requestedModel, route.scenarioOverride) : null;
   const knownExhaustion = chat
     ? activePriorityAccessExhaustion(DAILY_TURN_LIMIT_KEY) ?? activePriorityAccessExhaustion(requestedBudget ?? requestedModel)
     : null;
@@ -1673,7 +1673,7 @@ export async function handleChatCompletion(
       // A part M365 refused carries its refusal text on the part's own stream.
       const exhausted = chat && priorityAccessExhaustionOf(copilotStream.result, refused ? copilotStream.fullText : fullText);
       if (exhausted) {
-        const budget = meteredBudgetOf(model);
+        const budget = meteredBudgetOf(model, route.scenarioOverride);
         if (exhausted.scope === "account") notePriorityAccessExhausted(DAILY_TURN_LIMIT_KEY, exhausted);
         else if (budget || copilotStream.result?.value === "OutOfCredits") notePriorityAccessExhausted(budget ?? model, exhausted);
         const fallback = budget && !priorityFallbackDone && exhausted.scope !== "account" ? priorityAccessFallbackModel(budget) : null;
@@ -1824,7 +1824,7 @@ export async function handleChatCompletion(
       // the empties counted as the thread-rate throttle (degradation backoff).
       // Agent-less turns only: an agent's empty reply keeps the deleted-agent
       // recovery below. Not counted toward the backoff: it isn't a throttle.
-      const routing = chat ? getTurnRouting(model, route.transportOverride) : null;
+      const routing = chat ? getTurnRouting(model, route.transportOverride, route.scenarioOverride) : null;
       if (routing && !useToolAgent && routing.scenario !== INCLUDED_SCENARIO && progressOnlyTurn(copilotStream)) {
         log.info(`${model} got no answer under ${routing.scenario} (${routing.transport}): a progress message and nothing else — 502, no retry (#150)`);
         return { error: scenarioNotServedResponse(model, routing) };
@@ -2294,7 +2294,7 @@ export async function handleChatCompletion(
   // `usage` and the `[access]` log line below. No new routing is computed here.
   const buildRouteInfo = (info: { emptyReply?: boolean } = {}): RouteInfo => {
     const transport = getTransportForModel(model, route.transportOverride);
-    const routing = chat ? getTurnRouting(model, route.transportOverride) : null;
+    const routing = chat ? getTurnRouting(model, route.transportOverride, route.scenarioOverride) : null;
     // Agent disposition: what the declarative agent actually did this turn.
     let agent: "attached" | "none" | "dropped_streamhub" | "dead_fallback_agentless" | "n/a";
     if (!chat) agent = "n/a";
@@ -2304,7 +2304,7 @@ export async function handleChatCompletion(
     else agent = "none";
     const nativeMcp: "used" | "unavailable" | "n/a" =
       !chat || sideChannel ? "n/a" : mcpAgentId && mcpBridge && !conv.managedUnavailable ? "used" : "unavailable";
-    const budgetKind = chat ? meteredBudgetOf(model) : null;
+    const budgetKind = chat ? meteredBudgetOf(model, route.scenarioOverride) : null;
     const left = budgetKind ? meteredAllowance(lastMetering, budgetKind) : null;
     const budget = budgetKind && left?.daily !== undefined
       ? { key: METERED_BUDGETS[budgetKind].daily, remaining: left.daily }

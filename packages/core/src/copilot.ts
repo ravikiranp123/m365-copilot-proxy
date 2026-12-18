@@ -1,5 +1,6 @@
 import { JwtClaims } from "./schemas.js";
 import type { MeteredBudget } from "./priority-access.js";
+import type { ScenarioOverride } from "./backends.js";
 
 // Model name → tone mapping.
 // The server VALIDATES tones (an unknown tone errors with "Failed to invoke
@@ -600,17 +601,32 @@ export function workIqEnabled(): boolean {
 /** The included scenario: the one a non-premium account is served under. */
 export const INCLUDED_SCENARIO = DEFAULT_SCENARIO;
 
+/** The scenario/licenseType pair a `-included`/`-paid` suffix forces, bypassing
+ *  M365_SCENARIO: an explicit request to be served under that entitlement. */
+export function forcedScenario(override: ScenarioOverride): ScenarioRouting {
+  const paid = override === "paid";
+  return {
+    scenario: paid ? PAID_SCENARIO : DEFAULT_SCENARIO,
+    licenseType: paid ? PAID_LICENSE_TYPE : DEFAULT_LICENSE_TYPE,
+  };
+}
+
 /**
  * The transport and `scenario`/`licenseType` pair a turn for this model goes
  * out under: StreamHub's pair (`getStreamHubScenario`) under
  * `M365_TRANSPORT=streamhub`, the model's own (`getScenarioForModel`) on
  * Chathub. A model in STREAMHUB_MODELS goes over StreamHub under its own pair,
- * whatever the variable says. The session logs it as its "Routing:" line.
+ * whatever the variable says. A `-included`/`-paid` suffix forces the scenario
+ * pair. The session logs it as its "Routing:" line.
  */
-export function getTurnRouting(model: string, override?: Transport): ScenarioRouting & { transport: Transport } {
-  // An explicit per-request override (a `-chathub`/`-streamhub` model-ID suffix)
-  // wins over M365_TRANSPORT and STREAMHUB_MODELS. StreamHub takes the new web
-  // client's scenario pair, as the env-streamhub path does; Chathub the model's own.
+export function getTurnRouting(model: string, override?: Transport, scenarioOverride?: ScenarioOverride): ScenarioRouting & { transport: Transport } {
+  // Explicit per-request overrides (model-ID suffixes) win over env and
+  // STREAMHUB_MODELS. A `-included`/`-paid` suffix forces the scenario pair on
+  // whichever transport the turn uses.
+  if (scenarioOverride) {
+    const transport = override ?? (STREAMHUB_MODELS.has(model) ? "streamhub" : getTransport());
+    return { transport, ...forcedScenario(scenarioOverride) };
+  }
   if (override) return { transport: override, ...(override === "streamhub" ? getStreamHubScenario() : getScenarioForModel(model)) };
   if (STREAMHUB_MODELS.has(model)) return { transport: "streamhub", ...getScenarioForModel(model) };
   const transport = getTransport();
@@ -669,8 +685,9 @@ export function getScenarioForModel(model: string): ScenarioRouting {
  * scenario (Sonnet 5.5). Opus 4.8, Sonnet 4.6 and Sonnet 5 aren't metered.
  * Follows the scenario the request will really use, `M365_SCENARIO` included.
  */
-export function meteredBudgetOf(model: string): MeteredBudget | null {
-  if (getScenarioForModel(model).scenario !== PAID_SCENARIO) return null;
+export function meteredBudgetOf(model: string, scenarioOverride?: ScenarioOverride): MeteredBudget | null {
+  const scenario = scenarioOverride ? forcedScenario(scenarioOverride).scenario : getScenarioForModel(model).scenario;
+  if (scenario !== PAID_SCENARIO) return null;
   const tone = getToneForModel(model);
   if (tone === "Claude_Opus") return "opus";
   if (tone === "Claude_Sonnet") return "sonnet-5.5";
