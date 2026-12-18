@@ -8854,3 +8854,29 @@ make real Fable *answer*. Open remainder (**H71f.1**): run
 Fable's self-ID and judge its quality; `content_origin=MaestroGrain` +
 `OutOfCredits` is the signature to expect to clear. `-paid` suffix lives in core
 (`forcedScenario`/`getTurnRouting`), tested.
+
+### F71.2 — Account entitlement is a factor beyond scenario: t10011 ≠ h2564 (`2026-12-18`) 🟡
+Ran the identical suffixed ids against a second account (**h2564**, no pinned
+scenario) and got **different backends and outcomes** for the same
+`(model, scenario, transport)` — wire-verified, n=1 per cell.
+
+| id | t10011 | h2564 |
+|---|---|---|
+| `claude-fable-streamhub-agentless-paid` | `content_origin=MaestroGrain`, **OutOfCredits** ("requires AI credits") | `content_origin=DeepLeo`, **served GPT-5.6** (cutoff Dec 2025), no refusal |
+| `claude-opus-4.8-chathub-agentless` | **served** "Claude Opus 4.8" | **InternalError** "served only on premium" |
+
+So the same paid-scenario Fable id reaches the **credit-billed MaestroGrain
+backend on t10011** but only **GPT-5.6 on DeepLeo on h2564** — the scenario param
+is identical; the *account* decides which backend answers. And Opus 4.8 is the
+mirror image: live on t10011, dead-route on h2564. (h2564's own history shows it
+*does* hold premium Opus 5.5 priority access — `ModelQuotaExhausted` for
+`Claude_Opus` on 2026-12-13 — so its entitlement is simply a *different* premium
+shape, not "non-premium".)
+
+**Conclusion:** model identity/routing is a function of at least
+`tone × scenario × transport × **account entitlement**`. No single-account reading
+(§45, §70, F144, or either cell here) generalises; every §71 finding must name
+the account it was taken on. This is the core reason the prior notebook, written
+largely on one or two accounts, is treated here as unverified. The route
+telemetry (`x_m365_route` / `[access]`) plus the per-request suffixes are what
+make this account-by-account sweep tractable.
