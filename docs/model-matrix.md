@@ -57,6 +57,33 @@ Budget=none here means "not surfaced", not "provably free" — read `metering` t
 - Whether the GPT-6.x Sol paid turns actually spent their Sol budget on t10011
   (read the `metering` delta, not `x_m365_route`).
 
+## h2564 — premium identities under `-paid` (`2026-12-18`, n=1)
+
+h2564 has **no scenario env pin**, so `-paid` reaches the paid scenario directly.
+Its live `metering` line proves it *holds* Claude budgets — yet every Claude paid
+turn **dead-routed `InternalError`** (twice, after the proxy's retry). The GPT-6.x
+Sol tones served fine and spent their budgets. So h2564's entitlement is a
+distinct shape: budget counters allocated, but the Claude paid serving route is
+dead here (contrast t10011, where the same ids served Opus 5.5 / Sonnet 5.5).
+
+| model ID (`-chathub-agentless-paid`) | content_origin | served | note |
+|---|---|---|---|
+| `claude-opus-5.5` | — | **InternalError** ×2 | budget held (Opus 37/day, 32/wk) but route dead |
+| `claude-sonnet-5.5` | — | **InternalError** ×2 | budget held (Sonnet 79/day, 149/wk) but route dead |
+| `claude-sonnet-5` | — | **InternalError** ×2 | |
+| `gpt-6-sol` | DeepLeo | GPT-6 reasoning (self-ID) | served |
+| `gpt-6.1-sol` | DeepLeo | GPT-6 reasoning (self-ID) | served; budget 39/day, 72/wk |
+| `gpt-6.2-sol` | DeepLeo | GPT-6 reasoning (self-ID, cutoff June 2026) | served; budget 39/day, 64/wk |
+| `gpt-6-think-deeper` | DeepLeo | **GPT-5 chat model** (self-ID) | `tone=Gpt_6_Reasoning`, `turn_consumed=true`; same GPT-5-not-GPT-6 self-ID as t10011 |
+
+**Metering read from the wire (answers an open cell):** h2564's turns log
+`Opus 37/32 · Sonnet 79/149 · GPT-6.1 Sol 39/72 · GPT-6.2 Sol 39/64` — so the
+GPT-6.x Sol budgets **do** tick on this account (one off 40), confirming Sol paid
+turns spend even though `x_m365_route.budget` shows `none` (they're not in
+`METERED_BUDGETS`). The Claude `InternalError` is n=1×2 and *could* be a transient
+(the §23 premium-transient pattern), not a hard dead-route — re-test before
+treating as settled.
+
 ## Fable — fully swept (F71.1–F71.3), REMOVED from catalog
 
 | account | scenario | content_origin | served |
@@ -73,10 +100,11 @@ an explicit `claude-fable-…-paid` still routes for a future credited test.
 
 ## Open cells
 
-- [ ] h2564 premium identities under `-paid` (opus/sonnet) — does its "different
-      premium shape" serve 5.5, or something else?
+- [x] h2564 premium `-paid`: Claude dead-routes `InternalError` (budget held but
+      route dead, n=1×2, maybe transient); GPT-6.x Sol serves. Re-test the Claude
+      InternalError to rule out a transient.
+- [x] GPT-6.x Sol budget spend — confirmed via h2564 `metering` (39/40, ticks).
 - [ ] A credited account: `claude-fable-streamhub-paid` → real Fable self-ID + quality (H71f.1).
-- [ ] GPT-6.x Sol: confirm budget spend via `metering` delta per account.
 - [ ] `gpt-6-think-deeper` true identity (GPT-6 vs GPT-5.6) via capability probe.
 - [ ] StreamHub native-MCP turn-2 tool survival per model (H71e), now that the
       self-fulfilling turn-0 reset is OFF by default.
