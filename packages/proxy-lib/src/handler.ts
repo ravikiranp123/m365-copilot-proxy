@@ -991,8 +991,14 @@ export async function handleChatCompletion(
   // and often a fresh conversation — what the account's thread-rate throttle
   // counts.
   const requestedBudget = chat ? meteredBudgetOf(requestedModel, route.scenarioOverride) : null;
+  // A credit-billed model (Fable, Astra) that isn't in METERED_BUDGETS reports
+  // `OutOfCredits` only under the paid scenario; its free included route needs no
+  // credits. So a credit exhaustion is remembered per `model@scenario`, never
+  // under the bare model id — otherwise one paid refusal 429s the included cell
+  // too (F71.3). Metered models keep their budget key (per-account, scenario-wide).
+  const creditExhaustionKey = (m: string) => `${m}@${getTurnRouting(m, route.transportOverride, route.scenarioOverride).scenario}`;
   const knownExhaustion = chat
-    ? activePriorityAccessExhaustion(DAILY_TURN_LIMIT_KEY) ?? activePriorityAccessExhaustion(requestedBudget ?? requestedModel)
+    ? activePriorityAccessExhaustion(DAILY_TURN_LIMIT_KEY) ?? activePriorityAccessExhaustion(requestedBudget ?? creditExhaustionKey(requestedModel))
     : null;
   const fallbackModel = knownExhaustion && requestedBudget && knownExhaustion.scope !== "account" ? priorityAccessFallbackModel(requestedBudget) : null;
   if (knownExhaustion && !fallbackModel) {
@@ -1675,7 +1681,7 @@ export async function handleChatCompletion(
       if (exhausted) {
         const budget = meteredBudgetOf(model, route.scenarioOverride);
         if (exhausted.scope === "account") notePriorityAccessExhausted(DAILY_TURN_LIMIT_KEY, exhausted);
-        else if (budget || copilotStream.result?.value === "OutOfCredits") notePriorityAccessExhausted(budget ?? model, exhausted);
+        else if (budget || copilotStream.result?.value === "OutOfCredits") notePriorityAccessExhausted(budget ?? creditExhaustionKey(model), exhausted);
         const fallback = budget && !priorityFallbackDone && exhausted.scope !== "account" ? priorityAccessFallbackModel(budget) : null;
         if (fallback) {
           if (managed) {

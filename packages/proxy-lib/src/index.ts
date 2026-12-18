@@ -175,7 +175,7 @@ function modelEntry(id: string, window: number, created: number, extra: Record<s
 const ROUTE_VARIANT_BASES = [
   "claude-opus-4.8", "claude-opus-5.5", "claude-sonnet-5.5", "claude-sonnet-5",
   "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6-think-deeper",
-  "claude-fable", "claude-auto",
+  "claude-auto",
 ];
 const ROUTE_VARIANT_SUFFIXES = ["chathub-native", "chathub-agentless", "streamhub-native", "streamhub-agentless"];
 
@@ -185,11 +185,16 @@ export function routeVariantIds(): string[] {
   return ROUTE_VARIANT_BASES.flatMap((b) => ROUTE_VARIANT_SUFFIXES.map((s) => `${b}-${s}`));
 }
 
+// Not advertised in /v1/models: served as a GPT-5 impostor on every account read
+// so far; real Fable needs a credited account's paid scenario (§71 F71.1-F71.3).
+// The tone mapping stays, so an explicit `claude-fable-*` id still routes.
+const CATALOG_HIDDEN = /^claude-fable/;
+
 function chatModelsPayload(created: number) {
   return {
     object: "list" as const,
     data: [
-      ...getAvailableModels().map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created)),
+      ...getAvailableModels().filter((id) => !CATALOG_HIDDEN.test(id)).map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created)),
       ...routeVariantIds().map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created, { x_m365_route_variant: true })),
     ],
   };

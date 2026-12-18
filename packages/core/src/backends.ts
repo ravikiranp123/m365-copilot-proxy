@@ -103,7 +103,12 @@ const CHAT_MODELS: ReadonlyArray<{ base: string; window?: number; credits?: bool
   { base: "claude-sonnet-5.5", window: 640_000 },
   { base: "claude-sonnet-5", window: 640_000 },
   { base: "claude-sonnet-4.6", window: 640_000 },
-  { base: "claude-fable", window: 640_000, credits: true },
+  // claude-fable is intentionally NOT advertised: on every account read so far the
+  // served model is GPT-5/5.6 (content_origin=DeepLeo), and the real Fable backend
+  // (MaestroGrain) is reachable only under the paid scenario on a credited account,
+  // which refuses OutOfCredits without credits (docs/hypotheses.md §71 F71.1-F71.3).
+  // The Claude_Fable tone mapping is kept so a credited account can still route it
+  // explicitly (`claude-fable-streamhub-paid`) to verify.
   { base: "m365-copilot" },
 ];
 
