@@ -82,6 +82,8 @@ export {
   parsePriorityAccessExhaustion,
   couldBePriorityAccessPrefix,
   secondsUntilReset,
+  nextUtcMidnight,
+  nextUtcMonday,
   parseMetering,
   meteredAllowance,
   METERED_BUDGETS,

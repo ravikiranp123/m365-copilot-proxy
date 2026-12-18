@@ -46,12 +46,12 @@ const PRIORITY_ACCESS_RE =
   /(?:you.?ve|you have)\s+used\s+(?:up\s+)?(?:all\s+of\s+)?your\s+(?:available\s+)?priority\s+access(?:\s+to\s+the\s+(?<model>[\w.\- ]{1,32}?)\s+model)?\s+for\s+(?:the\s+)?(?<window>today|day|week|this\s+week)\b/i;
 
 /** Next midnight UTC strictly after `from`. */
-function nextUtcMidnight(from: Date): Date {
+export function nextUtcMidnight(from: Date): Date {
   return new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + 1));
 }
 
 /** Next Monday 00:00 UTC strictly after `from`. */
-function nextUtcMonday(from: Date): Date {
+export function nextUtcMonday(from: Date): Date {
   const daysUntilMonday = ((8 - from.getUTCDay()) % 7) || 7; // Sun=0 → 1, Mon=1 → 7
   return new Date(
     Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + daysUntilMonday),

@@ -35,7 +35,7 @@
 // error code and message, or the connection's error; when it carried no map, the script exits 1.
 //
 // Usage (inside `nix develop`, from the repository root):
-//   node scripts/metering.mjs [--tone <tone>]
+//   node scripts/metering.mjs [--tone <tone>] [--json]
 //
 // Cost: one Chathub turn, which lowered no allowance on 2026-11-28 (hypotheses §65 F184). On a
 // premium account `Magic` answered, and the map was the same before and after (3 of 3). On a
@@ -45,7 +45,9 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { METERED_BUDGETS, decodeJwt, getToken } from "../packages/core/dist/index.mjs";
+import {
+  METERED_BUDGETS, decodeJwt, getToken, listModelEntries, nextUtcMidnight, nextUtcMonday, parseMetering,
+} from "../packages/core/dist/index.mjs";
 import { oneTurn } from "./_probe-chat.mjs";
 
 /** The paid scenario, and the licence type it is sent with. */
@@ -57,7 +59,8 @@ export const DEFAULT_TONE = "Magic";
 
 const PROMPT = "Reply with exactly the single word: pong";
 
-const USAGE = "Usage: node scripts/metering.mjs [--tone <tone>]";
+const USAGE = "Usage: node scripts/metering.mjs [--tone <tone>] [--json]";
+const TOTAL_TURN_DAILY = "TotalTurnUsageDaily";
 
 /**
  * What a metering entry holds: its `remainingAllowance` when that is a number and the entry holds
@@ -147,28 +150,101 @@ export function failureOf(turn) {
   return message ? `${what}: ${message}` : what;
 }
 
+/**
+ * @typedef {object} UsageSnapshot
+ * @property {string | null} account
+ * @property {"PREMIUM" | "NON-PREMIUM" | null} scenario
+ * @property {Record<string, number | string> | null} metering
+ * @property {number | null} totalTurnDaily
+ * @property {string | null} serviceVersion
+ * @property {string | null} failure
+ */
+
+/** JSON-safe snapshot of the account's allowances, including any failed turn result.
+ * @returns {UsageSnapshot}
+ */
+export function usageSnapshot(account, turn) {
+  const raw = turn.throttle?.metering;
+  const metering = readMetering(raw);
+  // priority-access.ts, "The account's daily turn limit" (API doc §7):
+  // "A non-premium account has a daily turn allowance across every model
+  // (`TotalTurnUsageDaily` in `throttling.metering`)"; "A premium account reports none."
+  return {
+    account: account ?? null,
+    scenario: metering ? (metering.has(TOTAL_TURN_DAILY) ? "NON-PREMIUM" : "PREMIUM") : null,
+    metering: metering ? Object.fromEntries(metering) : null,
+    totalTurnDaily: metering?.has(TOTAL_TURN_DAILY) ? parseMetering(raw)?.[TOTAL_TURN_DAILY] ?? null : null,
+    serviceVersion: turn.serviceVersion ?? null,
+    failure: failureOf(turn),
+  };
+}
+
+/** Plain-text profile report. A failed turn can still carry a usable map.
+ * @param {string} name
+ * @param {UsageSnapshot} usage
+ */
+export function formatProfileUsage(name, usage, now = new Date()) {
+  const { account, scenario, metering, totalTurnDaily, serviceVersion, failure } = usage;
+  const identity = account ? `${name}: ${account}` : name;
+  if (!metering) return `${identity} — ${failure ? `Turn failed: ${failure}` : "The turn carried no metering map"}`;
+
+  // Match the tracked budgets to the built-in Chat catalog, not to the separate Copilot credits flag.
+  const chatModels = listModelEntries(["chat"]);
+  const modelIds = { opus: "claude-opus-5.5", "sonnet-5.5": "claude-sonnet-5.5" };
+  const meteredModels = Object.entries(METERED_BUDGETS).map(([budget, { label }]) => {
+    const id = modelIds[budget] ?? budget;
+    return chatModels.some(({ base }) => base === id) ? `${label} (${id})` : label;
+  });
+  return [
+    `${identity} (${scenario})`,
+    ...(serviceVersion ? [`  Chathub service version: ${serviceVersion}`] : []),
+    ...(failure ? [`  Turn failed: ${failure}`] : []),
+    ...formatBudgetTable(budgetRows(new Map(Object.entries(metering)))).split("\n").map((line) => `  ${line}`),
+    `  Daily reset (UTC): ${nextUtcMidnight(now).toISOString()}`,
+    `  Weekly reset (UTC): ${nextUtcMonday(now).toISOString()}`,
+    `  Models with tracked priority-access budgets (Chat catalog): ${meteredModels.join(", ")}`,
+    `  Account-wide daily turns remaining: ${scenario === "PREMIUM" ? "n/a (premium)" : totalTurnDaily ?? "-"}`,
+  ].join("\n");
+}
+
 function parseOptions(argv) {
   try {
-    return parseArgs({ args: argv, options: { tone: { type: "string", default: DEFAULT_TONE } } }).values;
+    return parseArgs({
+      args: argv,
+      options: { tone: { type: "string", default: DEFAULT_TONE }, json: { type: "boolean" } },
+    }).values;
   } catch (error) {
     throw new Error(`${error.message}\n${USAGE}`);
   }
 }
 
 async function main() {
-  const { tone } = parseOptions(process.argv.slice(2));
-  const token = await getToken();
-  const claims = decodeJwt(token);
-  const r = await oneTurn({
-    token, claims, agentId: null, text: PROMPT,
-    transport: "chathub", scenario: SCENARIO, licenseType: LICENSE_TYPE, tone,
-  });
+  const { tone, json } = parseOptions(process.argv.slice(2));
+  let account;
+  let r;
+  try {
+    const token = await getToken();
+    const claims = decodeJwt(token);
+    account = claims.upn ?? claims.unique_name ?? claims.oid;
+    r = await oneTurn({
+      token, claims, agentId: null, text: PROMPT,
+      transport: "chathub", scenario: SCENARIO, licenseType: LICENSE_TYPE, tone,
+    });
+  } catch (error) {
+    if (!json) throw error;
+    r = { error: error?.message ?? String(error) };
+  }
   const readAt = new Date().toISOString();
+  if (json) {
+    const snapshot = usageSnapshot(account, r);
+    console.log(JSON.stringify(snapshot));
+    if (!snapshot.metering) process.exitCode = 1;
+    return;
+  }
   const failure = failureOf(r);
   if (failure) console.error(`The ${tone} turn on ${SCENARIO} did not succeed: ${failure}`);
   const metering = readMetering(r.throttle?.metering);
   if (!metering) throw new Error("The turn carried no metering map");
-  const account = claims.upn ?? claims.unique_name ?? claims.oid;
   console.log([
     formatHeader({ account, readAt, tone, scenario: SCENARIO, serviceVersion: r.serviceVersion }),
     formatBudgetTable(budgetRows(metering)),

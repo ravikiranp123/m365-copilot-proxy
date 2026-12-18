@@ -13,11 +13,12 @@
  *   pnpm profiles start h2564
  *   pnpm profiles start all
  *   pnpm profiles status
+ *   pnpm profiles usage [name...|all]
  *   pnpm profiles stop all
  *   pnpm profiles sync
  *   pnpm profiles env h2564
  */
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
@@ -34,8 +35,9 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseEnv } from "node:util";
+import { parseEnv, stripVTControlCharacters } from "node:util";
 import YAML from "yaml";
+import type { UsageSnapshot } from "./metering.mjs";
 
 import {
   DEFAULT_PROFILES_FILE,
@@ -942,6 +944,47 @@ async function cmdStatus(): Promise<void> {
   }
 }
 
+async function cmdUsage(targets: string[]): Promise<void> {
+  const registry = readRegistry();
+  const registryFile = resolve(registryPath());
+  const requested = targets.length === 0 || targets.includes("all") ? Object.keys(registry.profiles) : targets;
+  const names = [...new Set(requested.map((name) => resolveDefaultKeyword(name, registry)))];
+  for (const name of names) {
+    if (!Object.hasOwn(registry.profiles, name)) fail(`unknown profile "${name}"`);
+  }
+  if (!names.length) {
+    console.log("No profiles.");
+    process.exitCode = 1;
+    return;
+  }
+
+  // The reader loads built core and the Chathub probe; other profile commands don't need them.
+  const { formatProfileUsage } = await import("./metering.mjs");
+  let hasMap = false;
+  for (const [index, name] of names.entries()) {
+    if (index > 0) console.log();
+    try {
+      const child = spawnSync(process.execPath, [join(ROOT, "scripts/metering.mjs"), "--json"], {
+        cwd: ROOT,
+        // These settings are read at import time. Keep logs out of the JSON stream.
+        env: { ...buildWorkerEnv(name, registry.profiles[name]!, registryFile), M365_LOG_STDOUT: "", NO_COLOR: "1", FORCE_COLOR: "0" },
+        encoding: "utf8",
+      });
+      if (child.error) throw child.error;
+      if (!child.stdout?.trim()) {
+        throw new Error(child.stderr?.trim() || `metering reader exited with ${child.signal ?? child.status}`);
+      }
+      const usage: UsageSnapshot = JSON.parse(child.stdout);
+      console.log(stripVTControlCharacters(formatProfileUsage(name, usage)));
+      if (usage.metering) hasMap = true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.log(`${name}: Turn failed: ${stripVTControlCharacters(message).replace(/\s+/g, " ").trim()}`);
+    }
+  }
+  if (!hasMap) process.exitCode = 1;
+}
+
 async function modelsFor(name: string, profile: ProfileConfig): Promise<string[]> {
   const res = await fetch(`http://127.0.0.1:${profile.port}/v1/models`, {
     signal: AbortSignal.timeout(4000),
@@ -1294,6 +1337,7 @@ Commands:
   start <name|gateway|all> [--foreground] Start worker(s), gateway, or both.
   stop <name|gateway|all>       Stop managed worker(s) and/or gateway.
   status                        Health check every profile.
+  usage [name...|all]           Show premium-turn allowances and UTC reset times (default: all profiles).
   sync [--pi-only] [--gateway URL] [--profile name]  Managed: sync Pi through gateway; legacy: sync all harnesses.
   env <name>                    Print the environment the launcher uses.
 
@@ -1325,6 +1369,10 @@ async function main(): Promise<void> {
       break;
     case "status":
       await cmdStatus();
+      break;
+    case "usage":
+      if (boolFlag(args, "help")) usage();
+      else await cmdUsage(args._.slice(1));
       break;
     case "sync":
       await cmdSync(args);

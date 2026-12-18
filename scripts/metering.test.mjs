@@ -2,6 +2,7 @@
 // table, the list of the other keys and what stderr says about a failed turn. No M365 turns.
 import { describe, expect, it } from "vitest";
 import { METERED_BUDGETS } from "../packages/core/dist/index.mjs";
+import * as meteringScript from "./metering.mjs";
 import {
   allowanceOf, budgetRows, failureOf, formatBudgetTable, formatHeader, formatOtherKeys, otherKeys, readMetering,
 } from "./metering.mjs";
@@ -138,6 +139,48 @@ describe("formatOtherKeys", () => {
 
   it("says so when there are none", () => {
     expect(formatOtherKeys([]).split("\n")).toEqual(["Other keys (no budget in METERED_BUDGETS)", "  (none)"]);
+  });
+});
+
+describe("profile usage", () => {
+  const now = new Date("2026-11-30T00:00:00.000Z"); // Monday at the reset boundary.
+  const opus = METERED_BUDGETS.opus;
+  const turnWith = (allowances, result = { value: "Success" }) => ({
+    result, serviceVersion: "1.2.3", throttle: { metering: raw(allowances) },
+  });
+
+  it("reports a zero daily turn balance as non-premium, even on a failed turn", () => {
+    const usage = meteringScript.usageSnapshot("user@example.com", turnWith(
+      { TotalTurnUsageDaily: 0 }, { value: "OutOfCredits", errorCode: "TotalTurnDailyQuotaExhausted" },
+    ));
+    expect(usage).toMatchObject({
+      scenario: "NON-PREMIUM", totalTurnDaily: 0, serviceVersion: "1.2.3",
+      metering: { TotalTurnUsageDaily: 0 }, failure: "OutOfCredits, TotalTurnDailyQuotaExhausted",
+    });
+    const text = meteringScript.formatProfileUsage("work", usage, now);
+    expect(text).toContain("work: user@example.com (NON-PREMIUM)");
+    expect(text).toContain("Turn failed: OutOfCredits, TotalTurnDailyQuotaExhausted");
+    expect(text).toContain("Account-wide daily turns remaining: 0");
+  });
+
+  it("reports premium budgets, missing allowances, and the next UTC resets", () => {
+    const usage = meteringScript.usageSnapshot("user@example.com", turnWith({ [opus.daily]: 12 }));
+    expect(usage).toMatchObject({ scenario: "PREMIUM", totalTurnDaily: null, failure: null });
+    const text = meteringScript.formatProfileUsage("work", usage, now);
+    expect(text).toContain("work: user@example.com (PREMIUM)");
+    expect(text).toMatch(/^\s*Opus\s+12\s+-\s+/m);
+    expect(text).toContain("Daily reset (UTC): 2026-12-01T00:00:00.000Z");
+    expect(text).toContain("Weekly reset (UTC): 2026-12-07T00:00:00.000Z");
+    expect(text).toContain("Opus (claude-opus-5.5)");
+    expect(text).toContain("Account-wide daily turns remaining: n/a (premium)");
+  });
+
+  it("does not infer premium status or print budgets when the turn has no map", () => {
+    const usage = meteringScript.usageSnapshot("user@example.com", turnWith({}));
+    expect(usage).toMatchObject({ scenario: null, metering: null, totalTurnDaily: null });
+    expect(meteringScript.formatProfileUsage("work", usage, now)).toBe(
+      "work: user@example.com — The turn carried no metering map",
+    );
   });
 });
 
