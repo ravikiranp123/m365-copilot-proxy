@@ -1,4 +1,4 @@
-// Reuse the checked-in, previously working RemoteMCPServer package and icons.
+// Build the checked-in Copilot Harness definitions; reuse the native MCP icons.
 // Production: M365_PROXY_KEY_FILE=... node scripts/da-app/build-remote-mcp-probe.mjs
 // Development: same command with https://copilot-harness-dev.ravimakes.com
 // Optional positional arguments: HTTPS origin, version, ZIP filename.
@@ -15,13 +15,13 @@ const environments = {
   production: {
     origin: 'https://copilot-harness.ravimakes.com',
     appId: '83281b5e-791c-4b44-8f04-638ec45b2ea9',
-    name: 'Copilot Harness', agentId: 'sentinelMcpAgent', actionId: 'sentinelMcpAction', namespace: 'sentinelmcp',
+    name: 'Copilot Harness', agentId: 'copilotHarnessAgent', actionId: 'workspaceTools', namespace: 'workspace',
     directory: 'pkg-remote-mcp-prod', zipName: 'copilot-harness.zip',
   },
   development: {
     origin: 'https://copilot-harness-dev.ravimakes.com',
     appId: '61b5a977-568f-4940-9b1f-c9a48f96dca0',
-    name: 'Copilot Harness Dev', agentId: 'sentinelMcpDevAgent', actionId: 'sentinelMcpDevAction', namespace: 'sentinelmcpdev',
+    name: 'Copilot Harness Dev', agentId: 'copilotHarnessAgent', actionId: 'workspaceTools', namespace: 'workspace',
     directory: 'pkg-remote-mcp-dev', zipName: 'copilot-harness-dev.zip',
   },
 };
@@ -33,7 +33,7 @@ function ignored(path) {
   if (tracked) throw new Error('Refusing to overwrite a tracked package artifact.');
 }
 
-export function buildRemoteMcpPackage({ origin = environments.production.origin, version = '1.1.1', zipName, keyFile = process.env.M365_PROXY_KEY_FILE, outputDir = here } = {}) {
+export function buildRemoteMcpPackage({ origin = environments.production.origin, version = '1.1.2', zipName, keyFile = process.env.M365_PROXY_KEY_FILE, outputDir = here } = {}) {
   const config = Object.values(environments).find(value => value.origin === origin);
   if (!config) throw new Error('Use the production or development Copilot Harness HTTPS origin.');
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Use a three-part numeric package version.');
@@ -54,9 +54,9 @@ export function buildRemoteMcpPackage({ origin = environments.production.origin,
   ignored(zipPath);
   for (const member of members) ignored(join(packageDir, member));
 
-  // Preserve the original schema versions, permissions, agent/action IDs,
-  // namespace and dynamic runtime shape. Change branding and endpoint only.
-  const manifest = JSON.parse(readFileSync(join(reference, 'manifest.json'), 'utf8'));
+  // The harness definitions own identity and metadata. Inject environment and
+  // credential details only when generating private package artifacts.
+  const manifest = JSON.parse(readFileSync(join(here, 'copilot-harness.manifest.json'), 'utf8'));
   manifest.id = config.appId;
   manifest.version = version;
   manifest.name = { short: config.name, full: config.name };
@@ -66,10 +66,10 @@ export function buildRemoteMcpPackage({ origin = environments.production.origin,
   manifest.developer.termsOfUseUrl = `${origin}/terms`;
   manifest.validDomains = [new URL(origin).hostname];
   manifest.copilotAgents.declarativeAgents = [{ id: config.agentId, file: 'declarativeAgent.json' }];
-  const agent = JSON.parse(readFileSync(join(reference, 'declarativeAgent.json'), 'utf8'));
+  const agent = JSON.parse(readFileSync(join(here, 'copilot-harness.agent.json'), 'utf8'));
   agent.name = config.name;
   agent.actions = [{ id: config.actionId, file: 'ai-plugin.json' }];
-  const plugin = JSON.parse(readFileSync(join(reference, 'ai-plugin.json'), 'utf8'));
+  const plugin = JSON.parse(readFileSync(join(here, 'copilot-harness.plugin.json'), 'utf8'));
   plugin.name_for_human = 'Workspace Tools';
   plugin.namespace = config.namespace;
   plugin.runtimes[0].spec.url = `${origin}/${key}/mcp`;

@@ -31,21 +31,21 @@ describe('native MCP builder using the existing agent package', () => {
     expect(manifest.manifestVersion).toBe(originalManifest.manifestVersion);
     expect(manifest.permissions).toEqual(originalManifest.permissions);
     expect(manifest.name.short).toBe('Copilot Harness');
-    expect(manifest.copilotAgents.declarativeAgents).toEqual([{ id: 'sentinelMcpAgent', file: 'declarativeAgent.json' }]);
+    expect(manifest.copilotAgents.declarativeAgents).toEqual([{ id: 'copilotHarnessAgent', file: 'declarativeAgent.json' }]);
     expect(agent.$schema).toBe(originalAgent.$schema);
     expect(agent.instructions).toBe(originalAgent.instructions);
-    expect(agent.actions).toEqual([{ id: 'sentinelMcpAction', file: 'ai-plugin.json' }]);
+    expect(agent.actions).toEqual([{ id: 'workspaceTools', file: 'ai-plugin.json' }]);
     expect(plugin.schema_version).toBe(originalPlugin.schema_version);
     expect(plugin.description_for_model).toBe(originalPlugin.description_for_model);
     expect(plugin.functions).toEqual(originalPlugin.functions);
-    expect(plugin.namespace).toBe('sentinelmcp');
+    expect(plugin.namespace).toBe('workspace');
     expect(plugin.runtimes).toEqual([{ type: 'RemoteMCPServer', auth: { type: 'None' }, spec: { url: `https://copilot-harness.ravimakes.com/${key}/mcp` }, run_for_functions: ['*'] }]);
     expect(execFileSync('unzip', ['-Z1', result.zipPath], { encoding: 'utf8' }).trim().split('\n').sort()).toEqual(['ai-plugin.json', 'color.png', 'declarativeAgent.json', 'manifest.json', 'outline.png']);
     expect(lstatSync(result.zipPath).mode & 0o777).toBe(0o600);
     expect(lstatSync(result.packageDir).mode & 0o777).toBe(0o700);
     for (const name of ['manifest.json', 'declarativeAgent.json', 'ai-plugin.json', 'color.png', 'outline.png']) expect(lstatSync(join(result.packageDir, name)).mode & 0o777).toBe(0o600);
   });
-  it('keeps the existing development identity and uses the same key', () => {
+  it('uses a separate development app with the harness identity and same key', () => {
     const opts = options();
     const prod = buildRemoteMcpPackage(opts);
     const dev = buildRemoteMcpPackage({ ...opts, origin: 'https://copilot-harness-dev.ravimakes.com' });
@@ -54,8 +54,8 @@ describe('native MCP builder using the existing agent package', () => {
     expect(manifest.id).toBe('61b5a977-568f-4940-9b1f-c9a48f96dca0');
     expect(manifest.id).not.toBe(json(prod.zipPath, 'manifest.json').id);
     expect(manifest.name.short).toBe('Copilot Harness Dev');
-    expect(manifest.copilotAgents.declarativeAgents[0].id).toBe('sentinelMcpDevAgent');
-    expect(plugin.namespace).toBe('sentinelmcpdev');
+    expect(manifest.copilotAgents.declarativeAgents[0].id).toBe('copilotHarnessAgent');
+    expect(plugin.namespace).toBe('workspace');
     expect(plugin.runtimes[0].spec.url).toBe(`https://copilot-harness-dev.ravimakes.com/${key}/mcp`);
   });
   it('rejects missing or malformed credentials before creating output', () => {

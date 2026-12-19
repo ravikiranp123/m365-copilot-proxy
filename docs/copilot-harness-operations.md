@@ -7,9 +7,12 @@ We built a Microsoft 365 declarative agent named **Copilot Harness** with a
 discovery (`functions: []`, `run_for_functions: ["*"]`).
 
 The package contains `manifest.json`, `declarativeAgent.json`, `ai-plugin.json`,
-`color.png` and `outline.png`. The builder reuses the checked-in native MCP
-package at `scripts/da-app/pkg-remote-mcp`, including its schema versions,
-permissions and icons.
+`color.png` and `outline.png`. The source definitions are `scripts/da-app/copilot-harness.manifest.json`,
+`copilot-harness.agent.json` and `copilot-harness.plugin.json`. They retain the
+native MCP schema versions and permissions; icons come from `pkg-remote-mcp`.
+Both environments use agent ID `copilotHarnessAgent`, action `workspaceTools`
+and plugin namespace `workspace`, with separate production/development app GUIDs.
+The builder injects the environment and shared key into private output only.
 
 Production uses `https://copilot-harness.ravimakes.com/<key>/mcp` on port 4141.
 Development uses `https://copilot-harness-dev.ravimakes.com/<key>/mcp` on port 4241.
@@ -36,7 +39,7 @@ scripts/da-app/copilot-harness.zip
 scripts/da-app/copilot-harness-dev.zip
 ```
 
-The current default package version is `1.1.1`. The second positional argument
+The current default package version is `1.1.2`. The second positional argument
 sets the version when building an update:
 
 ```sh
@@ -82,6 +85,6 @@ The current installed production agent uses:
 T_eaf7f8e8-e5a1-d046-5581-b06c4a59ff5e.copilotHarnessAgent
 ```
 
-The current builder emits local IDs `sentinelMcpAgent` and `sentinelMcpDevAgent`.
-Those rebuilt packages have not replaced the installed production app. After
-installing a new package, copy its actual full agent ID and update the binding.
+The builder emits local ID `copilotHarnessAgent` for both apps. Source changes do
+not update the installed app. After installing an update, copy its actual full
+agent ID and update the binding; do not infer it from the local ID or app GUID.
