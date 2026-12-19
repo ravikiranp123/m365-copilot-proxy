@@ -464,11 +464,17 @@ export class SessionPool {
    * that rewrites old replies still continues; with several, guessing would put
    * one session's turn into another's thread.
    */
-  resolve(messages: ParsedMessage[], tools?: ChatBody["tools"], sessionKey?: string, backend: Backend = "chat"): ConversationState {
+  resolve(messages: ParsedMessage[], tools?: ChatBody["tools"], sessionKey?: string, backend: Backend = "chat", conversationId?: string): ConversationState {
     this.evictStale();
 
     const fingerprint = this.fingerprint(messages, tools, sessionKey, backend);
     const bucket = this.conversations.get(fingerprint) ?? [];
+    if (conversationId) {
+      const owner = bucket.find((state) => state.session.conversationId === conversationId);
+      if (!owner) throw new ManagedThreadSessionError("managed_thread_identity_conflict");
+      owner.lastAccessedAt = Date.now();
+      return owner;
+    }
     const candidates = bucket.filter((s) => s.activeRequests === 0 && messages.length > s.sentMessageCount);
     const own = candidates.find((s) => s.lastReply !== null && s.lastReply === replyKey(messages[s.sentMessageCount]))
       ?? (bucket.length === 1 ? candidates[0] : undefined);
@@ -853,13 +859,26 @@ export async function handleChatCompletion(
   const chat = route.backend === "chat";
   const noteOutcome = (throttled: boolean, cid: string) => { if (chat) noteRequestOutcome(throttled, cid); };
   const sideChannel = !opts.managedThread && isEphemeralSideChannel(body);
+  let resumeConversationId: string | undefined;
+  if (!sideChannel && !opts.managedThread && opts.mcpBridge) {
+    for (let i = body.messages.length - 1; i >= 0; i--) {
+      const message = body.messages[i]!;
+      if (message.role !== "tool") break;
+      const cid = message.tool_call_id ? opts.mcpBridge.parkedConversationId(message.tool_call_id) : undefined;
+      if (!cid) continue;
+      if (resumeConversationId && resumeConversationId !== cid) {
+        return managedThreadErrorResponse("managed_thread_identity_conflict");
+      }
+      resumeConversationId = cid;
+    }
+  }
   let conv: ConversationState;
   try {
     conv = opts.managedThread
       ? pool.resolveManagedThread(opts.managedThread, route.model, route.backend)
       : sideChannel
         ? pool.createEphemeralConversation(route.backend)
-        : pool.resolve(body.messages, body.tools, body.prompt_cache_key ?? body.user, route.backend);
+        : pool.resolve(body.messages, body.tools, body.prompt_cache_key ?? body.user, route.backend, resumeConversationId);
   } catch (error) {
     if (error instanceof ManagedThreadSessionError) return managedThreadErrorResponse(error.code);
     throw error;

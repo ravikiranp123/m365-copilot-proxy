@@ -428,6 +428,11 @@ export class McpToolBridge {
     return this.parkedCalls.has(callId);
   }
 
+  /** Identify the worker-local session before resolving a parked tool result. */
+  parkedConversationId(callId: string): string | undefined {
+    return this.parkedCalls.get(callId)?.conversationId;
+  }
+
   /**
    * Begin tracking a background M365 turn for `conversationId`.
    * If a previous active turn exists for the same conversation, it is aborted and cleaned up.

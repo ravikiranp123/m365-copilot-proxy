@@ -9,6 +9,7 @@ import { McpToolBridge } from "./mcp-bridge.js";
 export {
   SessionPool,
   handleChatCompletion,
+  isEphemeralSideChannel,
   ManagedThreadSessionError,
   type ManagedThreadKey,
   type ManagedThreadSessionDescriptor,

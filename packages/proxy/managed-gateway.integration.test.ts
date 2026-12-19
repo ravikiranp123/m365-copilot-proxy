@@ -16,6 +16,8 @@ const workers = new Map<string, {
   requests: Array<{ body: unknown; headers: Record<string, string | string[] | undefined> }>;
   prepares: Array<{ body: unknown; headers: Record<string, string | string[] | undefined> }>;
 }>();
+const fallbackStreamGates = new Map<string, { released: Promise<void>; release(): void }>();
+
 const prepareGates = new Map<string, {
   remaining: number;
   started: Promise<void>;
@@ -105,7 +107,7 @@ function startFixture(profile: string) {
   const ready = listen((req, res) => {
     if (req.method === "GET" && req.url === "/_internal/readiness") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ profile, authReady: true, recharge: { account: accountKeys.get(profile), waitMs: rechargeWaits.get(profile) ?? 0 }, capabilities: { backends: ["chat"], models: profile === "included" ? ["gpt-5.5"] : ["gpt-5.5", "gpt-6.1-sol"] } }));
+      res.end(JSON.stringify({ profile, authReady: true, recharge: { account: accountKeys.get(profile), waitMs: rechargeWaits.get(profile) ?? 0 }, capabilities: { backends: ["chat"], models: profile === "included" ? ["gpt-5.5", "claude-sonnet-4.6"] : ["gpt-5.5", "gpt-6.1-sol", "claude-sonnet-4.6"] } }));
       return;
     }
     if (req.method === "GET" && req.url === "/_internal/models") {
@@ -115,7 +117,7 @@ function startFixture(profile: string) {
         return;
       }
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ object: "list", data: (profile === "included" ? ["gpt-5.5"] : ["gpt-5.5", "gpt-6.1-sol"]).map(id => ({ id, object: "model", created: 0, owned_by: "microsoft" })) }));
+      res.end(JSON.stringify({ object: "list", data: (profile === "included" ? ["gpt-5.5", "claude-sonnet-4.6"] : ["gpt-5.5", "gpt-6.1-sol", "claude-sonnet-4.6"]).map(id => ({ id, object: "model", created: 0, owned_by: "microsoft" })) }));
       return;
     }
     if (req.method === "GET" && req.url === "/health") {
@@ -177,6 +179,26 @@ function startFixture(profile: string) {
       if (body.messages[0]?.content === INCOMPLETE_SSE_PROBE && body.stream) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         res.end(`data: ${JSON.stringify(SSE_PRELUDE)}\n\ndata: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "partial" }, finish_reason: null }] })}\n\n`);
+        return;
+      }
+      const opener = body.messages[0]?.content;
+      const fallbackGate = opener ? fallbackStreamGates.get(opener) : undefined;
+      if (fallbackGate && body.messages.length === 1) {
+        const tool_calls = [1, 2].map((index) => ({
+          index: index - 1, id: `${profile}-${opener}-${index}`, type: "function",
+          function: { name: "read", arguments: "{}" },
+        }));
+        if (body.stream) {
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          const frame = `data: ${JSON.stringify({ choices: [{ delta: { tool_calls }, finish_reason: "tool_calls" }] })}\n\n`;
+          res.write(frame.slice(0, 20));
+          setImmediate(() => res.write(frame.slice(20)));
+          await Promise.race([fallbackGate.released, once(res, "close")]);
+          if (!res.destroyed) res.end("data: [DONE]\n\n");
+        } else {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ choices: [{ message: { role: "assistant", tool_calls }, finish_reason: "tool_calls" }] }));
+        }
         return;
       }
       if (body.messages[0]?.content === "Start tool work") {
@@ -265,8 +287,8 @@ describe("managed fixed gateway over built Nitro", () => {
     await writeFile(configPath, JSON.stringify({
       routing: { mode: "auto", port },
       profiles: {
-        included: { port: included.port, models: ["gpt-5.5"] },
-        premium: { port: premium.port, models: ["gpt-5.5", "gpt-6.1-sol"] },
+        included: { port: included.port, models: ["gpt-5.5", "claude-sonnet-4.6"] },
+        premium: { port: premium.port, models: ["gpt-5.5", "gpt-6.1-sol", "claude-sonnet-4.6"] },
       },
     }));
 
@@ -320,7 +342,7 @@ describe("managed fixed gateway over built Nitro", () => {
     expect(response.status).toBe(200);
     const models = await response.json();
     const ids = models.data.map((model: { id: string }) => model.id);
-    expect(ids).toEqual(["gpt-5.5", "gpt-6.1-sol"]);
+    expect(ids).toEqual(["gpt-5.5", "claude-sonnet-4.6", "gpt-6.1-sol"]);
     expect(ids.every((id: string) => !id.startsWith("included/") && !id.startsWith("premium/"))).toBe(true);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.some((id: string) => id.includes("(code)"))).toBe(false);
@@ -468,6 +490,92 @@ describe("managed fixed gateway over built Nitro", () => {
     expect(await fallbackSecond.json()).toMatchObject({ fixture: firstJson.fixture });
   });
 
+  it.each([false, true])("pins fast parallel tool results to their owner (stream=%s)", async (stream) => {
+    const opener = `fallback-parallel-${stream}`;
+    const gate = Promise.withResolvers<void>();
+    fallbackStreamGates.set(opener, { released: gate.promise, release: gate.resolve });
+    const first = { role: "user", content: opener };
+    const send = (model: string, messages: unknown[], streaming = false) => fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, stream: streaming, messages }),
+    });
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      const initial = await send("included/gpt-5.5", [first], stream);
+      expect(initial.status).toBe(200);
+      if (stream) {
+        reader = initial.body!.getReader();
+        const decoder = new TextDecoder();
+        let frames = "";
+        while (!frames.includes("\n\n")) {
+          const part = await reader.read();
+          expect(part.done).toBe(false);
+          frames += decoder.decode(part.value, { stream: true });
+        }
+        expect(frames).toContain(`included-${opener}-2`);
+      } else {
+        expect(await initial.json()).toMatchObject({ choices: [{ finish_reason: "tool_calls" }] });
+      }
+      const calls = [1, 2].map((index) => ({
+        id: `included-${opener}-${index}`, type: "function", function: { name: "read", arguments: "{}" },
+      }));
+      const resume = (ids: string[]) => [first, { role: "assistant", tool_calls: calls },
+        ...ids.map((id) => ({ role: "tool", tool_call_id: id, content: "file contents" })),
+      ];
+      const wrongProfile = await send("premium/gpt-5.5", resume([calls[0]!.id]));
+      expect(wrongProfile.status).toBe(409);
+      const unknown = await send("gpt-5.5", resume(["unknown-call"]));
+      expect(unknown.status).toBe(409);
+      const mixed = await send("gpt-5.5", resume([calls[0]!.id, "unknown-call"]));
+      expect(mixed.status).toBe(409);
+      const [left, right] = await Promise.all(calls.map((call) => send("gpt-5.5", resume([call.id]))));
+      for (const response of [left, right]) {
+        expect(response.status).toBe(200);
+        expect(response.headers.get("x-m365-profile")).toBe("included");
+        expect(await response.json()).toMatchObject({ fixture: "included" });
+      }
+      const batch = await send("gpt-5.5", resume(calls.map((call) => call.id)));
+      expect(batch.status).toBe(200);
+      expect(await batch.json()).toMatchObject({ fixture: "included" });
+    } finally {
+      gate.resolve();
+      if (reader) {
+        while (!(await reader.read()).done) { /* Drain the delayed original response. */ }
+        reader.releaseLock();
+      }
+      fallbackStreamGates.delete(opener);
+    }
+  });
+
+  it.each(["marker", "metadata"])("routes auxiliary %s requests to included Sonnet without changing main affinity", async (classification) => {
+    const first = { role: "user", content: `aux-isolation-${classification}` };
+    const send = (model: string, messages: unknown[], extra: Record<string, unknown> = {}, headers: Record<string, string> = {}) => fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST", headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({ model, messages, ...extra }),
+    });
+    const original = await send("included/gpt-5.5", [first]);
+    expect(original.status).toBe(200);
+    await original.text();
+    const messages = [first, { role: "assistant", content: "Task completed." }, { role: "user", content:
+      classification === "marker" ? "<composer-prediction>Suggest a next step.</composer-prediction>" : "Suggest a next step.",
+    }];
+    const extra = classification === "metadata" ? { metadata: { omp_request_class: "side" } } : {};
+    const side = await send("included/gpt-6.1-sol", messages, extra, { "x-m365-thread-id": `aux-main-${classification}` });
+    expect(side.status).toBe(200);
+    expect(await side.json()).toMatchObject({ fixture: "included", model: "claude-sonnet-4.6" });
+    expect(workers.get("included")!.requests.at(-1)!.headers["x-m365-internal-thread-id"]).toBeUndefined();
+    const autoSide = await send("gpt-6.1-sol", messages, extra);
+    expect(autoSide.status).toBe(200);
+    expect(await autoSide.json()).toMatchObject({ model: "claude-sonnet-4.6" });
+    const unauthorizedSide = await send("unknown/gpt-6.1-sol", messages, extra);
+    expect(unauthorizedSide.status).toBe(403);
+    const conflict = await send("premium/gpt-5.5", [first, { role: "assistant", content: "Task completed." }, { role: "user", content: "Continue the task." }]);
+    expect(conflict.status).toBe(409);
+    const main = await send("gpt-5.5", [first, { role: "assistant", content: "Task completed." }, { role: "user", content: "Continue the task." }]);
+    expect(main.status).toBe(200);
+    expect(await main.json()).toMatchObject({ fixture: "included", model: "gpt-5.5" });
+  });
+
   it("routes a bare auto model to one eligible worker for a stable thread", async () => {
     const threadId = "auto-thread-first";
     const before = [...workers.values()].reduce((total, worker) => total + worker.requests.length, 0);
@@ -500,8 +608,8 @@ describe("managed fixed gateway over built Nitro", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     const snapshot = await response.json();
     expect(snapshot.profiles.map((profile: { name: string; models: string[] }) => [profile.name, profile.models])).toEqual([
-      ["included", ["gpt-5.5"]],
-      ["premium", ["gpt-5.5", "gpt-6.1-sol"]],
+      ["included", ["gpt-5.5", "claude-sonnet-4.6"]],
+      ["premium", ["gpt-5.5", "gpt-6.1-sol", "claude-sonnet-4.6"]],
     ]);
     expect(Array.isArray(snapshot.conversations)).toBe(true);
     expect(Array.isArray(snapshot.events)).toBe(true);

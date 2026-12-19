@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { getMessageContent } from "@m365-copilot/core";
+import { createLogger, getMessageContent } from "@m365-copilot/core";
 import {
   ChatCompletionRequest,
   type ManagedThreadRecord,
   ManagedThreadOwnershipError,
   type ParsedChatCompletionRequest,
   classifyProfileResponse,
+  isEphemeralSideChannel,
   loadProfileRegistry,
   type ManagedThreadOwnershipStore,
   type ProfileRegistry,
@@ -31,6 +32,7 @@ import {
 
 const MAX_THREAD_ID_LENGTH = 256;
 const ERROR_BODY_LIMIT = 64 * 1024;
+const log = createLogger("managed-chat");
 
 type GatewayRuntime = Extract<ManagedRuntime, { role: "gateway" }>;
 type Messages = ParsedChatCompletionRequest["messages"];
@@ -346,7 +348,8 @@ interface FallbackConversationBinding {
   profile: string;
   sentMessageCount: number;
   lastReply: string | null;
-  inFlight: boolean;
+  activeRequests: number;
+  toolCallIds: Set<string>;
   lastAccessedAt: number;
 }
 
@@ -377,14 +380,29 @@ function lookupFallbackProfile(
   const now = Date.now();
   for (const [key, list] of fallbackConversations) {
     const alive = list.filter((b) =>
-      (b.inFlight || now - b.lastAccessedAt <= FALLBACK_TTL_MS) && Object.hasOwn(registry.profiles, b.profile),
+      (b.activeRequests > 0 || now - b.lastAccessedAt <= FALLBACK_TTL_MS) && Object.hasOwn(registry.profiles, b.profile),
     );
     if (alive.length) fallbackConversations.set(key, alive);
     else fallbackConversations.delete(key);
   }
   const fingerprint = fallbackFingerprint(body);
   const bucket = fallbackConversations.get(fingerprint) ?? [];
-  const candidates = bucket.filter((b) => !b.inFlight && body.messages.length > b.sentMessageCount);
+  if (body.messages.at(-1)?.role === "tool") {
+    const callIds: string[] = [];
+    for (let i = body.messages.length - 1; i >= 0; i--) {
+      const message = body.messages[i]!;
+      if (message.role !== "tool") break;
+      if (!message.tool_call_id) return { fingerprint };
+      callIds.push(message.tool_call_id);
+    }
+    const owners = bucket.filter((binding) => callIds.every((id) => binding.toolCallIds.has(id)));
+    // Tool results must never be placed as fresh conversations, even if the
+    // previous response has not finished or its inspection is still draining.
+    const existing = owners.length === 1 ? owners[0] : undefined;
+    if (existing) existing.lastAccessedAt = now;
+    return { fingerprint, existing };
+  }
+  const candidates = bucket.filter((b) => b.activeRequests === 0 && body.messages.length > b.sentMessageCount);
   const matched = candidates.find((b) => b.lastReply !== null && b.lastReply === fallbackReplyKey(body.messages[b.sentMessageCount]))
     ?? (bucket.length === 1 ? candidates[0] : undefined);
   if (matched) matched.lastAccessedAt = now;
@@ -400,7 +418,7 @@ function acquireFallbackBinding(
   const now = Date.now();
   if (existing) {
     existing.profile = profile;
-    existing.inFlight = true;
+    existing.activeRequests += 1;
     existing.lastAccessedAt = now;
     return existing;
   }
@@ -408,7 +426,8 @@ function acquireFallbackBinding(
     profile,
     sentMessageCount: messageCount,
     lastReply: null,
-    inFlight: true,
+    activeRequests: 1,
+    toolCallIds: new Set(),
     lastAccessedAt: now,
   };
   const bucket = fallbackConversations.get(fingerprint) ?? [];
@@ -424,19 +443,66 @@ function releaseFallbackBinding(
   messageCount: number,
   created: boolean,
 ): void {
-  binding.inFlight = false;
+  binding.activeRequests -= 1;
   binding.lastAccessedAt = Date.now();
   if (succeeded) {
-    binding.sentMessageCount = messageCount;
+    binding.sentMessageCount = Math.max(binding.sentMessageCount, messageCount);
     return;
   }
-  if (created) {
+  if (created && binding.activeRequests === 0 && binding.toolCallIds.size === 0) {
     const bucket = fallbackConversations.get(fingerprint);
     if (!bucket) return;
     const next = bucket.filter((entry) => entry !== binding);
     if (next.length) fallbackConversations.set(fingerprint, next);
     else fallbackConversations.delete(fingerprint);
   }
+}
+
+/** Record tool ownership before forwarding any bytes to the harness. A tee's
+ * independent inspection branch can lag behind a fast tool-result POST. */
+function trackFallbackToolCalls(binding: FallbackConversationBinding, eventStream: boolean) {
+  const decoder = new TextDecoder();
+  let pending = "";
+  const observe = (text: string) => {
+    if (!text || text === "[DONE]") return;
+    try {
+      const payload = JSON.parse(text) as {
+        choices?: Array<{
+          delta?: { tool_calls?: Array<{ id?: string }> };
+          message?: Messages[number];
+        }>;
+      };
+      for (const choice of payload.choices ?? []) {
+        for (const call of choice.delta?.tool_calls ?? choice.message?.tool_calls ?? []) {
+          if (call.id) binding.toolCallIds.add(call.id);
+        }
+        if (choice.message) binding.lastReply = fallbackReplyKey(choice.message);
+      }
+    } catch {
+      // Non-JSON worker errors are classified by the terminal inspection.
+    }
+  };
+  const consume = (text: string) => {
+    pending += text;
+    if (!eventStream) return;
+    let end: number;
+    while ((end = pending.indexOf("\n")) !== -1) {
+      const line = pending.slice(0, end).replace(/\r$/, "");
+      pending = pending.slice(end + 1);
+      if (line.startsWith("data:")) observe(line.slice(5).trim());
+    }
+  };
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      consume(decoder.decode(chunk, { stream: true }));
+      controller.enqueue(chunk);
+    },
+    flush() {
+      consume(decoder.decode());
+      if (!eventStream) observe(pending);
+      else if (pending.startsWith("data:")) observe(pending.slice(5).trim());
+    },
+  });
 }
 
 async function handleFallbackManagedGatewayChat(input: {
@@ -460,7 +526,15 @@ async function handleFallbackManagedGatewayChat(input: {
     }
   }
 
-  const { fingerprint, existing } = lookupFallbackProfile(body, registry);
+  const sideChannel = isEphemeralSideChannel(body);
+  const { fingerprint, existing } = sideChannel
+    ? { fingerprint: "", existing: undefined }
+    : lookupFallbackProfile(body, registry);
+  const resumingTool = !sideChannel && body.messages.at(-1)?.role === "tool";
+  if (resumingTool && !existing) {
+    log.info(`Fallback tool resume rejected: requestId=${input.observation.requestId} fingerprint=${fingerprint.slice(0, 12)} reason=no-unique-owner`);
+    return jsonError(409, "managed_thread_conflict", "No unique owning conversation exists for these tool results; retry with the original session and tool catalog.", "conflict_error");
+  }
   let profile: string | undefined = existing?.profile ?? (resolved.kind === "route" ? resolved.profile : undefined);
   let lease: ManagedAutoPlacementLease | undefined;
   let placementReason: "owned" | "scheduled" | "explicit" = existing ? "owned" : "explicit";
@@ -473,7 +547,6 @@ async function handleFallbackManagedGatewayChat(input: {
   }
 
   // Never switch workers mid-tool-loop: a parked native MCP tools/call lives on the owning worker.
-  const resumingTool = body.messages.at(-1)?.role === "tool";
   if (profile && autoBare && existing && !resumingTool) {
     const currentPort = registry.profiles[profile]?.port;
     if (currentPort) {
@@ -531,6 +604,7 @@ async function handleFallbackManagedGatewayChat(input: {
   });
   profileEvents.record({ type: "profile_selected", at: Date.now(), requestId: input.observation.requestId, profile, reason: placementReason });
 
+  log.info(`Fallback dispatch: requestId=${input.observation.requestId} profile=${profile} model=${body.model} reason=${placementReason} auxiliary=${sideChannel} toolResume=${resumingTool} activeRequests=${existing?.activeRequests ?? 0}`);
   const createdBinding = !existing;
   let activeBinding: FallbackConversationBinding | undefined;
   let dispatched = false;
@@ -542,7 +616,7 @@ async function handleFallbackManagedGatewayChat(input: {
       signal: input.signal,
     }, () => {
       dispatched = true;
-      activeBinding = acquireFallbackBinding(fingerprint, existing, profile!, body.messages.length);
+      if (!sideChannel) activeBinding = acquireFallbackBinding(fingerprint, existing, profile!, body.messages.length);
       if (lease) lease.begin();
       else profileHealth.begin(profile!);
     });
@@ -569,8 +643,11 @@ async function handleFallbackManagedGatewayChat(input: {
       lease?.release();
       return new Response(null, { status: upstream.status, statusText: upstream.statusText, headers });
     }
-    const [clientBody, inspectStream] = upstream.body.tee();
     const eventStream = (contentType ?? "").includes("text/event-stream");
+    const trackedBody = activeBinding
+      ? upstream.body.pipeThrough(trackFallbackToolCalls(activeBinding, eventStream))
+      : upstream.body;
+    const [clientBody, inspectStream] = trackedBody.tee();
     const inspection = inspectBody(inspectStream, upstream, input.observation.onFirstOutput, false).then((result) => {
       const throttled = result.errorCode === "m365_throttled";
       const failure = classifyProfileResponse({
@@ -644,6 +721,27 @@ export async function handleManagedGatewayChat(input: {
     body = ChatCompletionRequest.parse(input.body);
   } catch {
     return jsonError(500, "managed_thread_store_unavailable", "Managed routing or durable thread ownership configuration is unavailable.", "server_error");
+  }
+
+  if (isEphemeralSideChannel(body)) {
+    const originalRoute = resolveFixedModelRoute(body.model, registry);
+    if (originalRoute.kind === "unknown-profile") {
+      return jsonError(403, "profile_not_allowed", "The requested profile is not available.", "permission_error");
+    }
+    const requestedModel = body.model;
+    body.model = originalRoute.kind === "route"
+      ? `${originalRoute.profile}/claude-sonnet-4.6`
+      : "claude-sonnet-4.6";
+    log.info(`Auxiliary model override: requestId=${input.observation.requestId} requested=${requestedModel} selected=${body.model} scenario=included`);
+    // Auxiliary requests are independent of the main thread even if the client
+    // reuses its header. Every configured Sonnet 4.6 default is included/native.
+    return handleFallbackManagedGatewayChat({
+      raw: { ...(input.raw as Record<string, unknown>), model: body.model },
+      body,
+      registry,
+      signal: input.signal,
+      observation: input.observation,
+    });
   }
 
   if (!headerProvided || !threadHeader) {

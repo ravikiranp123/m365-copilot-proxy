@@ -9363,3 +9363,46 @@ default were restored, with another restart, after the comparison. No permanent
 code changes. Captures: `.probe-runtime/profile-onboarding/three-turn-results.json`
 (StreamHub portion) and `three-turn-chathub-results.json`.
 
+### F71.16 — Fast native tool resumes lost fallback affinity; auxiliary requests were already detected (`2026-12-20`) 🟡
+
+We traced one affected OMP sequence in the profile debug logs. On testuser10003,
+`read` call `call_89d1cb7bc1a44f1a` remained parked while a fast continuation went
+to testuser10004 and opened a new conversation. The gateway excluded every
+`inFlight` fallback binding before checking ownership, so a tool-result POST
+could be scheduled as fresh work while the prior response was still draining.
+We now record emitted tool IDs before forwarding response bytes, require a
+unique owner for all trailing tool results, and retain that owner across
+parallel resumes. Unknown or conflicting ownership returns 409 instead of
+opening another upstream turn. Worker-local session selection also uses the
+parked call's conversation ID rather than the advancing transcript checkpoint.
+
+The three suspected suggestion requests on testuser10001 (19:33:22Z),
+testuser1000 (19:35:11Z), and testuser10005 (19:35:26Z) already logged
+`Ephemeral side-channel turn isolated from SessionPool and native MCP`. Our
+initial claim that detection failed was wrong. They still requested Opus 5.5,
+which isolation alone does not make free. At the user's direction the gateway
+now routes detected auxiliary requests to Sonnet 4.6; all fourteen active
+profiles configure that model as Chathub/native/included. Auxiliary requests
+bypass main-thread affinity even if OMP reuses its thread header or tool set.
+Dispatch logs include request ID, selected profile/model, auxiliary status,
+and whether a tool result is resuming an existing owner.
+
+This is n=1 observed routing failure, not proof that all missing-tool messages
+have this cause. The separate heavy-turn reports without further callbacks
+remain unexplained. **Falsification:** a valid fast tool-result POST changes its
+owning profile/conversation, or a detected auxiliary request still reaches a
+worker as a paid model.
+
+The repair passed 440 targeted tests in seven files, including delayed SSE
+completion with fast parallel tool-result POSTs, JSON tool ownership, unknown
+and mixed call IDs, explicit profile conflicts, and marker/metadata auxiliary
+classification. After rebuilding and restarting the gateway and fourteen
+workers, one live testuser10003 request named `claude-opus-5.5` with
+`metadata.omp_request_class=side`. It returned HTTP 200, response model
+`claude-sonnet-4.6`, and exact content `AUX_ROUTE_OK`. The worker logged
+`scenario=OfficeWebIncludedCopilot`, `transport=chathub`, and side-channel
+isolation with `agent=none` (n=1). No paid model was dispatched for that smoke.
+All fourteen workers were ready with zero active requests after restart;
+h2564 stayed stopped. This verifies the auxiliary override, not an end-to-end
+replay of the original heavy-tool failure.
+

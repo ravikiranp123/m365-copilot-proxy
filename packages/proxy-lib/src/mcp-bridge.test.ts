@@ -106,10 +106,13 @@ describe("McpToolBridge", () => {
     expect(ev1.toolName).toBe("read_file");
     expect(ev1.toolArgs).toEqual({ path: "a.txt" });
     expect(bridge.hasParkedCall(ev1.callId)).toBe(true);
+    expect(bridge.parkedConversationId(ev1.callId)).toBe(cid);
+    expect(bridge.parkedConversationId("unknown-call")).toBeUndefined();
 
     // OpenAI client returns role:"tool" -> unparks HTTP POST /mcp
     const resumed = bridge.resolveToolResult(ev1.callId, "file-contents-42");
     expect(resumed).toBe(cid);
+    expect(bridge.parkedConversationId(ev1.callId)).toBeUndefined();
     const mcpRes = await mcpCallPromise;
     expect(mcpRes.status).toBe(200);
     const mcpJson = (await mcpRes.json()) as { result: { resultType: string; isError: boolean; content: Array<{ text: string }> } };
