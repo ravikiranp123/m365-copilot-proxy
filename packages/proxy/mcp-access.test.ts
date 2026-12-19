@@ -19,7 +19,7 @@ vi.mock("@m365-copilot/proxy-lib", async (importOriginal) => ({
 vi.mock("./lib/managed-runtime", () => ({ managedRuntime: () => state.runtime }));
 vi.mock("./lib/managed-thread-state", () => ({ managedThreadOwnership: () => ({ lookupConversation: state.owner }) }));
 vi.mock("./lib/managed-readiness", () => ({ checkManagedWorkerReadiness: state.readiness }));
-vi.mock("./server-pool", () => ({ mcpBridge: { handleRequest: state.bridge } }));
+vi.mock("./server-pool", () => ({ mcpBridge: { handleRequest: state.bridge, ownsConversation: () => true } }));
 
 const servers: Server[] = [];
 let gatewayUrl = "";

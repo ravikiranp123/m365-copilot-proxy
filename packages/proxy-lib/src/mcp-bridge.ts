@@ -335,6 +335,9 @@ export function buildNativeMcpResponse(
 }
 
 export class McpToolBridge {
+  ownsConversation(conversationId: string): boolean {
+    return this.toolsByConversation.has(conversationId);
+  }
   private readonly timeoutMs: number;
   private readonly toolsByConversation = new Map<string, McpToolDefinition[]>();
   private fallbackTools: McpToolDefinition[] = [];

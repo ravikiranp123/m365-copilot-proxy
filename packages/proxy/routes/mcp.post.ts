@@ -48,12 +48,40 @@ export default defineEventHandler(async (event) => {
       const state = readiness[index];
       return state.status === "ready" && !state.stale;
     });
-    // Ordinary clients have no managed thread record. Stopped profiles sharing
-    // the agent are not candidates; tools/call still verifies the conversation.
-    if (!owner && readyCandidates.length !== 1) {
+    // Ordinary OMP conversations are registered in the destination worker's
+    // bridge, not in the managed-thread store. Ask ready workers using a
+    // side-effect-free discovery request; never broadcast the actual tools/call.
+    let owningCandidates = readyCandidates;
+    if (!owner && readyCandidates.length > 1) {
+      const ownership = await Promise.all(readyCandidates.map(async ([name, candidate]) => {
+        const headers = new Headers(req.headers);
+        for (const header of Object.values(MANAGED_WORKER_HEADERS)) headers.delete(header);
+        headers.set(MANAGED_WORKER_HEADERS.profile, name);
+        headers.delete("authorization");
+        headers.delete("x-api-key");
+        // This request has a new JSON body. Incoming transport framing belongs
+        // to the original callback and must not be reused.
+        headers.delete("content-length");
+        headers.delete("transfer-encoding");
+        headers.delete("content-encoding");
+        try {
+          const response = await fetch(`http://127.0.0.1:${candidate.port}${path}`, {
+            method: "POST", headers,
+            body: JSON.stringify({ jsonrpc: "2.0", id: "ownership", method: "server/discover", params: {} }),
+            signal: AbortSignal.timeout(5000), redirect: "error",
+          });
+          await response.body?.cancel();
+          return response.ok && response.headers.get("x-m365-mcp-owner") === "true";
+        } catch {
+          return false;
+        }
+      }));
+      owningCandidates = readyCandidates.filter((_, index) => ownership[index]);
+    }
+    if (!owner && owningCandidates.length !== 1) {
       return Response.json({ error: "Unknown or ambiguous MCP conversation" }, { status: 404 });
     }
-    const profileName = owner ? owner.profile : readyCandidates[0][0];
+    const profileName = owner ? owner.profile : owningCandidates[0][0];
     const profile = profiles[profileName];
     if (!profile?.env?.M365_NATIVE_MCP_AGENT_ID?.trim()) {
       return Response.json({ error: "Owning profile does not support native MCP" }, { status: 403 });
@@ -78,5 +106,9 @@ export default defineEventHandler(async (event) => {
       return Response.json({ error: "Native-MCP profile is unreachable" }, { status: 502 });
     }
   }
-  return mcpBridge.handleRequest(req);
+  const response = await mcpBridge.handleRequest(req);
+  if (runtime.role === "worker") {
+    response.headers.set("x-m365-mcp-owner", String(mcpBridge.ownsConversation(req.headers.get("x-microsoft-ai-conversationid") ?? "")));
+  }
+  return response;
 });

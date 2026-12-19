@@ -16,7 +16,7 @@ vi.mock("@m365-copilot/proxy-lib", async (importOriginal) => ({
 vi.mock("./lib/managed-runtime", () => ({ managedRuntime: () => state.runtime }));
 vi.mock("./lib/managed-thread-state", () => ({ managedThreadOwnership: () => ({ lookupConversation: state.owner }) }));
 vi.mock("./lib/managed-readiness", () => ({ checkManagedWorkerReadiness: state.readiness }));
-vi.mock("./server-pool", () => ({ mcpBridge: { handleRequest: state.bridge } }));
+vi.mock("./server-pool", () => ({ mcpBridge: { handleRequest: state.bridge, ownsConversation: () => true } }));
 
 let handle: (event: Request) => Promise<Response>;
 const agent = "shared-native-agent";
@@ -64,10 +64,34 @@ describe("gateway native MCP callbacks", () => {
     expect(forwarded.get("x-m365-internal-profile")).toBe("ato");
   });
 
-  it("rejects ordinary callbacks when multiple matching workers are ready", async () => {
+  it("rejects ordinary callbacks when no ready worker owns the conversation", async () => {
     state.readiness.mockResolvedValue({ status: "ready", stale: false });
     expect((await handle(request())).status).toBe(404);
-    expect(state.fetch).not.toHaveBeenCalled();
+    expect(state.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("routes to the owning bridge with two ready workers", async () => {
+    state.readiness.mockResolvedValue({ status: "ready", stale: false });
+    state.fetch.mockImplementation(async (url: string, init: RequestInit) => {
+      if (typeof init.body === "string") {
+        expect(new Headers(init.headers).has("content-length")).toBe(false);
+        expect(new Headers(init.headers).has("transfer-encoding")).toBe(false);
+        expect(new Headers(init.headers).has("content-encoding")).toBe(false);
+        expect(JSON.parse(init.body).method).toBe("server/discover");
+        return Response.json({}, { headers: { "x-m365-mcp-owner": String(url.includes("4147")) } });
+      }
+      expect(url).toBe("http://127.0.0.1:4147/mcp");
+      return Response.json({ result: { tools: [] } });
+    });
+    expect((await handle(request({ "content-length": "58", "content-encoding": "identity" }))).status).toBe(200);
+    expect(state.fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("rejects conflicting ownership claims", async () => {
+    state.readiness.mockResolvedValue({ status: "ready", stale: false });
+    state.fetch.mockImplementation(async () => Response.json({}, { headers: { "x-m365-mcp-owner": "true" } }));
+    expect((await handle(request())).status).toBe(404);
+    expect(state.fetch).toHaveBeenCalledTimes(2);
   });
 
   it.each([{ status: "unavailable" }, { status: "auth-pending", stale: false }, { status: "ready", stale: true }])(

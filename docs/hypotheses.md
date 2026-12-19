@@ -9064,3 +9064,70 @@ conversation's schemas, or loses a valid returned tool call before OMP executes
 it. **Probe:** compare requested schemas, MCP `tools/list`, M365's selected
 functions and returned calls for the same mixed task on Opus 4.8 and Sonnet 4.6;
 keep each fresh sample, including failures, without changing the model policy.
+
+### F71.10 — Directory onboarding through CLI (`2026-12-19`)
+
+🟢 We assigned `CCIBOTS_PRIVPREV_VIRAL` to the previously unlicensed
+`testuser10@secadvbot.onmicrosoft.com` through Microsoft Graph using m365 CLI
+12.1.0. The assignment was accepted at 12:57:36.709Z; all three user service
+plans reported Success at 12:57:39.831Z, about 3.1 seconds later (n=1, secadvbot).
+A second run found the assignment Active and did not assign again. This proves
+directory assignment/provisioning, not Copilot access or trial renewal. The
+reported half-hour service delay remains unmeasured; we do not turn Graph's fast
+result into a claim that it has gone away.
+
+🟡 We also created the security group Copilot Harness Users
+(`ba2233f5-47fd-43ee-a39e-a429ac0d8457`), added already-licensed testuser1, and
+read membership back. A second run reused both group and membership. Actual
+agent deployment is untested until the admin selects this group for both Publish
+and Deploy on the installed app; first-use Workspace Tools Allow remains a
+separate possible gate. No workers were started and ato was untouched.
+
+The probes live in `scripts/profile-onboarding-probe.mjs`, with ten focused tests.
+Captures are `.probe-runtime/profile-onboarding/license-dfd7092d-7e63-4e0b-ae50-156a6c6a38f1.jsonl`
+and `deployment-51abbfd7-2361-4a12-9036-b9f37c93bae5.jsonl` in the same directory.
+**Falsification:** a provisioned new user still cannot access the deployed agent
+or execute a real tool; this would show that directory provisioning alone is not
+sufficient. Test one sequential included Opus 4.8 read/result loop after audience
+propagation and any required consent, rather than burning model turns while
+polling license state.
+
+### F71.11 — Shared-agent MCP callbacks need correct ownership and framing (`2026-12-19`)
+
+🔴 Two ready profiles sharing Copilot Harness failed even with identical
+read/bash catalogs. Both OMP requests produced no client tool executions. For
+those same conversation IDs, gateway tools/list returned 404 while the owning
+worker returned 200, ownership=true, and the correct two tools. Different catalogs
+were therefore not necessary to reproduce the failure.
+
+The ownership resolver synthesized a server/discover body but retained the
+incoming Content-Length. In the controlled transport probe, the original body
+was 58 bytes and the replacement was 73 bytes; the request timed out. The resolver
+caught that failure and treated the owner as absent. We removed Content-Length,
+Transfer-Encoding and Content-Encoding from the synthesized request, leaving
+fetch to frame its own body. This corrects a defect in our earlier ownership fix,
+not a Microsoft schema limitation.
+
+🟢 With both workers still running, both ato and testuser10 completed real OMP
+read/result loops using included Opus 4.8 after the correction. The first sweep
+used two tools for each profile. The second used OMP's normal eleven tools for ato
+and read/bash for testuser10: both completed and Microsoft fetched the correct
+per-conversation catalog (n=1 per profile per sweep). Six interleaved local
+callback queries also returned the expected eleven/two catalogs without leakage.
+The initial sweeps were sequential. A subsequent simultaneous sweep launched
+both OMP processes two milliseconds apart, with 15.552 seconds of process overlap.
+Both native sessions overlapped; Microsoft fetched eleven/two tools, invoked each
+profile's read tool, and both clients returned their own exact file contents
+(n=1 concurrent pair). Fifty scoped tests and the proxy build passed after the
+source change.
+
+Keep one shared agent, but route callbacks by conversation ownership and return
+only that conversation's tool schemas. Never merge catalogs or broadcast
+execution. Unknown/conflicting ownership must fail closed; browser-only discovery
+without a registered proxy conversation remains a separate bootstrap boundary.
+Captures: `.probe-runtime/profile-onboarding/multi-same-catalog.json`,
+`multi-repaired-same-catalog.json`, `multi-different-catalog.json` and
+`interleaved-catalogs.json` and `multi-simultaneous.json` in the same directory.
+**Falsification:** a correctly
+framed callback still reaches the wrong worker or catalog for a known conversation.
+
