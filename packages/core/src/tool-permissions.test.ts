@@ -14,14 +14,15 @@ describe('saved group-wide permission',()=>{
   try {expect(await reconcilePermissions('a',[tool('learn')])).toMatchObject({scope:'tool',verified:[],pending:['learn']});}
   finally {vi.unstubAllEnvs();}
  });
- it('verifies missing individual rows only when the exact Workspace Tools group is Always allow',async()=>{
+ it.each(['group','wildcard'] as const)('verifies missing rows only for exact %s-wide Workspace Tools Always allow',async(scope)=>{
   vi.stubEnv('M365_NATIVE_MCP_AGENT_ID','a');
   const clickable={click:async()=>{},first(){return this;}};
   const group={count:async()=>1,innerText:async()=> 'Always allow'};
-  const dialog={last(){return this;},getByRole:(role:string,options?:{name?:string})=>role==='combobox'?(options?.name==='Permission for Workspace Tools'?group:{count:async()=>0}):clickable};
+  const permissionName=scope==='group'?'Permission for Workspace Tools':'Permission for * (Workspace Tools)';
+  const dialog={last(){return this;},getByRole:(role:string,options?:{name?:string})=>role==='combobox'?(options?.name===permissionName?group:{count:async()=>0}):clickable};
   const page={getByRole:(role:string)=>role==='dialog'?dialog:clickable};
   vi.mocked(withProfileBrowser).mockImplementation(async operation=>operation(page as never,'u'));
-  try {expect(await reconcilePermissions('a',[tool('ask'),tool('learn')])).toMatchObject({scope:'group',verified:['ask','learn'],pending:[]});}
+  try {expect(await reconcilePermissions('a',[tool('ask'),tool('learn')])).toMatchObject({scope,verified:['ask','learn'],pending:[]});}
   finally {vi.unstubAllEnvs();}
  });
 });

@@ -7,7 +7,7 @@ import { loadSecrets, withProfileBrowser } from './auth.js';
 import { createLogger } from './log.js';
 const log = createLogger('tool-permissions');
 export interface PermissionTool { name: string; description: string; inputSchema: Record<string, unknown> }
-export interface PermissionResult { agentId: string; user: string; verified: string[]; pending: string[]; error?: string; attempts?: number; scope?: 'group' | 'tool' }
+export interface PermissionResult { agentId: string; user: string; verified: string[]; pending: string[]; error?: string; attempts?: number; scope?: 'group' | 'wildcard' | 'tool' }
 export type PermissionRunner = (agentId: string, tools: PermissionTool[]) => Promise<PermissionResult>;
 /** Retry only propagation gaps, never identity/login/UI failures or model turns. */
 export async function retryPendingPermissions(runner: PermissionRunner, agentId: string, tools: PermissionTool[], options = { attempts: 4, delayMs: 10_000 }): Promise<PermissionResult> {
@@ -82,6 +82,10 @@ export async function reconcilePermissions(agentId: string, tools: PermissionToo
     const groupPermission=saved.getByRole('combobox',{name:'Permission for Workspace Tools',exact:true});
     if(await groupPermission.count()===1 && (await groupPermission.innerText()).trim()==='Always allow') {
       return {agentId,user,verified:tools.map(tool=>tool.name),pending:[],scope:'group'};
+    }
+    const wildcardPermission=saved.getByRole('combobox',{name:'Permission for * (Workspace Tools)',exact:true});
+    if(await wildcardPermission.count()===1 && (await wildcardPermission.innerText()).trim()==='Always allow') {
+      return {agentId,user,verified:tools.map(tool=>tool.name),pending:[],scope:'wildcard'};
     }
     const verified:string[]=[];
     for(const tool of tools) {
