@@ -3,6 +3,7 @@ import {
   awaitToolPermissions,
 } from "@m365-copilot/core";
 import {
+  buildChatModelsPayload,
   handleChatCompletion,
   nativeMcpAgentId,
   readRequestJson,
@@ -113,12 +114,17 @@ export async function prepareToolCatalog(
   }
 
 
+  const allowedModels = buildChatModelsPayload().data.map(model => model.id);
+  const warmupModel = allowedModels.includes("claude-opus-4.8")
+    ? "claude-opus-4.8"
+    : allowedModels[0] ?? "claude-opus-4.8";
+
   const localPool = new SessionPool();
   const threadId = crypto.randomUUID();
 
   const descriptor = localPool.prepareManagedThread(
     { threadId },
-    "claude-opus-4.8",
+    warmupModel,
   );
 
   const conversationId = descriptor.conversationId;
@@ -130,7 +136,7 @@ export async function prepareToolCatalog(
 
   try {
     const response = await handleChatCompletion({
-      model: "claude-opus-4.8",
+      model: warmupModel,
       stream: false,
       messages: [{
         role: "user",

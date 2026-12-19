@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, watch } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { parseEnv } from "node:util";
 import {
   buildManagedWorkerEnv, loadProfileRegistry, managedBaseEnvFrom, profileDataDirOf,
   profilesFilePath, type ProfileConfig, type ProfileRegistry,
@@ -103,11 +104,22 @@ async function defaultPrepare(name: string, port: number, tools: Tool[], catalog
   return data;
 }
 
+function loadProjectDotenv(): Record<string, string> {
+  const path = resolve(process.cwd(), ".env");
+  if (!existsSync(path)) return {};
+  const parsed = parseEnv(readFileSync(path, "utf8"));
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value === "string") result[key] = value;
+  }
+  return result;
+}
+
 async function defaultStart(name: string, profile: ProfileConfig): Promise<() => Promise<void>> {
   const entry = ["packages/proxy/.output/server/index.mjs", "packages/proxy/bin/m365-proxy.mjs"]
     .map(p => resolve(process.cwd(), p)).find(existsSync);
   if (!entry) throw new Error("Managed worker entry is unavailable");
-  const env = buildManagedWorkerEnv(name, profile, profilesFilePath(), managedBaseEnvFrom({}, process.env, false));
+  const env = buildManagedWorkerEnv(name, profile, profilesFilePath(), managedBaseEnvFrom(loadProjectDotenv(), process.env, false));
   const child: ChildProcess = spawn(process.execPath, [entry], { cwd: process.cwd(), env, stdio: "ignore" });
   if (!child.pid) throw new Error(`Unable to start worker ${name}`);
   const stop = async () => {
@@ -207,7 +219,8 @@ export class ToolCatalogSync {
           if ((this.attempts.get(attemptKey) ?? 0) >= 3) continue;
           if (this.busy.has(name)) continue;
           let stop: (() => Promise<void>) | undefined;
-          this.attempts.set(attemptKey, (this.attempts.get(attemptKey) ?? 0) + 1);
+          const prevAttempts = this.attempts.get(attemptKey) ?? 0;
+          this.attempts.set(attemptKey, prevAttempts + 1);
           try {
             // Only launch a worker if its existing listener is absent. Never restart an active worker.
             let live = false;
@@ -221,7 +234,10 @@ export class ToolCatalogSync {
               stop = await this.deps.start(name, profile);
               const deadline = Date.now() + BOOT_TIMEOUT_MS;
               while (Date.now() < deadline) {
-                if (this.foreground) break;
+                if (this.foreground) {
+                  this.attempts.set(attemptKey, prevAttempts);
+                  return;
+                }
                 await this.deps.delay(500);
                 try {
                   const response = await fetch(`http://127.0.0.1:${profile.port}/_internal/readiness`, {
@@ -232,10 +248,17 @@ export class ToolCatalogSync {
               }
               if (!live) throw new Error(`worker ${name} did not become ready`);
             }
-            if (this.foreground) return;
+            if (this.foreground) {
+              this.attempts.set(attemptKey, prevAttempts);
+              return;
+            }
             const result = await this.deps.prepare(name, profile.port, tools, id);
             (this.state.profiles[name] ??= {})[id] = result;
           } catch (error) {
+            if (this.foreground) {
+              this.attempts.set(attemptKey, prevAttempts);
+              return;
+            }
             (this.state.profiles[name] ??= {})[id] = { verified: false, pending: tools.map(t => t.function.name), error: String(error) };
           } finally {
             try { persist(this.deps.statePath, this.state); }
@@ -248,7 +271,12 @@ export class ToolCatalogSync {
     finally {
       this.running = false;
       if (this.reschedule) { this.reschedule = false; this.schedule(); }
-      const pending = Object.entries(this.state.profiles).some(([name, results]) => Object.keys(this.state.catalogs).some(id => !results[id]?.verified && (this.attempts.get(`${name}/${id}`) ?? 0) < 3));
+      const knownProfiles = new Set(Object.keys(this.state.profiles));
+      try {
+        for (const name of Object.keys(this.deps.registry().profiles)) knownProfiles.add(name);
+      } catch { /* keep saved keys */ }
+      const pending = [...knownProfiles].some(name =>
+        Object.keys(this.state.catalogs).some(id => !this.state.profiles[name]?.[id]?.verified && (this.attempts.get(`${name}/${id}`) ?? 0) < 3));
       if (pending && !this.foreground) {
         const timer = setTimeout(() => this.schedule(), RETRY_DELAY_MS);
         timer.unref();

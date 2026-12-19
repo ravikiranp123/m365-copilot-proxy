@@ -3,6 +3,7 @@ import {
   initialProfileHealth,
   noteProfileFailure,
   noteProfileSuccess,
+  releaseProfileRequest,
   setProfileProxyHealth,
   type ProfileFailureObservation,
   type ProfileHealth,
@@ -39,6 +40,10 @@ export class ProfileHealthStore {
 
   succeed(profile: string, now = Date.now()): ProfileHealth {
     return this.update(profile, noteProfileSuccess(this.ensure(profile), now));
+  }
+
+  release(profile: string): ProfileHealth {
+    return this.update(profile, releaseProfileRequest(this.ensure(profile)));
   }
 
   fail(

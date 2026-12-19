@@ -198,10 +198,10 @@ Full 216-cell table: `docs/model-matrix-full.md`. Real coverage 116/216 (h2564's
   model serves. `included` → 4.8/4.6; `paid`/`officeweb` → 5.5. The id string is
   just a label — the scenario decides.
 - **`officeweb` ≡ paid for identity** (serves 5.5), not a distinct tier.
-- **Budget spend is transport-dependent (F71.4):** metered Claude (Opus 5.5,
-  Sonnet 5.5) under `paid` — **chathub charges a daily unit** (`turn_consumed=true`),
-  **streamhub serves the same real model free** (`turn_consumed=false`). Agent axis
-  does not change spend. → streamhub+paid = real 5.5 at zero budget.
+- **StreamHub budget spend is unobservable, not free (F71.4 corrected `2026-12-19`):**
+  `handler.ts:2350` hardcodes `turn_consumed: chat && transport !== "streamhub" && !info.emptyReply`,
+  and StreamHub emits no `throttling.metering` frame on paid `Claude_Opus`. Opus 5.5
+  **does** deduct daily budget on StreamHub; only chathub reports it.
 - **Native tools turn-2:** Claude recovers on streamhub; GPT only on chathub
   (the discovery-wrapper staleness, see native-tools-architecture.md).
 - **h2564 = different class:** all Claude routes dead (`InternalError`, budgets
@@ -214,10 +214,10 @@ Transport/agent collapsed (they don't affect identity); spend noted where metere
 | requested id | included | paid | cost (paid) |
 |---|---|---|---|
 | claude-opus-4.8   | **Opus 4.8** | Opus 5.5 | — |
-| claude-opus-5.5   | Opus 4.8 (env-forced) | **Opus 5.5** | chathub −1 / **streamhub free** |
-| claude-sonnet-5.5 | Sonnet 4.6 | **Sonnet 5.5** | chathub −1 / **streamhub free** |
+| claude-opus-5.5   | Opus 4.8 (env-forced) | **Opus 5.5** | chathub −1 / streamhub charged (unobservable) |
+| claude-sonnet-5.5 | Sonnet 4.6 | **Sonnet 5.5** | chathub −1 / streamhub charged (unobservable) |
 | claude-sonnet-5   | Sonnet 4.6 | **Sonnet 5** | free both |
-| claude-auto       | GPT-5.6 (!) | Opus 5.5 | streamhub free — but model unobservable, don't ship |
+| claude-auto       | GPT-5.6 (!) | Opus 5.5 | unobservable spend & model, don't ship |
 | gpt-6-sol         | **GPT-6 reasoning** | GPT-6 reasoning | free both |
 | gpt-6.1-sol       | GPT-6 reasoning | GPT-6 reasoning | free both |
 | gpt-6.2-sol       | GPT-6 reasoning | GPT-6 reasoning | free both |
@@ -225,8 +225,8 @@ Transport/agent collapsed (they don't affect identity); spend noted where metere
 
 ### What ships (bold = recommended picks)
 - **claude-opus-4.8** — streamhub+included — free, unmetered daily driver.
-- **claude-opus-5.5** — streamhub+paid — real 5.5, free on streamhub but finite
-  daily Opus quota (the scarce one; exhausted in one working session on 2026-12-18).
+- **claude-opus-5.5** — paid — real 5.5, finite daily Opus quota (exhausted in one
+  working session on 2026-12-18; unobservable on streamhub, metered on chathub).
 - claude-sonnet-5.5 — streamhub+paid — real 5.5, generous daily quota.
 - claude-sonnet-4.6 — streamhub+included — free fallback.
 - gpt-6-sol — chathub+included — free (pending §5 3× confirm).

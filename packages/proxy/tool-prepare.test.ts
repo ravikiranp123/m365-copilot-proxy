@@ -1,7 +1,7 @@
 import {test,expect,vi,beforeEach} from 'vitest';
 const state=vi.hoisted(()=>({chat:vi.fn(),consent:vi.fn(),release:vi.fn(),discover:vi.fn(),was:vi.fn(()=>false),descriptor:{threadId:'t',sessionId:'s',conversationId:'c'}}));
 vi.mock('@m365-copilot/core',()=>({awaitToolPermissions:state.consent}));
-vi.mock('@m365-copilot/proxy-lib',()=>({handleChatCompletion:state.chat,nativeMcpAgentId:()=> 'agent',SessionPool:class{prepareManagedThread(){return state.descriptor;}},readRequestJson:vi.fn(),RequestBodyError:class extends Error{status=400;}}));
+vi.mock('@m365-copilot/proxy-lib',()=>({buildChatModelsPayload:()=>({object:'list',data:[{id:'claude-opus-4.8'}]}),handleChatCompletion:state.chat,nativeMcpAgentId:()=> 'agent',SessionPool:class{prepareManagedThread(){return state.descriptor;}},readRequestJson:vi.fn(),RequestBodyError:class extends Error{status=400;}}));
 vi.mock('./server-pool',()=>({mcpBridge:{wasDiscoveredByMicrosoft:state.was,discoverPreparationTools:state.discover,releasePreparationConversation:state.release}}));
 vi.mock('./lib/managed-runtime',()=>({managedRuntime:()=>({role:'worker'})}));
 vi.stubGlobal('defineEventHandler',(fn:unknown)=>fn);

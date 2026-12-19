@@ -64,7 +64,6 @@ export function loadUserPoolConfig(env: NodeJS.ProcessEnv = process.env): UserPo
   if (!sharedPassword && passFile && existsSync(passFile)) {
     sharedPassword = readFileSync(passFile, "utf8").trim() || undefined;
   }
-  sharedPassword ||= "defaultPass1";
   const num = (v: string | undefined, fallback: number, min = 0) => {
     const n = Number(v);
     return Number.isFinite(n) && n >= min ? Math.floor(n) : fallback;

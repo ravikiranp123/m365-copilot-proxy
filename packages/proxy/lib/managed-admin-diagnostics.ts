@@ -1,3 +1,4 @@
+import { loadProfileRegistry } from "@m365-copilot/proxy-lib";
 import { managedRuntime } from "./managed-runtime.js";
 import { refreshManagedWorkerReadiness } from "./managed-readiness.js";
 import { refreshManagedWorkerHealth } from "./managed-worker-health.js";
@@ -6,7 +7,8 @@ import { profileHealth } from "../server-profile-state.js";
 function runtimeTarget(profile: string) {
   const runtime = managedRuntime();
   if (runtime.role !== "gateway") return undefined;
-  const config = runtime.registry.profiles[profile];
+  const registry = loadProfileRegistry();
+  const config = registry.profiles[profile];
   if (!config) return undefined;
   return { profile, port: config.port, models: config.models ?? [] };
 }

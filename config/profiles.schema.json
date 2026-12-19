@@ -64,6 +64,12 @@
             },
             "description": "Extra environment for the profile's proxy, e.g. M365_AGENT_ID or M365_FRAMING_VARIANT. Values win over .env."
           },
+          "models": {
+            "type": "array",
+            "items": { "type": "string" },
+            "deprecated": true,
+            "description": "Deprecated configuration metadata; never restricts execution or discovery."
+          },
           "notes": {
             "type": "string"
           },

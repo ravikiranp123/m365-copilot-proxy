@@ -28,8 +28,13 @@ export default defineEventHandler(async (event) => {
   const controller = new AbortController();
   const res = event.node.res;
   let finished = false;
-  res.once("finish", () => { finished = true; });
   const abortIfDisconnected = () => { if (!finished && !res.writableEnded) controller.abort(); };
+  const cleanupListeners = () => {
+    finished = true;
+    req.off("aborted", abortIfDisconnected);
+    res.off("close", abortIfDisconnected);
+  };
+  res.once("finish", cleanupListeners);
   req.once("aborted", abortIfDisconnected);
   res.once("close", abortIfDisconnected);
 
@@ -52,17 +57,33 @@ export default defineEventHandler(async (event) => {
       if (!response.body) { release(); return response; }
       const reader = response.body.getReader();
       const stream = new ReadableStream<Uint8Array>({
-        async pull(controller) {
+        async pull(streamController) {
           try {
             const chunk = await reader.read();
-            if (chunk.done) { release(); controller.close(); }
-            else controller.enqueue(chunk.value);
-          } catch (error) { release(); controller.error(error); }
+            if (chunk.done) { release(); streamController.close(); }
+            else streamController.enqueue(chunk.value);
+          } catch (error) {
+            release();
+            if (controller.signal.aborted) {
+              try { streamController.close(); } catch { /* already closed */ }
+              return;
+            }
+            streamController.error(error);
+          }
         },
-        async cancel(reason) { release(); await reader.cancel(reason); },
+        async cancel(reason) {
+          release();
+          try { await reader.cancel(reason); } catch { /* client disconnected */ }
+        },
       });
       return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
-    } catch (error) { release(); throw error; }
+    } catch (error) {
+      release();
+      if (controller.signal.aborted) {
+        return new Response(null, { status: 499 });
+      }
+      throw error;
+    }
   }
 
   let route: ReturnType<typeof resolveModelRoute>;

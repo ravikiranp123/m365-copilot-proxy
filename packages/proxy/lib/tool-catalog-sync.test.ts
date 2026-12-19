@@ -16,3 +16,20 @@ test('new catalog arriving during preparation is not dropped',async()=>{
   await vi.waitFor(()=>expect(prepare).toHaveBeenCalledTimes(4));
 });
 test('failed profile does not block other profiles',async()=>{const call=vi.fn(async(name:string)=>name==='a'?{verified:false,pending:['read'],error:'login needed'}:{verified:true,pending:[]});const {sync}=fixture(call);sync.observe(tools);await vi.waitFor(()=>expect(call).toHaveBeenCalledTimes(2));expect(call.mock.calls[1][0]).toBe('b');});
+test('foreground preemption during worker boot does not burn retry attempts',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'catalog-sync-'));dirs.push(dir);
+  vi.stubGlobal('fetch',vi.fn(async()=>{throw new Error('stopped');}));
+  const started=Promise.withResolvers<void>();
+  let releaseFg: (()=>void) | undefined;
+  const registry={defaultProfile:'a',profiles:{a:{port:4142,env:{M365_NATIVE_MCP_AGENT_ID:'agent'}}}};
+  const prepare=vi.fn(async()=>({verified:true,pending:[]}));
+  const deps={registry:()=>registry,domains:async()=>['tenant.test'],email:(name:string)=>name+'@tenant.test',prepare,start:vi.fn(async()=>{started.resolve();return async()=>{};}),statePath:path.join(dir,'state.json'),delay:async()=>{releaseFg?.();}};
+  const sync=new ToolCatalogSync(deps);
+  sync.observe(tools);
+  await started.promise;
+  releaseFg=sync.enterForeground('a');
+  await new Promise(r=>setImmediate(r));
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({status:'ready'})));
+  releaseFg();
+  await vi.waitFor(()=>expect(prepare).toHaveBeenCalledTimes(1));
+});

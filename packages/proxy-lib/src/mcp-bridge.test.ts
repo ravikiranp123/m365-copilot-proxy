@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CopilotStream } from "@m365-copilot/core";
-import { McpToolBridge, buildNativeMcpResponse, formatNativeMcpPrompt } from "./mcp-bridge.js";
+import { McpToolBridge, buildNativeMcpResponse, formatNativeMcpPrompt, nativeMcpKeepaliveMs, nativeMcpSseMode, nativeMcpTimeoutMs } from "./mcp-bridge.js";
 
 function postMcp(body: unknown, headers: Record<string, string> = {}): Request {
   return new Request("http://localhost/mcp", {
@@ -198,6 +198,24 @@ describe("McpToolBridge", () => {
     bridge.cancelTurn("first");
   });
 
+  it("never falls back to another conversation's tool catalog when a conversation ID is provided", async () => {
+    const bridge = new McpToolBridge();
+    bridge.registerTools("first", [{ type: "function", function: { name: "read_file" } }]);
+    const response = await bridge.handleRequest(postMcp(
+      { jsonrpc: "2.0", id: 13, method: "tools/list", params: {} },
+      { "x-microsoft-ai-conversationid": "unknown-cid" },
+    ));
+    expect((await response.json()) as object).toMatchObject({ result: { tools: [] } });
+  });
+
+  it("keeps allowFallback:false catalogs out of fallbackTools", () => {
+    const bridge = new McpToolBridge();
+    bridge.registerTools("prep", [{ type: "function", function: { name: "prep_only" } }], { allowFallback: false });
+    expect(bridge.getToolsForConversation()).toEqual([]);
+    expect(bridge.getToolsForConversation("prep").map((t) => t.name)).toEqual(["prep_only"]);
+  });
+
+
 
   it("wakes a waiting HTTP consumer when its native turn is cancelled", async () => {
     const bridge = new McpToolBridge();
@@ -238,6 +256,121 @@ describe("McpToolBridge", () => {
       result: { content: [{ text: "correct" }], isError: false },
     });
     bridge.cancelTurn("owner");
+  });
+
+  it("streams SSE keepalive comments and final result when sseMode=auto and Accept includes text/event-stream", async () => {
+    vi.useFakeTimers();
+    try {
+      const bridge = new McpToolBridge({ timeoutMs: 5_000, sseMode: "auto", keepaliveMs: 25 });
+      bridge.registerTools("sse-auto", [{ type: "function", function: { name: "ask" } }]);
+      bridge.startTurn("sse-auto", "claude-opus-4.8", async (signal) => {
+        async function* stream() {
+          await new Promise<void>((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+        }
+        return stream() as unknown as CopilotStream;
+      });
+      const response = await bridge.handleRequest(postMcp(
+        { jsonrpc: "2.0", id: 41, method: "tools/call", params: { name: "ask", arguments: {} } },
+        { "x-microsoft-ai-conversationid": "sse-auto", accept: "application/json, text/event-stream" },
+      ));
+      expect(response.headers.get("content-type")).toBe("text/event-stream");
+      const event = await bridge.awaitNextEvent("sse-auto");
+      expect(event.kind).toBe("tool_call");
+      if (event.kind !== "tool_call") throw new Error("Expected tool call");
+      await vi.advanceTimersByTimeAsync(50);
+      bridge.resolveToolResult(event.callId, "user replied", false, "sse-auto");
+      const body = await response.text();
+      expect(body).toContain(": keepalive 1\n\n");
+      expect(body).toContain("event: message\ndata: ");
+      expect(body).toContain("\"text\":\"user replied\"");
+      bridge.cancelTurn("sse-auto");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("emits notifications/progress when progressToken is provided and honors sseMode=always", async () => {
+    vi.useFakeTimers();
+    try {
+      const bridge = new McpToolBridge({ timeoutMs: 5_000, sseMode: "always", keepaliveMs: 25 });
+      bridge.registerTools("sse-always", [{ type: "function", function: { name: "ask" } }]);
+      bridge.startTurn("sse-always", "claude-opus-4.8", async (signal) => {
+        async function* stream() {
+          await new Promise<void>((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+        }
+        return stream() as unknown as CopilotStream;
+      });
+      const response = await bridge.handleRequest(postMcp(
+        { jsonrpc: "2.0", id: 42, method: "tools/call", params: { name: "ask", arguments: {}, _meta: { progressToken: "tok-1" } } },
+        { "x-microsoft-ai-conversationid": "sse-always", accept: "application/json" },
+      ));
+      expect(response.headers.get("content-type")).toBe("text/event-stream");
+      const event = await bridge.awaitNextEvent("sse-always");
+      if (event.kind !== "tool_call") throw new Error("Expected tool call");
+      await vi.advanceTimersByTimeAsync(50);
+      bridge.resolveToolResult(event.callId, "done", false, "sse-always");
+      const body = await response.text();
+      expect(body).toContain("\"method\":\"notifications/progress\"");
+      expect(body).toContain("\"progressToken\":\"tok-1\"");
+      expect(body).toContain("\"text\":\"done\"");
+      bridge.cancelTurn("sse-always");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps JSON responses when sseMode=off and cleans up parked calls on SSE abort", async () => {
+    const jsonBridge = new McpToolBridge({ timeoutMs: 5_000, sseMode: "off" });
+    jsonBridge.registerTools("json-only", [{ type: "function", function: { name: "ask" } }]);
+    jsonBridge.startTurn("json-only", "claude-opus-4.8", async (signal) => {
+      async function* stream() {
+        await new Promise<void>((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      }
+      return stream() as unknown as CopilotStream;
+    });
+    const jsonReq = jsonBridge.handleRequest(postMcp(
+      { jsonrpc: "2.0", id: 43, method: "tools/call", params: { name: "ask", arguments: {} } },
+      { "x-microsoft-ai-conversationid": "json-only", accept: "text/event-stream" },
+    ));
+    const jsonEv = await jsonBridge.awaitNextEvent("json-only");
+    if (jsonEv.kind !== "tool_call") throw new Error("Expected tool call");
+    jsonBridge.resolveToolResult(jsonEv.callId, "ok", false, "json-only");
+    const jsonRes = await jsonReq;
+    expect(jsonRes.headers.get("content-type")).toBe("application/json");
+    expect(await jsonRes.json()).toMatchObject({ result: { content: [{ text: "ok" }] } });
+    jsonBridge.cancelTurn("json-only");
+
+    const sseBridge = new McpToolBridge({ timeoutMs: 5_000, sseMode: "always", keepaliveMs: 1_000 });
+    sseBridge.registerTools("sse-abort", [{ type: "function", function: { name: "ask" } }]);
+    sseBridge.startTurn("sse-abort", "claude-opus-4.8", async (signal) => {
+      async function* stream() {
+        await new Promise<void>((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      }
+      return stream() as unknown as CopilotStream;
+    });
+    const controller = new AbortController();
+    const sseReq = new Request("http://localhost/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-microsoft-ai-conversationid": "sse-abort" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 44, method: "tools/call", params: { name: "ask", arguments: {} } }),
+      signal: controller.signal,
+    });
+    const sseRes = await sseBridge.handleRequest(sseReq);
+    const sseEv = await sseBridge.awaitNextEvent("sse-abort");
+    if (sseEv.kind !== "tool_call") throw new Error("Expected tool call");
+    expect(sseBridge.hasParkedCall(sseEv.callId)).toBe(true);
+    controller.abort();
+    expect(sseBridge.hasParkedCall(sseEv.callId)).toBe(false);
+    await sseRes.body?.cancel();
+    sseBridge.cancelTurn("sse-abort");
+  });
+
+  it("defaults native MCP to SSE auto mode, 15s keepalive, and 60m timeout", () => {
+    expect(nativeMcpSseMode({})).toBe("auto");
+    expect(nativeMcpSseMode({ M365_NATIVE_MCP_SSE: "off" })).toBe("off");
+    expect(nativeMcpSseMode({ M365_NATIVE_MCP_SSE: "always" })).toBe("always");
+    expect(nativeMcpKeepaliveMs({})).toBe(15_000);
+    expect(nativeMcpTimeoutMs({})).toBe(3_600_000);
   });
 
   it("formats first-turn and follow-up prompts cleanly without fenced-tool boilerplate", () => {

@@ -54,7 +54,7 @@ response `model` field echoes what you *asked for*, which can differ from what
      "agent": "attached" | "none" | "dropped_streamhub" | "dead_fallback_agentless",
      "native_mcp": "used" | "unavailable" | "n/a",
      "content_origin": "3PDeclarativeAgent" | "DeepLeo" | "BotConnection" | …,
-     "turn_consumed": true,                 // false for streamhub/empty/magic
+     "turn_consumed": true,                 // currently hardcoded false for streamhub (unobservable, not free)
      "budget": { "key": "ClaudeOpusQueryDaily", "remaining": 39 } | null
    }
    ```

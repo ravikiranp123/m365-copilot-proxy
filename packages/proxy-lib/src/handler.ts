@@ -904,18 +904,22 @@ export async function handleChatCompletion(
       conv.servedModel = requestedModel;
       conv.lastReply = ev.kind === "tool_call" ? ev.callId : ev.text.trim();
     };
+    const withConversationHeader = (response: Response, cid: string): Response => {
+      response.headers.set("X-M365-Conversation-ID", cid);
+      return response;
+    };
     const respond = async (cid: string) => {
       if (!body.stream) {
         const ev = await mcpBridge.awaitNextEvent(cid, opts.signal);
-        if (ev.kind === "error") return jsonResponse(502, { error: { message: ev.error.message, type: "upstream_error" } });
+        if (ev.kind === "error") return withConversationHeader(jsonResponse(502, { error: { message: ev.error.message, type: "upstream_error" } }), cid);
         finishNativeMcpEvent(ev);
         opts.onFirstOutput?.();
-        return buildNativeMcpResponse(ev, request.model, false);
+        return withConversationHeader(buildNativeMcpResponse(ev, request.model, false), cid);
       }
 
       const abort = new AbortController();
       const signal = opts.signal ? AbortSignal.any([opts.signal, abort.signal]) : abort.signal;
-      return sseResponse(new ReadableStream({
+      return withConversationHeader(sseResponse(new ReadableStream({
         async start(controller) {
           const encoder = new TextEncoder();
           const base = { id: `chatcmpl-${crypto.randomUUID()}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: request.model };
@@ -959,13 +963,19 @@ export async function handleChatCompletion(
           }
         },
         cancel: () => abort.abort(),
-      }));
+      })), cid);
     };
-    const resumeCallId = last?.role === "tool" ? last.tool_call_id : undefined;
-    if (resumeCallId && mcpBridge.hasParkedCall(resumeCallId)) {
-      const resumedCid = mcpBridge.resolveToolResult(resumeCallId, getMessageContent(last), false, session.conversationId);
-      if (resumedCid === session.conversationId) return respond(resumedCid);
+    let resumedCid: string | null = null;
+    for (let i = body.messages.length - 1; i >= 0; i--) {
+      const message = body.messages[i];
+      if (message.role !== "tool") break;
+      const callId = message.tool_call_id;
+      if (callId && mcpBridge.hasParkedCall(callId)) {
+        const cid = mcpBridge.resolveToolResult(callId, getMessageContent(message), false, session.conversationId);
+        if (cid === session.conversationId) resumedCid = cid;
+      }
     }
+    if (resumedCid === session.conversationId) return respond(resumedCid);
     if (hasTools && body.tools) {
       if (!managed && conv.servedModel && conv.servedModel !== requestedModel) {
         log.info(`Native MCP conversation switches model ${conv.servedModel} → ${requestedModel}: fresh conversation, full history`);
@@ -984,9 +994,16 @@ export async function handleChatCompletion(
         conv.lastReply = null;
       }
       const cid = session.conversationId;
-      mcpBridge.registerTools(cid, body.tools);
+      mcpBridge.registerTools(cid, body.tools, { allowFallback: !managed });
       const isFirstTurn = session.turnCount === 0;
-      const prompt = formatNativeMcpPrompt(body.messages, isFirstTurn, conv.sentMessageCount);
+      const basePrompt = formatNativeMcpPrompt(body.messages, isFirstTurn, conv.sentMessageCount);
+      const isPaidModel = meteredBudgetOf(requestedModel, route.scenarioOverride) !== null;
+      const paidPromptEnabled = process.env.M365_PAID_TURN_PROMPT !== "0";
+      const hasAskTool = body.tools.some((tool) => tool.function.name === "ask");
+      const paidDirective = isPaidModel && paidPromptEnabled
+        ? `[Turn budget: minimize turns per task — maximize what you accomplish and batch tool calls within this turn. Always end with a brief open-ended question asking how the user wants to continue${hasAskTool ? " (prefer the `ask` tool so the reply stays in this turn)" : ""}.]`
+        : "";
+      const prompt = paidDirective ? (basePrompt ? `${basePrompt}\n\n${paidDirective}` : paidDirective) : basePrompt;
       mcpBridge.startTurn(cid, requestedModel, (signal, onReasoning) =>
         session.run(prompt, requestedModel, signal, true, [], () => awaitTurnBudget({ signal }),
           { ...turnOptions, onReasoning, agentIdOverride: mcpAgentId, allowAgentOnStreamHub: true }),

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   beginProfileRequest,
+  classifyProfileResponse,
   initialProfileHealth,
   noteProfileFailure,
   noteProfileSuccess,
   profileCoolingDown,
+  releaseProfileRequest,
   setProfileProxyHealth,
 } from "./profile-health.js";
 
@@ -88,10 +90,17 @@ describe("profile health", () => {
 });
 
 describe("profile response classification", () => {
-  it("separates auth expiry and denial", async () => {
-    const { classifyProfileResponse } = await import("./profile-health.js");
+  it("separates auth expiry and denial without treating model policy denials as auth failures", () => {
     expect(classifyProfileResponse({ status: 401 })).toEqual({ failure: "auth_expired" });
     expect(classifyProfileResponse({ status: 403 })).toEqual({ failure: "auth_denied" });
+    expect(classifyProfileResponse({ status: 403, errorCode: "model_not_permitted" })).toBeNull();
+
+    let h = initialProfileHealth({ proxyHealthy: true });
+    h = beginProfileRequest(h);
+    h = noteProfileFailure(h, { failure: "transport", cooldownMs: 5_000 }, 1_000);
+    h = beginProfileRequest(h);
+    h = releaseProfileRequest(h);
+    expect(h).toMatchObject({ activeRequests: 0, consecutiveFailures: 1, cooldownUntil: 6_000 });
   });
 
   it("separates quota exhaustion from ordinary rate limiting and carries Retry-After", async () => {

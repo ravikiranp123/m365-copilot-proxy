@@ -16,7 +16,7 @@ export default defineEventHandler(async (event) => {
   seedConfiguredProfiles();
   const runtime = managedRuntime();
   if (runtime.role === "gateway") {
-    await refreshManagedAdminDiagnosticCache(Object.keys(runtime.registry.profiles));
+    await refreshManagedAdminDiagnosticCache(adminService.profiles().map((profile) => profile.name));
   }
   return { profiles: adminService.profiles() };
 });

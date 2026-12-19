@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as ProxyLib from "@m365-copilot/proxy-lib";
+import { clearMcpOwnerCache } from "./lib/mcp-owner-cache";
 
 const state = vi.hoisted(() => ({
   runtime: { role: "gateway", profile: "ato" },
@@ -44,6 +45,7 @@ beforeEach(() => {
   vi.stubEnv("M365_PROXY_KEY", "");
   vi.stubEnv("M365_PROXY_KEY_FILE", "");
   vi.resetAllMocks();
+  clearMcpOwnerCache();
   vi.stubGlobal("fetch", state.fetch);
   state.runtime.role = "gateway";
   state.registry.profiles = { ato: profile(4142), stopped: profile(4147) };
@@ -70,21 +72,32 @@ describe("gateway native MCP callbacks", () => {
     expect(state.fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("routes to the owning bridge with two ready workers", async () => {
+  it("routes to the owning bridge with two ready workers and caches ownership", async () => {
+    vi.stubEnv("M365_CORS_ORIGIN", "http://localhost");
     state.readiness.mockResolvedValue({ status: "ready", stale: false });
     state.fetch.mockImplementation(async (url: string, init: RequestInit) => {
       if (typeof init.body === "string") {
         expect(new Headers(init.headers).has("content-length")).toBe(false);
         expect(new Headers(init.headers).has("transfer-encoding")).toBe(false);
         expect(new Headers(init.headers).has("content-encoding")).toBe(false);
+        expect(new Headers(init.headers).has("origin")).toBe(false);
+        expect(new Headers(init.headers).has("host")).toBe(false);
         expect(JSON.parse(init.body).method).toBe("server/discover");
         return Response.json({}, { headers: { "x-m365-mcp-owner": String(url.includes("4147")) } });
       }
       expect(url).toBe("http://127.0.0.1:4147/mcp");
+      expect(new Headers(init.headers).has("origin")).toBe(false);
+      expect(new Headers(init.headers).has("host")).toBe(false);
       return Response.json({ result: { tools: [] } });
     });
-    expect((await handle(request({ "content-length": "58", "content-encoding": "identity" }))).status).toBe(200);
+    expect((await handle(request({ "content-length": "58", "content-encoding": "identity", origin: "http://localhost" }))).status).toBe(200);
     expect(state.fetch).toHaveBeenCalledTimes(3);
+    state.fetch.mockClear();
+    state.readiness.mockClear();
+    expect((await handle(request())).status).toBe(200);
+    expect(state.readiness).not.toHaveBeenCalled();
+    expect(state.fetch).toHaveBeenCalledTimes(1);
+    expect(state.fetch).toHaveBeenCalledWith("http://127.0.0.1:4147/mcp", expect.anything());
   });
 
   it("rejects conflicting ownership claims", async () => {

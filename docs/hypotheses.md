@@ -8909,17 +8909,16 @@ scenario, not the bare model id, so an unmetered included route stays reachable.
 the model id when `meteredBudgetOf` is null — which it is for the credit-billed
 Fable, since Fable isn't in METERED_BUDGETS.)
 
-### F71.4 — streamhub-paid serves the 5.5-class Claudes free; only chathub-paid charges (`2026-12-18`) 🟢
-We wanted to know which paid cells actually draw a daily unit, so we read
-`turn_consumed`/`budget` off the `[access]` log for Opus 5.5 and Sonnet 5.5 under
-`paid`. It split clean by transport: chathub-paid came back `turn_consumed=true`
-with `ClaudeOpusQueryDaily` ticking down (16→15→14 over two turns), while
-streamhub-paid — agentless, native, officeweb and included alike — read
-`turn_consumed=false`, `budget=none` for the same served model. Tool count and the
-agent axis moved nothing; transport alone decides the charge. So `budget−1`
-belongs only on chathub-paid cells, and a streamhub-paid route is a zero-budget
-way to the 5.5-class models. (`turn_consumed = chat && transport !== "streamhub"`
-in handler.ts; n=1–2 per cell.)
+### F71.4 — streamhub-paid budget spend is UNOBSERVABLE, not free (`2026-12-18`, corrected `2026-12-19`) ❌
+The original claim that streamhub-paid serves Opus 5.5 / Sonnet 5.5 free was a
+measurement artifact: `packages/proxy-lib/src/handler.ts:2350` hardcodes
+`turn_consumed: chat && transport !== "streamhub" && !info.emptyReply`, and
+StreamHub paid `Claude_Opus` turns emit no `throttling.metering` frame in
+`t10011`/`testuser10` `debug.log`. Reading `turn_consumed=false` and
+`budget=none` off `[access]` therefore proved only that detection is blind on
+StreamHub. Operator confirmed Opus 5.5 **does** deduct from the daily budget on
+StreamHub — it simply cannot be measured there. Do not treat StreamHub as a
+zero-budget route; Chathub is the only transport with observable metering.
 
 ### F71.5 — claude-auto's served model is unobservable; self-ID follows the scenario, not the id (`2026-12-18`) 🟡
 We'd been calling claude-auto "Opus 5.5" off its own self-report and wanted to know

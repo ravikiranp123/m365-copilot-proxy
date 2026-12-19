@@ -20,6 +20,7 @@ import {
 import { managedThreadOwnership } from "./managed-thread-state.js";
 import { managedProfileControls } from "./managed-profile-controls.js";
 import { managedAutoPlacement } from "../server-profile-state.js";
+import { rememberMcpOwner } from "./mcp-owner-cache.js";
 import {
   managedUserPool,
   profileEvents,
@@ -229,6 +230,7 @@ function finishTurn(
 
   if (modelQuota) {
     // The worker caches this refusal by model budget; don't cool the whole profile.
+    profileHealth.release(profile);
     profileEvents.record({ type: "request_failed", at: Date.now(), requestId: observation.requestId, failure: "quota_exhausted" });
   } else if (failure) {
     if (failure.failure === "rate_limited" && lease) {
@@ -238,10 +240,13 @@ function finishTurn(
     }
     profileEvents.record({ type: "request_failed", at: Date.now(), requestId: observation.requestId, failure: failure.failure });
   } else if (result.errorCode || result.errorType) {
+    profileHealth.release(profile);
     profileEvents.record({ type: "request_failed", at: Date.now(), requestId: observation.requestId, failure: "transport" });
-  } else if (response.status < 500) {
+  } else if (response.ok) {
     profileHealth.succeed(profile);
     profileEvents.record({ type: "request_succeeded", at: Date.now(), requestId: observation.requestId });
+  } else {
+    profileHealth.release(profile);
   }
   lease?.release();
 }
@@ -340,11 +345,20 @@ function profileTarget(
 interface FallbackConversationBinding {
   profile: string;
   sentMessageCount: number;
+  lastReply: string | null;
+  inFlight: boolean;
   lastAccessedAt: number;
 }
 
 const fallbackConversations = new Map<string, FallbackConversationBinding[]>();
 const FALLBACK_TTL_MS = 24 * 3_600_000;
+
+function fallbackReplyKey(message: Messages[number] | undefined): string | null {
+  if (message?.role !== "assistant") return null;
+  return message.tool_calls?.length
+    ? message.tool_calls.map((c) => c.id).join(" ")
+    : getMessageContent(message).trim();
+}
 
 function fallbackFingerprint(body: ParsedChatCompletionRequest): string {
   const firstUser = body.messages.find((m) => m.role === "user");
@@ -362,34 +376,67 @@ function lookupFallbackProfile(
 ): { fingerprint: string; existing?: FallbackConversationBinding } {
   const now = Date.now();
   for (const [key, list] of fallbackConversations) {
-    const alive = list.filter((b) => now - b.lastAccessedAt <= FALLBACK_TTL_MS && Object.hasOwn(registry.profiles, b.profile));
+    const alive = list.filter((b) =>
+      (b.inFlight || now - b.lastAccessedAt <= FALLBACK_TTL_MS) && Object.hasOwn(registry.profiles, b.profile),
+    );
     if (alive.length) fallbackConversations.set(key, alive);
     else fallbackConversations.delete(key);
   }
   const fingerprint = fallbackFingerprint(body);
   const bucket = fallbackConversations.get(fingerprint) ?? [];
-  const candidates = bucket.filter((b) => body.messages.length > b.sentMessageCount);
-  const existing = candidates.at(-1);
-  if (existing) existing.lastAccessedAt = now;
-  return { fingerprint, existing };
+  const candidates = bucket.filter((b) => !b.inFlight && body.messages.length > b.sentMessageCount);
+  const matched = candidates.find((b) => b.lastReply !== null && b.lastReply === fallbackReplyKey(body.messages[b.sentMessageCount]))
+    ?? (bucket.length === 1 ? candidates[0] : undefined);
+  if (matched) matched.lastAccessedAt = now;
+  return { fingerprint, existing: matched };
 }
 
-function bindFallbackProfile(
+function acquireFallbackBinding(
   fingerprint: string,
   existing: FallbackConversationBinding | undefined,
   profile: string,
   messageCount: number,
-): void {
+): FallbackConversationBinding {
   const now = Date.now();
   if (existing) {
     existing.profile = profile;
-    existing.sentMessageCount = messageCount;
+    existing.inFlight = true;
     existing.lastAccessedAt = now;
+    return existing;
+  }
+  const binding: FallbackConversationBinding = {
+    profile,
+    sentMessageCount: messageCount,
+    lastReply: null,
+    inFlight: true,
+    lastAccessedAt: now,
+  };
+  const bucket = fallbackConversations.get(fingerprint) ?? [];
+  bucket.push(binding);
+  fallbackConversations.set(fingerprint, bucket);
+  return binding;
+}
+
+function releaseFallbackBinding(
+  fingerprint: string,
+  binding: FallbackConversationBinding,
+  succeeded: boolean,
+  messageCount: number,
+  created: boolean,
+): void {
+  binding.inFlight = false;
+  binding.lastAccessedAt = Date.now();
+  if (succeeded) {
+    binding.sentMessageCount = messageCount;
     return;
   }
-  const bucket = fallbackConversations.get(fingerprint) ?? [];
-  bucket.push({ profile, sentMessageCount: messageCount, lastAccessedAt: now });
-  fallbackConversations.set(fingerprint, bucket);
+  if (created) {
+    const bucket = fallbackConversations.get(fingerprint);
+    if (!bucket) return;
+    const next = bucket.filter((entry) => entry !== binding);
+    if (next.length) fallbackConversations.set(fingerprint, next);
+    else fallbackConversations.delete(fingerprint);
+  }
 }
 
 async function handleFallbackManagedGatewayChat(input: {
@@ -419,14 +466,15 @@ async function handleFallbackManagedGatewayChat(input: {
   let placementReason: "owned" | "scheduled" | "explicit" = existing ? "owned" : "explicit";
 
   if (existing && resolved.kind === "route" && existing.profile !== resolved.profile) {
-    profile = resolved.profile;
-    placementReason = "explicit";
+    return jsonError(409, "managed_thread_conflict", "The requested profile conflicts with this conversation's owning profile.", "conflict_error");
   }
   if (resolved.kind === "route") {
     body.model = resolved.model;
   }
 
-  if (profile && autoBare && existing) {
+  // Never switch workers mid-tool-loop: a parked native MCP tools/call lives on the owning worker.
+  const resumingTool = body.messages.at(-1)?.role === "tool";
+  if (profile && autoBare && existing && !resumingTool) {
     const currentPort = registry.profiles[profile]?.port;
     if (currentPort) {
       const readiness = await managedWorkerReadiness.refresh({ profile, port: currentPort });
@@ -483,6 +531,9 @@ async function handleFallbackManagedGatewayChat(input: {
   });
   profileEvents.record({ type: "profile_selected", at: Date.now(), requestId: input.observation.requestId, profile, reason: placementReason });
 
+  const createdBinding = !existing;
+  let activeBinding: FallbackConversationBinding | undefined;
+  let dispatched = false;
   try {
     const upstream = await forwardToManagedWorker({
       profile,
@@ -490,12 +541,13 @@ async function handleFallbackManagedGatewayChat(input: {
       body: JSON.stringify({ ...(input.raw as Record<string, unknown>), model: body.model }),
       signal: input.signal,
     }, () => {
+      dispatched = true;
+      activeBinding = acquireFallbackBinding(fingerprint, existing, profile!, body.messages.length);
       if (lease) lease.begin();
-      else profileHealth.begin(profile);
+      else profileHealth.begin(profile!);
     });
-    if (upstream.ok) {
-      bindFallbackProfile(fingerprint, existing, profile, body.messages.length);
-    }
+    const upstreamConversationId = upstream.headers.get("x-m365-conversation-id");
+    if (upstreamConversationId) rememberMcpOwner(upstreamConversationId, profile);
     const headers = new Headers();
     const contentType = upstream.headers.get("content-type");
     if (contentType) headers.set("Content-Type", contentType);
@@ -503,13 +555,17 @@ async function handleFallbackManagedGatewayChat(input: {
     if (retryAfter) headers.set("Retry-After", retryAfter);
     headers.set("X-M365-Profile", profile);
     if (!upstream.body) {
+      const ok = upstream.ok;
       if (upstream.status >= 500) {
         profileHealth.fail(profile, profileFailurePolicy.observation("transport"));
         profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: "transport" });
-      } else {
+      } else if (ok) {
         profileHealth.succeed(profile);
         profileEvents.record({ type: "request_succeeded", at: Date.now(), requestId: input.observation.requestId });
+      } else {
+        profileHealth.release(profile);
       }
+      if (activeBinding) releaseFallbackBinding(fingerprint, activeBinding, ok, body.messages.length, createdBinding);
       lease?.release();
       return new Response(null, { status: upstream.status, statusText: upstream.statusText, headers });
     }
@@ -523,30 +579,43 @@ async function handleFallbackManagedGatewayChat(input: {
         errorCode: result.errorCode,
         retryAfter: upstream.headers.get("retry-after"),
       });
+      let succeeded = false;
       if (!result.complete || upstream.status >= 500) {
         profileHealth.fail(profile!, profileFailurePolicy.observation("transport"));
         profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: "transport" });
       } else if (result.errorCode === "priority_access_exhausted") {
+        profileHealth.release(profile!);
         profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: "quota_exhausted" });
       } else if (failure) {
         if (failure.failure === "rate_limited" && lease) lease.observeThrottle(failure.retryAfterMs);
         else profileHealth.fail(profile!, profileFailurePolicy.observation(failure.failure, failure.retryAfterMs));
         profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: failure.failure });
-      } else {
+      } else if (result.errorCode || result.errorType) {
+        profileHealth.release(profile!);
+        profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: "transport" });
+      } else if (upstream.ok) {
+        succeeded = true;
         profileHealth.succeed(profile!);
         profileEvents.record({ type: "request_succeeded", at: Date.now(), requestId: input.observation.requestId });
+      } else {
+        profileHealth.release(profile!);
       }
+      if (activeBinding) releaseFallbackBinding(fingerprint, activeBinding, succeeded, body.messages.length, createdBinding);
       lease?.release();
     }).catch(() => {
       profileHealth.fail(profile!, profileFailurePolicy.observation("transport"));
       profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: "transport" });
+      if (activeBinding) releaseFallbackBinding(fingerprint, activeBinding, false, body.messages.length, createdBinding);
       lease?.release();
     });
     if (!eventStream) await inspection;
     return new Response(clientBody, { status: upstream.status, statusText: upstream.statusText, headers });
   } catch {
-    profileHealth.fail(profile, profileFailurePolicy.observation("transport"));
-    profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: "transport" });
+    if (dispatched) {
+      profileHealth.fail(profile, profileFailurePolicy.observation("transport"));
+      profileEvents.record({ type: "request_failed", at: Date.now(), requestId: input.observation.requestId, failure: "transport" });
+    }
+    if (activeBinding) releaseFallbackBinding(fingerprint, activeBinding, false, body.messages.length, createdBinding);
     lease?.release();
     return jsonError(input.signal.aborted ? 499 : 502, "managed_thread_unavailable", "The selected worker is unavailable for this request.", "upstream_error");
   }

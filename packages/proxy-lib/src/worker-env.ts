@@ -80,15 +80,15 @@ export function buildManagedWorkerEnv(
   const dir = profileDataDirOf(name, profile);
   const env: Record<string, string> = { ...baseEnv };
   for (const key of Object.keys(env)) {
-    if (SENSITIVE_ENV_NAME.test(key)) env[key] = "";
+    if (SENSITIVE_ENV_NAME.test(key)) delete env[key];
   }
-  for (const key of ACCOUNT_PRIVATE_ENV) env[key] = "";
+  for (const key of ACCOUNT_PRIVATE_ENV) delete env[key];
   Object.assign(env, profile.env ?? {});
   for (const key of Object.keys(env)) {
-    if (SENSITIVE_ENV_NAME.test(key)) env[key] = "";
+    if (SENSITIVE_ENV_NAME.test(key)) delete env[key];
   }
   for (const key of ACCOUNT_PRIVATE_ENV) {
-    if (key !== "M365_AGENT_ID" && key !== "M365_TRANSPORT") env[key] = "";
+    if (key !== "M365_AGENT_ID" && key !== "M365_TRANSPORT") delete env[key];
   }
   env.PORT = String(profile.port);
   env.NITRO_PORT = String(profile.port);

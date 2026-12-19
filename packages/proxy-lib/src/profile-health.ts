@@ -64,6 +64,13 @@ export function beginProfileRequest(health: ProfileHealth): ProfileHealth {
   };
 }
 
+export function releaseProfileRequest(health: ProfileHealth): ProfileHealth {
+  return {
+    ...health,
+    activeRequests: Math.max(0, health.activeRequests - 1),
+  };
+}
+
 export function noteProfileSuccess(
   health: ProfileHealth,
   now = Date.now(),
@@ -144,7 +151,10 @@ export function classifyProfileResponse(
   const type = observation.errorType ?? "";
 
   if (observation.status === 401) return { failure: "auth_expired" };
-  if (observation.status === 403) return { failure: "auth_denied" };
+  if (observation.status === 403) {
+    if (code === "model_not_permitted") return null;
+    return { failure: "auth_denied" };
+  }
 
   if (observation.status === 429) {
     if (

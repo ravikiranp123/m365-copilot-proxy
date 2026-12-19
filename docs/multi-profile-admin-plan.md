@@ -6,7 +6,7 @@
 
 - Run isolated StreamHub worker processes behind the managed local gateway, all bound to `127.0.0.1`. Do not put a reverse proxy, tunnel or public listener in front of them: local access can spend account quota and a thread ID is not a secret.
 - Fixed profile-prefixed model IDs route explicitly; auto chooses a healthy eligible profile only for a new bare-model thread. All continuations resolve the same `threadId` to one profile and exact upstream session/conversation IDs; conflicting model/profile/backend changes fail instead of replaying or migrating.
-- Managed chat requires a stable `X-M365-Thread-ID` header on every turn. Do not infer ownership from `user`, `prompt_cache_key` or opening prompt, and do not add a Pi extension to manufacture it. Clients unable to send the header use legacy direct mode until a supported integration exists.
+- Durable managed chat uses a stable `X-M365-Thread-ID` header on every turn. Clients that do not send `X-M365-Thread-ID` (e.g. ordinary New API / OMP traffic) currently route through the gateway's in-memory fallback affinity path (`handleFallbackManagedGatewayChat`).
 - Limit administration to loopback read-only redacted diagnostics; process/config changes use the local CLI. All API-key authorization, per-caller permissions, private worker credentials and mutation/UI sign-in steps elsewhere in this file are superseded historical alternatives.
 
 ## Direction

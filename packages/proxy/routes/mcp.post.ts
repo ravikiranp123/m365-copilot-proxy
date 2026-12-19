@@ -5,6 +5,7 @@ import { managedThreadOwnership } from "../lib/managed-thread-state";
 import { checkManagedWorkerReadiness } from "../lib/managed-readiness";
 import { workerMcpAccess } from "../middleware/managed-worker";
 import { MANAGED_WORKER_HEADERS } from "../lib/managed-worker-transport";
+import { lookupMcpOwner, rememberMcpOwner } from "../lib/mcp-owner-cache";
 
 /**
  * Native MCP Streamable-HTTP endpoint for M365 Declarative Agent
@@ -32,12 +33,20 @@ export default defineEventHandler(async (event) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204 });
   if (req.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405, headers: { Allow: "POST" } });
   if (runtime.role === "gateway") {
-    const conversationId = req.headers.get("x-microsoft-ai-conversationid");
-    if (!conversationId) return Response.json({ error: "MCP conversation ID required" }, { status: 400 });
-    const owner = managedThreadOwnership().lookupConversation(conversationId);
+    const rawCid =
+      req.headers.get("x-microsoft-ai-conversationid") ??
+      req.headers.get("conversation-id") ??
+      req.headers.get("x-conversation-id");
+    const conversationId = rawCid?.trim();
+    if (!conversationId || conversationId === "none" || conversationId === "undefined") {
+      return Response.json({ error: "MCP conversation ID required" }, { status: 400 });
+    }
     const { profiles } = loadProfileRegistry();
+    const owner = managedThreadOwnership().lookupConversation(conversationId);
+    const cachedProfile = !owner ? lookupMcpOwner(conversationId) : undefined;
+    const cachedOwner = cachedProfile && Object.hasOwn(profiles, cachedProfile) ? cachedProfile : undefined;
     const agentId = req.headers.get("x-microsoft-ai-agentid");
-    const candidates = owner ? [] : Object.entries(profiles).filter(([, { env }]) => {
+    const candidates = (owner || cachedOwner) ? [] : Object.entries(profiles).filter(([, { env }]) => {
       const configured = env?.M365_NATIVE_MCP_AGENT_ID?.trim();
       return configured && (!agentId || agentId === configured);
     });
@@ -52,13 +61,15 @@ export default defineEventHandler(async (event) => {
     // bridge, not in the managed-thread store. Ask ready workers using a
     // side-effect-free discovery request; never broadcast the actual tools/call.
     let owningCandidates = readyCandidates;
-    if (!owner && readyCandidates.length > 1) {
+    if (!owner && !cachedOwner && readyCandidates.length > 1) {
       const ownership = await Promise.all(readyCandidates.map(async ([name, candidate]) => {
         const headers = new Headers(req.headers);
         for (const header of Object.values(MANAGED_WORKER_HEADERS)) headers.delete(header);
         headers.set(MANAGED_WORKER_HEADERS.profile, name);
         headers.delete("authorization");
         headers.delete("x-api-key");
+        headers.delete("origin");
+        headers.delete("host");
         // This request has a new JSON body. Incoming transport framing belongs
         // to the original callback and must not be reused.
         headers.delete("content-length");
@@ -78,10 +89,10 @@ export default defineEventHandler(async (event) => {
       }));
       owningCandidates = readyCandidates.filter((_, index) => ownership[index]);
     }
-    if (!owner && owningCandidates.length !== 1) {
+    if (!owner && !cachedOwner && owningCandidates.length !== 1) {
       return Response.json({ error: "Unknown or ambiguous MCP conversation" }, { status: 404 });
     }
-    const profileName = owner ? owner.profile : owningCandidates[0][0];
+    const profileName = owner ? owner.profile : cachedOwner ?? owningCandidates[0][0];
     const profile = profiles[profileName];
     if (!profile?.env?.M365_NATIVE_MCP_AGENT_ID?.trim()) {
       return Response.json({ error: "Owning profile does not support native MCP" }, { status: 403 });
@@ -89,16 +100,23 @@ export default defineEventHandler(async (event) => {
     if (agentId && agentId !== profile.env.M365_NATIVE_MCP_AGENT_ID.trim()) {
       return Response.json({ error: "MCP agent does not match owning profile" }, { status: 403 });
     }
+    if (!owner && !cachedOwner) rememberMcpOwner(conversationId, profileName);
     const headers = new Headers(req.headers);
     for (const name of Object.values(MANAGED_WORKER_HEADERS)) headers.delete(name);
     headers.set(MANAGED_WORKER_HEADERS.profile, profileName);
     headers.delete("authorization");
     headers.delete("x-api-key");
+    headers.delete("origin");
+    headers.delete("host");
+    headers.delete("connection");
+    headers.delete("transfer-encoding");
+    headers.set("x-microsoft-ai-conversationid", conversationId);
     try {
       return await fetch(`http://127.0.0.1:${profile.port}${path}`, {
         method: "POST",
         headers,
         body: req.body,
+        signal: req.signal,
         duplex: "half",
         redirect: "error",
       } as RequestInit);
