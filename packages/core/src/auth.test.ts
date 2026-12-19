@@ -1,13 +1,18 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ getToken: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getToken: vi.fn(),
+  secretsExist: false,
+  browser: vi.fn(),
+  readSecrets: vi.fn(),
+}));
 vi.mock("./wam-auth.js", () => ({
   createWamAuth: () => ({ getToken: mocks.getToken }),
 }));
 vi.mock("node:fs", () => ({
-  existsSync: () => false,
+  existsSync: () => mocks.secretsExist,
   mkdirSync: vi.fn(),
-  readFileSync: vi.fn(),
+  readFileSync: mocks.readSecrets,
   writeFileSync: vi.fn(),
 }));
 vi.mock("@azure/msal-node", () => ({
@@ -16,9 +21,13 @@ vi.mock("@azure/msal-node", () => ({
   },
 }));
 
+vi.mock("playwright", () => ({ chromium: { launchPersistentContext: mocks.browser } }));
+
 beforeEach(() => {
   vi.resetModules();
   vi.resetAllMocks();
+  mocks.secretsExist = false;
+
   vi.stubEnv("M365_AUTH_MODE", "wam");
   vi.stubEnv("M365_ENABLE_INTERACTIVE_APPROVAL", "1");
   vi.stubEnv("M365_NO_INTERACTIVE", "");
@@ -62,11 +71,72 @@ describe("authentication mode routing", () => {
     expect(mocks.getToken).toHaveBeenLastCalledWith(["extra-scope"], false);
   });
 
+  it("rejects permission access without a configured expected account", async () => {
+    const auth = await import("./auth.js");
+    await expect(auth.withProfileBrowser(async () => 1)).rejects.toThrow("expected email");
+    expect(mocks.browser).not.toHaveBeenCalled();
+  });
+
   it("does not fall back to browser credentials after a WAM failure", async () => {
     mocks.getToken.mockRejectedValue(new Error("530084"));
     const auth = await import("./auth.js");
     await expect(auth.getToken()).rejects.toThrow("530084");
     mocks.getToken.mockResolvedValue(null);
     await expect(auth.getToken()).rejects.toThrow("Browser fallback is disabled");
+  });
+});
+
+describe("persistent browser permission lease", () => {
+  beforeEach(() => { vi.stubEnv("M365_AUTH_MODE", ""); });
+  it("waits for the first operation to close before opening the next context", async () => {
+    mocks.secretsExist = true;
+    mocks.readSecrets.mockReturnValue(JSON.stringify({ email: "user@example.com", password: "secret" }));
+    const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+    const close = vi.fn(async () => {});
+    const account = { click: vi.fn(async () => {}), first() { return this; } };
+    const identity = { waitFor: vi.fn(async () => {}), first() { return this; } };
+    const page = {
+      goto: vi.fn(async () => {}), url: () => "https://copilot.cloud.microsoft/home", keyboard: { press: vi.fn(async () => {}) },
+      getByRole: vi.fn(() => account), getByText: vi.fn(() => identity),
+    };
+    mocks.browser.mockImplementation(async () => ({
+      pages: () => [page], addInitScript: vi.fn(async () => {}), close,
+    }));
+    const auth = await import("./auth.js");
+    expect(new URL(page.url()).hostname).toBe("copilot.cloud.microsoft");
+    let entered = false;
+    const first = auth.withProfileBrowser(async (_page, email) => {
+      entered = true;
+      expect(email).toBe("user@example.com");
+      await hold;
+      return 1;
+    });
+    const second = auth.withProfileBrowser(async () => 2);
+    try {
+      await vi.waitFor(() => expect(entered).toBe(true));
+      expect(mocks.browser).toHaveBeenCalledTimes(1);
+    } finally { release(); }
+    await expect(Promise.all([first, second])).resolves.toEqual([1, 2]);
+    expect(mocks.browser).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(mocks.browser.mock.calls[0][0]).toBe(mocks.browser.mock.calls[1][0]);
+  });
+
+  it("does not execute an operation when identity confirmation fails", async () => {
+    mocks.secretsExist = true;
+    mocks.readSecrets.mockReturnValue(JSON.stringify({ email: "user@example.com", password: "secret" }));
+    const close = vi.fn(async () => {});
+    mocks.browser.mockResolvedValue({
+      pages: () => [{ goto: async () => {}, url: () => "https://copilot.cloud.microsoft/home",
+        getByRole: () => ({ first: () => ({ click: async () => {} }) }),
+        getByText: () => ({ first: () => ({ waitFor: async () => { throw new Error("not visible"); } }) }),
+      }],
+      addInitScript: async () => {}, close,
+    });
+    const auth = await import("./auth.js");
+    const operation = vi.fn();
+    await expect(auth.withProfileBrowser(operation)).rejects.toThrow("not visible");
+    expect(operation).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
   });
 });

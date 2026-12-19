@@ -8,7 +8,7 @@
 
 import crypto from "node:crypto";
 import { z } from "zod/v4";
-import { createLogger, getMessageContent, type CopilotStream, type Message } from "@m365-copilot/core";
+import { createLogger, getMessageContent, observeToolPermissions, type CopilotStream, type Message } from "@m365-copilot/core";
 
 const log = createLogger("mcp-bridge");
 
@@ -618,6 +618,10 @@ export class McpToolBridge {
     if (method === "tools/list") {
       const tools = this.getToolsForConversation(conversationId);
       log.info(`MCP tools/list cid=${conversationId ?? "none"} count=${tools.length}`);
+      const agentId = req.headers.get("x-microsoft-ai-agentid") ?? nativeMcpAgentId();
+      if (process.env.M365_ROLE === "worker" && agentId && tools.length > 0) {
+        observeToolPermissions(agentId, tools);
+      }
       return reply({
         resultType: "complete",
         tools,

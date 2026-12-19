@@ -9131,3 +9131,34 @@ Captures: `.probe-runtime/profile-onboarding/multi-same-catalog.json`,
 **Falsification:** a correctly
 framed callback still reaches the wrong worker or catalog for a known conversation.
 
+### F71.12 — Reconcile tool permissions in the worker's login browser (`2026-12-19`)
+
+🟢 We reused testuser10's persistent Playwright login profile, not the separate
+Orca browser profile, to grant and verify Workspace Tools permissions. Three
+incremental runs advertised read, then read/bash, then read/bash/grep. Each run
+reopened Settings → Data controls → Tool Permissions → Copilot Harness and read
+back Always allow for every advertised tool (n=1 per catalog, secadvbot).
+The first OMP run did not execute a tool; its exact tools/list callback was probed
+to drive reconciliation. Later OMP runs executed real read and Bash calls. In the
+third run, grep was executed as a Bash command, not as a separate MCP grep call;
+its separate UI permission was nevertheless verified. Discovery requests were
+also explicitly queried after each run, so this does not establish a pure
+model-only discovery success rate.
+
+The worker observes MCP tools/list without delaying its response. A single-flight
+queue keeps observed schemas separate from verified permissions, coalesces tools
+arriving during a browser operation, and persists the catalog under the worker's
+private data directory. New schemas trigger reconciliation; worker restart
+rechecks saved grants. The login browser lease serializes authentication and
+permission work through context closure. The runner verifies the actual account
+email before modifying only Copilot Harness, and missing UI rows remain pending.
+We did not add a speculative chat-card parser, replay requests, or migrate
+Selenium/Edge/WAM sessions into another browser identity.
+
+Eighty-two scoped tests and core/proxy-lib/proxy builds passed after the final
+source edit. Capture: `.probe-runtime/profile-onboarding/permission-incremental-results.json`;
+private verified state: testuser10's `tool-permissions.json`.
+**Falsification:** a newly discovered tool is recorded as verified without a saved
+Always allow row for the expected account, or overlapping consent/login work
+opens the same persistent browser profile concurrently.
+

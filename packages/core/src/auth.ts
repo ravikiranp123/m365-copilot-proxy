@@ -1,4 +1,5 @@
 import * as msal from "@azure/msal-node";
+import type { BrowserType, Browser, BrowserContext, Page } from "playwright";
 import {
   readFileSync,
   writeFileSync,
@@ -232,7 +233,23 @@ function warnIfClientCertificateUnused(): void {
  * through a local proxy that makes each TLS connection itself and presents the
  * certificate when one of `CLIENT_CERT_ORIGINS` asks for it.
  */
-async function launchLoginContext(chromium: any, headless: boolean): Promise<any> {
+// The persistent Chromium profile cannot be opened by two contexts at once.
+// Hold this lease through context.close(), including failed launches.
+let browserLease: Promise<void> = Promise.resolve();
+
+async function withBrowserLease<T>(operation: () => Promise<T>): Promise<T> {
+  const previous = browserLease;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  browserLease = promise;
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    resolve();
+  }
+}
+
+async function launchLoginContext(chromium: BrowserType<Browser>, headless: boolean): Promise<BrowserContext> {
   const clientCertificates = loginClientCertificates();
   if (clientCertificates) {
     log.info(`Client certificate: offered to ${clientCertificates.map((c) => c.origin).join(", ")}`);
@@ -366,19 +383,12 @@ async function clickAccountTileIfPresent(page: any, email: string): Promise<bool
   } catch {
     return false;
   }
-  // The tile's data-test-id is the account address LOWERCASED (the aria-label instead
-  // capitalises the local part, and CSS substring matching is case-sensitive — matching
-  // aria-label was the bug). Fall back to the first non-menu account tile if the exact
-  // id doesn't match (e.g. a differently-cased stored email).
-  const tile = page
-    .locator(
-      `[data-test-id="${email.toLowerCase()}"]:visible, ` +
-      `#tilesHolder .tile [role="button"][data-test-id]:not([data-test-id$="-menu-dots"]):visible`,
-    )
-    .first();
+  // Never select a different remembered account if the expected tile is absent.
   try {
-    await tile.waitFor({ state: "visible", timeout: 5000 });
-    await tile.click();
+    const exactTile = page.locator("#tilesHolder [data-test-id]:visible")
+      .filter({ has: page.getByText(email, { exact: true }) }).first();
+    await exactTile.waitFor({ state: "visible", timeout: 5000 });
+    await exactTile.click();
     log.info("Account picker — clicked remembered account tile (SSO)");
     return true;
   } catch {
@@ -608,6 +618,7 @@ async function runBrowserLogin(
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const { authUrl, verifier } = await buildAuthUrlForScopes(app, scopes);
+    const token = await withBrowserLease(async () => {
     const context = await launchLoginContext(chromium, true);
     const page = context.pages()[0] ?? (await context.newPage());
     traceLoginPage(page);
@@ -650,15 +661,68 @@ async function runBrowserLogin(
       if (err instanceof CachePersistenceError) throw err;
       await capture(page, `attempt-${attempt}-fail`);
       log.error(`Browser login attempt ${attempt}/${attempts} failed: ${err.message}`);
-      if (attempt < attempts) {
-        // Wait for a fresh TOTP window so the next code isn't a reused one.
-        await new Promise((r) => setTimeout(r, 31_000));
-      }
     } finally {
       await context.close();
     }
+    });
+    if (token) return token;
+    if (attempt < attempts) {
+      // Keep the persistent profile unlocked while waiting for a fresh TOTP.
+      await new Promise((resolve) => setTimeout(resolve, 31_000));
+    }
   }
   return null;
+}
+
+/** Open the existing authenticated profile exclusively for a Copilot permissions operation.
+ * Never falls back to another account or creates a fresh browser identity. */
+export async function withProfileBrowser<T>(
+  operation: (page: Page, expectedEmail: string) => Promise<T>,
+): Promise<T> {
+  const credentials = loadSecrets();
+  if (!credentials?.email) {
+    throw new Error("Copilot permissions require an expected email in the profile secrets");
+  }
+  if (useWam() || useSeleniumBrowser() || edgeLoginEnabled()) throw new Error("Automatic tool consent currently requires the Playwright login provider.");
+  const expectedEmail = credentials.email.trim().toLowerCase();
+  return withBrowserLease(async () => {
+    const { chromium } = await import("playwright");
+    const context = await launchLoginContext(chromium, true);
+    try {
+      const page = context.pages()[0] ?? await context.newPage();
+      await page.goto("https://copilot.cloud.microsoft/home", { waitUntil: "domcontentloaded" });
+      if (new URL(page.url()).hostname === "login.microsoftonline.com") {
+        await addEmptyAuthenticator(context, page);
+        await driveAzureLogin(page, credentials);
+        await page.waitForURL(url => url.hostname === "copilot.cloud.microsoft", { timeout: 60000 });
+      }
+      if (new URL(page.url()).hostname !== "copilot.cloud.microsoft") {
+        throw new Error("Copilot profile is not signed in; permission changes aborted");
+      }
+      // The profile avatar opens the Microsoft account menu. Require the expected
+      // address in that menu, rather than trusting persistent cookies or a tile.
+      const accountButton = page.getByRole("button", { name: /, Work account$/ });
+      const identity = page.getByText(expectedEmail, { exact: true });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await accountButton.first().click({ timeout: 10000 });
+        try { await identity.first().waitFor({ state: "visible", timeout: 3000 }); break; }
+        catch (error) { if (attempt === 1) throw error; }
+      }
+      await page.keyboard.press("Escape");
+      return await operation(page, expectedEmail);
+    } catch (error) {
+      const page = context.pages().at(-1);
+      if (page && new URL(page.url()).hostname === "copilot.cloud.microsoft") {
+        try {
+          await page.screenshot({ path: join(BROWSER_PROFILE_DIR, "..", "permission-failure.png") });
+          writeFileSync(join(BROWSER_PROFILE_DIR, "..", "permission-failure.html"), await page.content(), { mode: 0o600 });
+        } catch { /* Diagnostic capture must not replace the original failure. */ }
+      }
+      throw error;
+    } finally {
+      await context.close();
+    }
+  });
 }
 
 // --- Token acquisition methods ---
@@ -741,6 +805,7 @@ async function loginInteractiveForScopes(scopes: string[]): Promise<string> {
   const { authUrl, verifier } = await buildAuthUrlForScopes(app, scopes);
 
   // Not headless: the entire point is that a human sees and drives this window.
+  return withBrowserLease(async () => {
   const context = await launchLoginContext(chromium, false);
   const page = context.pages()[0] ?? (await context.newPage());
   traceLoginPage(page);
@@ -785,6 +850,7 @@ async function loginInteractiveForScopes(scopes: string[]): Promise<string> {
   } finally {
     await context.close();
   }
+  });
 }
 
 // Ensure we hold a usable token. Retained as a MANUAL lever only — nothing auto-invokes

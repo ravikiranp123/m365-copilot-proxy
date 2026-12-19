@@ -10,6 +10,9 @@ export {
 
 export { CachePersistenceError } from "./storage.js";
 
+export { withProfileBrowser } from "./auth.js";
+export { observeToolPermissions, awaitToolPermissions } from "./tool-permissions.js";
+
 export {
   generateImage,
   fetchImageBytes,
