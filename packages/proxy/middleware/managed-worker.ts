@@ -1,4 +1,5 @@
 import type { IncomingHttpHeaders } from "node:http";
+import { checkAccess, classifyMcpPath } from "@m365-copilot/proxy-lib";
 import { verifyManagedWorkerRequest } from "../lib/managed-worker-transport";
 import { managedRuntime } from "../lib/managed-runtime";
 
@@ -18,20 +19,43 @@ function requestHeaders(incoming: IncomingHttpHeaders): Headers {
   return headers;
 }
 
+/** The managed worker listener is loopback-only. MCP forwarding additionally
+ * requires that peer boundary and the gateway's destination profile envelope. */
+export function workerMcpAccess(event: Parameters<typeof getRequestURL>[0], profile: string): Response | undefined {
+  const peer = event.node.req.socket.remoteAddress;
+  if ((peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1") ||
+      getRequestHeader(event, "origin")) {
+    return denied(403, "private_mcp_required", "MCP worker callbacks require private gateway forwarding.");
+  }
+  const verified = verifyManagedWorkerRequest(
+    { headers: requestHeaders(event.node.req.headers) }, { profile },
+  );
+  return verified.ok === false ? verified.response : undefined;
+}
+
 export default defineEventHandler((event) => {
   const runtime = managedRuntime();
+  const path = (event.node.req.url ?? getRequestURL(event).pathname).split("?", 1)[0];
+  const mcp = classifyMcpPath(path);
+  if (mcp !== "none") {
+    const access = checkAccess({
+      method: event.method,
+      pathname: path,
+      origin: getRequestHeader(event, "origin") ?? null,
+      authorization: getRequestHeader(event, "authorization") ?? null,
+      apiKey: getRequestHeader(event, "x-api-key") ?? null,
+    });
+    if (access.kind === "deny") return denied(access.status, "proxy_access_denied", access.message);
+    if (runtime.role === "worker") return workerMcpAccess(event, runtime.profile);
+    return;
+  }
   if (runtime.role === "legacy") return;
   if (event.method === "OPTIONS") return;
 
-  const path = getRequestURL(event).pathname;
   if (path.startsWith("/v1/images")) {
     return denied(404, "managed_route_unavailable", "This route is not integrated with managed account routing.");
   }
   if (event.method === "GET" && path === "/health") return;
-  // Microsoft calls /mcp directly, not through the gateway chat envelope.
-  // The MCP route validates conversation ownership before forwarding.
-  // Authentication will be added separately once connector configuration supports it.
-  if (event.method === "POST" && path === "/mcp") return;
   if (runtime.role === "gateway") {
     if (path.startsWith("/admin/") || path === "/admin") return;
     if ((event.method === "GET" && path === "/v1/models") ||

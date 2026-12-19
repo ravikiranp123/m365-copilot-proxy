@@ -2,7 +2,7 @@ import { type ModelSessionOptions, enabledBackends, formatModelId, getAvailableM
 import { ChatCompletionRequest } from "./schemas.js";
 import { SessionPool, handleChatCompletion } from "./handler.js";
 import { ImageGenerationRequest, handleImageGeneration } from "./images.js";
-import { checkAccess, corsHeaders, corsPolicy } from "./access.js";
+import { checkAccess, classifyMcpPath, configuredProxyKey, corsHeaders, corsPolicy } from "./access.js";
 import { RequestBodyError, readRequestText } from "./request-body.js";
 import { McpToolBridge } from "./mcp-bridge.js";
 
@@ -98,7 +98,7 @@ export {
   stripGatewayToolTips,
   stripGatewayToolTipsFromMessages,
 } from "./harness.js";
-export { checkAccess, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy } from "./access.js";
+export { checkAccess, classifyMcpPath, configuredProxyKey, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy } from "./access.js";
 export {
   ACCOUNT_PRIVATE_ENV,
   SENSITIVE_ENV_NAME,
@@ -277,6 +277,7 @@ export interface FetchApp {
  * whose routes reuse the same `handleChatCompletion` / `buildModelsPayload` helpers.
  */
 export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
+  configuredProxyKey();
   const pool = new SessionPool(sessionOptions);
   const mcpBridge = new McpToolBridge();
 
@@ -309,7 +310,8 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
       return withCors(json(200, HEALTH_PAYLOAD));
     }
 
-    if (pathname === "/mcp") return withCors(await mcpBridge.handleRequest(req));
+    const mcp = classifyMcpPath(pathname);
+    if (mcp === "bare" || mcp === "keyed") return withCors(await mcpBridge.handleRequest(req));
 
     if (method === "GET" && pathname === "/v1/models") {
       return withCors(json(200, await buildModelsPayload()));

@@ -40,6 +40,12 @@ scripts/da-app/state.json
 scripts/da-app/gui-out/
 scripts/da-app/pkg/
 scripts/da-app/sentinel-agent.zip
+# Copilot Harness packages contain the shared MCP key in their URL.
+scripts/da-app/pkg-remote-mcp-prod/
+scripts/da-app/pkg-remote-mcp-dev/
+scripts/da-app/.remote-mcp-*/
+scripts/da-app/copilot-harness.zip
+scripts/da-app/copilot-harness-dev.zip
 scripts/harness/out/
 
 # Account profiles: the real registry holds per-tenant ports + agent IDs, so it

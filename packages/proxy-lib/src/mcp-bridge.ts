@@ -100,7 +100,7 @@ const JsonRpcRequestSchema = z.object({
   params: JsonRpcParamsSchema.optional(),
 }).loose();
 
-const SERVER_INFO = { name: "m365-copilot-proxy-mcp", version: "1.0.0" } as const;
+const SERVER_INFO = { name: "copilot-harness-mcp", version: "1.1.0" } as const;
 const SERVER_META = { "io.modelcontextprotocol/serverInfo": SERVER_INFO } as const;
 
 export function nativeMcpAgentId(env: NodeJS.ProcessEnv = process.env): string | undefined {

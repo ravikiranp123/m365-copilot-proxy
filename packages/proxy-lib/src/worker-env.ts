@@ -22,7 +22,10 @@ export const ACCOUNT_PRIVATE_ENV = [
 
 export const SENSITIVE_ENV_NAME = /(?:^|_)(?:TOKENS?|PASSWORD|PASSWD|SECRETS?|KEYS?|API_KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?)(?:_|$)/i;
 
-const GATEWAY_ONLY_PASSTHROUGH = new Set(["M365_USER_POOL_PASSWORD"]);
+const GATEWAY_ONLY_PASSTHROUGH: Record<string, true> = {
+  M365_USER_POOL_PASSWORD: true,
+  M365_PROXY_KEY_FILE: true,
+};
 
 export function defaultProfileDataDir(name: string): string {
   return `~/.config/opencode-m365/profiles/${name}`;
@@ -51,13 +54,13 @@ export function managedBaseEnvFrom(
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(dotenv)) {
-    if (!SENSITIVE_ENV_NAME.test(key) || (allowGatewaySecrets && GATEWAY_ONLY_PASSTHROUGH.has(key))) {
+    if (!SENSITIVE_ENV_NAME.test(key) || (allowGatewaySecrets && Object.hasOwn(GATEWAY_ONLY_PASSTHROUGH, key))) {
       env[key] = value;
     }
   }
   for (const [key, value] of Object.entries(processEnv)) {
     if (typeof value !== "string") continue;
-    if (!SENSITIVE_ENV_NAME.test(key) || (allowGatewaySecrets && GATEWAY_ONLY_PASSTHROUGH.has(key))) {
+    if (!SENSITIVE_ENV_NAME.test(key) || (allowGatewaySecrets && Object.hasOwn(GATEWAY_ONLY_PASSTHROUGH, key))) {
       env[key] = value;
     }
   }

@@ -148,7 +148,7 @@ describe("managed worker HTTP boundary", () => {
     expect(downstreamCalls).toBe(0);
   });
   it.each(["gateway", "worker"] as const)(
-    "allows native MCP callbacks through %s middleware without a chat envelope",
+    "requires a private profile envelope for worker MCP callbacks (%s)",
     async (role) => {
       workerRuntime();
       if (role === "gateway") runtimeState.current = { role: "gateway" };
@@ -166,8 +166,8 @@ describe("managed worker HTTP boundary", () => {
         }),
       });
 
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ mcp: true });
+      expect(response.status).toBe(role === "gateway" ? 200 : 400);
+      if (role === "gateway") expect(await response.json()).toEqual({ mcp: true });
     },
   );
 

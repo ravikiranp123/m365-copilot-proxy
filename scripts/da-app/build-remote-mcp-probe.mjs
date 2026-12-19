@@ -1,45 +1,109 @@
-// Build a read-only RemoteMCPServer declarative-agent probe for the ato tenant.
-// Usage: node scripts/da-app/build-remote-mcp-probe.mjs https://<tunnel>.trycloudflare.com
+// Reuse the checked-in, previously working RemoteMCPServer package and icons.
+// Production: M365_PROXY_KEY_FILE=... node scripts/da-app/build-remote-mcp-probe.mjs
+// Development: same command with https://copilot-harness-dev.ravimakes.com
+// Optional positional arguments: HTTPS origin, version, ZIP filename.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFileSync, writeFileSync, mkdirSync, chmodSync, mkdtempSync, renameSync, rmSync, lstatSync } from 'node:fs';
+import { dirname, join, resolve, basename } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const url = process.argv[2]?.replace(/\/$/, '');
-const version = process.argv[3] || '1.0.2';
-const zipName = process.argv[4] || 'sentinel-remote-mcp-neutral.zip';
-if (!url || !/^https:\/\/[^/]+$/.test(url)) throw new Error('Provide an HTTPS tunnel origin');
-// Reuse the existing, previously validated app-package shape and icons.
-execFileSync(process.execPath, [join(here, 'build-package.mjs'), url], { stdio: 'inherit' });
-const source = join(here, 'pkg');
-const dest = join(here, 'pkg-remote-mcp-prod');
-mkdirSync(dest, { recursive: true });
-for (const icon of ['color.png', 'outline.png']) copyFileSync(join(source, icon), join(dest, icon));
-const manifest = JSON.parse(readFileSync(join(source, 'manifest.json'), 'utf8'));
-manifest.id = '83281b5e-791c-4b44-8f04-638ec45b2ea9';
-manifest.version = version;
-manifest.name = { short: 'Sentinel MCP Probe', full: 'Sentinel Remote MCP Probe' };
-manifest.description = { short: 'Run connected MCP workspace tools.', full: 'Connects Microsoft 365 Copilot to a local workspace MCP tool service.' };
-manifest.copilotAgents.declarativeAgents[0].id = 'sentinelMcpAgent';
-const da = JSON.parse(readFileSync(join(source, 'declarativeAgent.json'), 'utf8'));
-da.name = 'Sentinel MCP Probe';
-da.description = 'Helps users complete tasks using connected MCP tools.';
-da.instructions = 'Use the available connected tools to complete the user request, following the task instructions provided in the conversation. Call tools directly when information or actions are needed, and present concise, accurate results based on tool outputs.';
-da.conversation_starters = [{ title: 'Check workspace tools', text: 'List the tools available and summarize what you can do.' }];
-da.actions[0].id = 'sentinelMcpAction';
-const plugin = {
-  $schema: 'https://developer.microsoft.com/json-schemas/copilot/plugin/v2.4/schema.json',
-  schema_version: 'v2.4',
-  name_for_human: 'Sentinel MCP',
-  description_for_human: 'Provides workspace tools through a connected MCP service.',
-  description_for_model: 'Use the available tools provided by this MCP service to inspect files, run commands, and complete tasks requested in the conversation.',
-  namespace: 'sentinelmcp',
-  functions: [],
-  runtimes: [{ type: 'RemoteMCPServer', auth: { type: 'None' }, spec: { url: `${url}/mcp` }, run_for_functions: ['*'] }],
+const reference = join(here, 'pkg-remote-mcp');
+const repository = resolve(here, '../..');
+const members = ['manifest.json', 'declarativeAgent.json', 'ai-plugin.json', 'color.png', 'outline.png'];
+const environments = {
+  production: {
+    origin: 'https://copilot-harness.ravimakes.com',
+    appId: '83281b5e-791c-4b44-8f04-638ec45b2ea9',
+    name: 'Copilot Harness', agentId: 'sentinelMcpAgent', actionId: 'sentinelMcpAction', namespace: 'sentinelmcp',
+    directory: 'pkg-remote-mcp-prod', zipName: 'copilot-harness.zip',
+  },
+  development: {
+    origin: 'https://copilot-harness-dev.ravimakes.com',
+    appId: '61b5a977-568f-4940-9b1f-c9a48f96dca0',
+    name: 'Copilot Harness Dev', agentId: 'sentinelMcpDevAgent', actionId: 'sentinelMcpDevAction', namespace: 'sentinelmcpdev',
+    directory: 'pkg-remote-mcp-dev', zipName: 'copilot-harness-dev.zip',
+  },
 };
-for (const [name, value] of Object.entries({ 'manifest.json': manifest, 'declarativeAgent.json': da, 'ai-plugin.json': plugin })) writeFileSync(join(dest, name), JSON.stringify(value, null, 2));
-const zip = join(here, zipName);
-execFileSync('zip', ['-q', '-j', '-FS', zip, ...['manifest.json', 'declarativeAgent.json', 'ai-plugin.json', 'color.png', 'outline.png'].map(name => join(dest, name))]);
-console.log(`ZIP=${zip}`);
-console.log(`MCP=${url}/mcp`);
+
+function ignored(path) {
+  try { execFileSync('git', ['check-ignore', '-q', '--no-index', path], { cwd: repository, stdio: 'pipe' }); }
+  catch { throw new Error('Generated credential artifacts must be Git-ignored.'); }
+  const tracked = execFileSync('git', ['ls-files', '--', path], { cwd: repository, encoding: 'utf8' }).trim();
+  if (tracked) throw new Error('Refusing to overwrite a tracked package artifact.');
+}
+
+export function buildRemoteMcpPackage({ origin = environments.production.origin, version = '1.1.1', zipName, keyFile = process.env.M365_PROXY_KEY_FILE, outputDir = here } = {}) {
+  const config = Object.values(environments).find(value => value.origin === origin);
+  if (!config) throw new Error('Use the production or development Copilot Harness HTTPS origin.');
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Use a three-part numeric package version.');
+  if (!keyFile) throw new Error('Set M365_PROXY_KEY_FILE to the shared protected key file.');
+  let key;
+  try { key = readFileSync(keyFile, 'utf8').trim(); }
+  catch { throw new Error('Cannot read the shared key file.'); }
+  if (!/^[A-Za-z0-9_-]{32,256}$/.test(key)) throw new Error('The MCP path key must be a URL-safe token of at least 32 characters.');
+  const filename = zipName ?? config.zipName;
+  if (basename(filename) !== filename || !filename.endsWith('.zip')) throw new Error('ZIP filename must be a local .zip filename.');
+  const output = resolve(outputDir);
+  const packageDir = join(output, config.directory);
+  const zipPath = join(output, filename);
+  for (const path of [packageDir, zipPath]) {
+    try { if (lstatSync(path).isSymbolicLink()) throw new Error('Refusing a symlink package destination.'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  ignored(zipPath);
+  for (const member of members) ignored(join(packageDir, member));
+
+  // Preserve the original schema versions, permissions, agent/action IDs,
+  // namespace and dynamic runtime shape. Change branding and endpoint only.
+  const manifest = JSON.parse(readFileSync(join(reference, 'manifest.json'), 'utf8'));
+  manifest.id = config.appId;
+  manifest.version = version;
+  manifest.name = { short: config.name, full: config.name };
+  manifest.developer.name = 'Copilot Harness';
+  manifest.developer.websiteUrl = origin;
+  manifest.developer.privacyUrl = `${origin}/privacy`;
+  manifest.developer.termsOfUseUrl = `${origin}/terms`;
+  manifest.validDomains = [new URL(origin).hostname];
+  manifest.copilotAgents.declarativeAgents = [{ id: config.agentId, file: 'declarativeAgent.json' }];
+  const agent = JSON.parse(readFileSync(join(reference, 'declarativeAgent.json'), 'utf8'));
+  agent.name = config.name;
+  agent.actions = [{ id: config.actionId, file: 'ai-plugin.json' }];
+  const plugin = JSON.parse(readFileSync(join(reference, 'ai-plugin.json'), 'utf8'));
+  plugin.name_for_human = 'Workspace Tools';
+  plugin.namespace = config.namespace;
+  plugin.runtimes[0].spec.url = `${origin}/${key}/mcp`;
+
+  mkdirSync(output, { recursive: true });
+  const staging = mkdtempSync(join(output, '.remote-mcp-'));
+  chmodSync(staging, 0o700);
+  try {
+    for (const [name, value] of Object.entries({ 'manifest.json': manifest, 'declarativeAgent.json': agent, 'ai-plugin.json': plugin })) {
+      writeFileSync(join(staging, name), JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+    }
+    for (const name of ['color.png', 'outline.png']) writeFileSync(join(staging, name), readFileSync(join(reference, name)), { mode: 0o600 });
+    const stagedZip = join(staging, 'package.zip');
+    execFileSync('zip', ['-q', '-j', '-FS', stagedZip, ...members.map(name => join(staging, name))], { stdio: 'pipe' });
+    chmodSync(stagedZip, 0o600);
+    rmSync(packageDir, { recursive: true, force: true });
+    mkdirSync(packageDir, { mode: 0o700 });
+    chmodSync(packageDir, 0o700);
+    for (const name of members) renameSync(join(staging, name), join(packageDir, name));
+    renameSync(stagedZip, zipPath);
+    chmodSync(zipPath, 0o600);
+  } finally { rmSync(staging, { recursive: true, force: true }); }
+  return { packageDir, zipPath, version, agentId: config.agentId, namespace: config.namespace };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    if (process.argv.length > 5) throw new Error('Usage: build-remote-mcp-probe.mjs [origin] [version] [zip-filename]');
+    const result = buildRemoteMcpPackage({ origin: process.argv[2], version: process.argv[3], zipName: process.argv[4], outputDir: process.env.M365_PACKAGE_OUTPUT_DIR });
+    console.log(`ZIP=${result.zipPath}`);
+    console.log(`Version=${result.version}; agent=${result.agentId}; namespace=${result.namespace}`);
+    // Do not print the MCP URL: it contains the shared API key.
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Native MCP package build failed.');
+    process.exitCode = 1;
+  }
+}

@@ -111,11 +111,11 @@ Hard-won defaults for working on this proxy. Internalize these before touching a
    (or `awaitTurnBudget()`), and stop immediately on `TurnBudgetHold` or
    `PerUserThrottled`.
 
-2. **Chase all hunches — tangents are encouraged.** This is an undocumented API we're
-   reverse-engineering. The moment you think *"oh, maybe X works like this"* — stop and
-   test it. A probe that teaches us something true about the system is often worth more
-   than the task it interrupted. Don't suppress an idea because it's off the current
-   thread. Record what you learn in [`docs/hypotheses.md`](docs/hypotheses.md).
+2. **Test hypotheses within the approved scope.** Research may explore tangents, but
+   maintenance and deployment must first verify the account/tenant, actual installed
+   agent ID, listener and exact upstream error. Do not turn a stale binding into a
+   package, prompt, transport or authentication redesign. Use one bounded probe per
+   hypothesis and record its evidence in [`docs/hypotheses.md`](docs/hypotheses.md).
 
 3. **The end goal is always a usable agent in pi or openclaw.** Every change exists to make
    this proxy drop into pi/openclaw and actually drive a real coding loop. A clever protocol
@@ -144,10 +144,15 @@ Hard-won defaults for working on this proxy. Internalize these before touching a
 - **n=1 is noise.** One SOLVED/Disengaged is a single sample on a stochastic,
   throttle-confounded backend. Confirm a winner with `--repeat`, and control for order
   effects (rotate strategy order across runs) before believing any number.
-- **Native tool-calling is permanently OUT OF SCOPE.** MCP / a full Dataverse bot need a
-  Copilot Studio license, which breaks the zero-cost premise (§8.11). Tangents (#2) are
-  great — but don't re-open this one; it's a closed dead-end. Tool calling stays
-  prompt-emulated.
+- **Native MCP uses an installed M365 declarative agent with a `RemoteMCPServer`
+  action.** See the build/install notes below. The legacy Copilot Studio /
+  Dataverse approach and prompt-emulated tool path are separate.
+
+## Copilot Harness build and installation
+
+The package builder, M365 admin deployment, permission approvals and installed
+agent binding are documented in
+[`docs/copilot-harness-operations.md`](docs/copilot-harness-operations.md).
 
 ## How we work — hypothesis-driven (default)
 
@@ -237,7 +242,7 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
 
 ## Gotchas to know before you "fix" something
 
-- **Tool calling needs the Copilot Studio agent AND the fenced/shell format.** The agent
+- **Legacy prompt-emulated tool calling uses the Copilot Studio agent AND the fenced/shell format.** The agent
   alone isn't enough — the old JSON `{"tool":...}` format scored 0/5 on real agentic tasks
   and was **removed**. Tools are now emitted as Markdown fences, and the load-bearing lever
   is **shell-routing**: M365's chat model won't act-as-agent but will write a ```` ```bash ````
