@@ -10,7 +10,7 @@
       "port": 4141,
       "dataDir": "~/.config/opencode-m365",
       "env": {
-        "M365_NATIVE_MCP_AGENT_ID": "T_xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.sentinelMcpAgent"
+        "M365_NATIVE_MCP_AGENT_ID": "T_eaf7f8e8-e5a1-d046-5581-b06c4a59ff5e.copilotHarnessAgent"
       },
       "observe": {
         "accessLog": true

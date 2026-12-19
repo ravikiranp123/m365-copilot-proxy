@@ -373,7 +373,9 @@ function cmdAdd(args: Args): void {
     }
   }
 
-  const env: Record<string, string> = {};
+  const nativeAgent = registry.profiles[registry.defaultProfile ?? ""]?.env?.M365_NATIVE_MCP_AGENT_ID
+    ?? JSON.parse(readFileSync(join(ROOT, "config/profiles.example.json"), "utf8")).profiles.default.env.M365_NATIVE_MCP_AGENT_ID;
+  const env: Record<string, string> = { M365_NATIVE_MCP_AGENT_ID: nativeAgent };
   const agent = flag(args, "agent");
   if (agent) env.M365_AGENT_ID = agent;
   const framing = flag(args, "framing");
