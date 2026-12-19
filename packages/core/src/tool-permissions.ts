@@ -7,7 +7,7 @@ import { loadSecrets, withProfileBrowser } from './auth.js';
 import { createLogger } from './log.js';
 const log = createLogger('tool-permissions');
 export interface PermissionTool { name: string; description: string; inputSchema: Record<string, unknown> }
-export interface PermissionResult { agentId: string; user: string; verified: string[]; pending: string[]; error?: string; attempts?: number }
+export interface PermissionResult { agentId: string; user: string; verified: string[]; pending: string[]; error?: string; attempts?: number; scope?: 'group' | 'tool' }
 export type PermissionRunner = (agentId: string, tools: PermissionTool[]) => Promise<PermissionResult>;
 /** Retry only propagation gaps, never identity/login/UI failures or model turns. */
 export async function retryPendingPermissions(runner: PermissionRunner, agentId: string, tools: PermissionTool[], options = { attempts: 4, delayMs: 10_000 }): Promise<PermissionResult> {
@@ -79,6 +79,10 @@ export async function reconcilePermissions(agentId: string, tools: PermissionToo
     await dialog.getByRole('button',{name:'Back',exact:true}).click();
     await page.getByRole('button',{name:'Copilot Harness',exact:true}).click();
     const saved=page.getByRole('dialog').last();
+    const groupPermission=saved.getByRole('combobox',{name:'Permission for Workspace Tools',exact:true});
+    if(await groupPermission.count()===1 && (await groupPermission.innerText()).trim()==='Always allow') {
+      return {agentId,user,verified:tools.map(tool=>tool.name),pending:[],scope:'group'};
+    }
     const verified:string[]=[];
     for(const tool of tools) {
       const names=[tool.name, `workspace_${tool.name}`];
@@ -97,7 +101,7 @@ export async function reconcilePermissions(agentId: string, tools: PermissionToo
       writeFileSync(join(dir,'permission-pending.html'),await page.content(),{mode:0o600});
       await page.screenshot({path:join(dir,'permission-pending.png')});
     }
-    return {agentId,user,verified,pending};
+    return {agentId,user,verified,pending,scope:'tool'};
   });
 }
 let queue: PermissionQueue | undefined;

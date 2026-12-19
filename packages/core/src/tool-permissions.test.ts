@@ -1,6 +1,30 @@
 import { describe,it,expect,vi } from 'vitest';
-import { PermissionQueue,toolFingerprint,retryPendingPermissions,type PermissionTool } from './tool-permissions.js';
+import { withProfileBrowser } from './auth.js';
+vi.mock('./auth.js',async()=>({...await vi.importActual<Record<string,unknown>>('./auth.js'),withProfileBrowser:vi.fn()}));
+import { PermissionQueue,toolFingerprint,retryPendingPermissions,reconcilePermissions,type PermissionTool } from './tool-permissions.js';
 const tool=(name:string):PermissionTool=>({name,description:name,inputSchema:{type:'object',properties:{}}});
+
+describe('saved group-wide permission',()=>{
+ it('does not grant absent individual tools when the group is not Always allow',async()=>{
+  vi.stubEnv('M365_NATIVE_MCP_AGENT_ID','a');vi.stubEnv('M365_BROWSER_PROFILE','');
+  const clickable={click:async()=>{},first(){return this;}};
+  const dialog={last(){return this;},getByRole:(role:string,options?:{name?:string})=>role==='combobox'?(options?.name==='Permission for Workspace Tools'?{count:async()=>1,innerText:async()=> 'Ask every time'}:{count:async()=>0}):role==='listitem'?{filter:()=>({count:async()=>0})}:clickable};
+  const page={getByRole:(role:string)=>role==='dialog'?dialog:clickable,getByText:()=>({})};
+  vi.mocked(withProfileBrowser).mockImplementation(async operation=>operation(page as never,'u'));
+  try {expect(await reconcilePermissions('a',[tool('learn')])).toMatchObject({scope:'tool',verified:[],pending:['learn']});}
+  finally {vi.unstubAllEnvs();}
+ });
+ it('verifies missing individual rows only when the exact Workspace Tools group is Always allow',async()=>{
+  vi.stubEnv('M365_NATIVE_MCP_AGENT_ID','a');
+  const clickable={click:async()=>{},first(){return this;}};
+  const group={count:async()=>1,innerText:async()=> 'Always allow'};
+  const dialog={last(){return this;},getByRole:(role:string,options?:{name?:string})=>role==='combobox'?(options?.name==='Permission for Workspace Tools'?group:{count:async()=>0}):clickable};
+  const page={getByRole:(role:string)=>role==='dialog'?dialog:clickable};
+  vi.mocked(withProfileBrowser).mockImplementation(async operation=>operation(page as never,'u'));
+  try {expect(await reconcilePermissions('a',[tool('ask'),tool('learn')])).toMatchObject({scope:'group',verified:['ask','learn'],pending:[]});}
+  finally {vi.unstubAllEnvs();}
+ });
+});
 
 describe('bounded permission propagation retries',()=>{
  it('retries at ten-second intervals and stops when the row appears',async()=>{
