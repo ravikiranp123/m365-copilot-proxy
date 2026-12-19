@@ -925,7 +925,12 @@ async function cmdStop(args: Args): Promise<void> {
       console.log(`${entry.name}: not running`);
       continue;
     }
-    await stopPid(pid!, entry.pidPath);
+    // Nitro can drain HTTP connections for 30 seconds before exiting. The
+    // gateway must reach its exit handler to release the ownership lock.
+    const shutdownTimeout = Number.parseInt(buildGatewayEnv(
+      registryPath(), registry.routing.port, registry.routing.mode, GATEWAY_DATA_DIR,
+    ).NITRO_SHUTDOWN_TIMEOUT ?? "", 10) || 30_000;
+    await stopPid(pid!, entry.pidPath, entry.name === "gateway" ? shutdownTimeout + 5_000 : undefined);
     console.log(`${entry.name}: stopped (pid ${pid})`);
   }
 }
