@@ -9186,3 +9186,33 @@ Eighty-nine scoped tests and the proxy build passed after the final source edit.
 **Falsification:** a new catalog reaches only its originating profile, an unchanged
 verified catalog spends another model turn, or preparation executes a harness tool.
 
+### F71.14 — Full OMP catalog prepared across all tenant profiles (`2026-12-19`)
+
+🟢 One real OMP request advertised fourteen tools. The sequential background
+controller ultimately verified the entire catalog for all fourteen eligible
+profiles: ato, t10011, testuser10, testuser1, ravi, testuser100, testuser1000,
+and testuser10000 through testuser10006 (n=1 complete tenant sweep). h2564 was
+excluded as a different-tenant account. Both the fourteen-tool catalog and an
+observed eleven-tool catalog ended with fourteen verified profiles and no pending
+tools. No harness tools were executed; every successful result distinguishes
+explicit local discovery from Microsoft-initiated discovery (the latter was false).
+
+The cold sweep exposed verifier gaps. Some users showed a group-wide Always
+allow permission, others only the Workspace Tools wildcard entry; both are now
+verified by their exact accessible labels without inventing individual rows.
+New users also showed a first-run tour that covered Settings. The login browser
+now dismisses only the known fre-modal-close-button overlay. Explicit live browser
+checks verified all fourteen permissions on t10011 and testuser100 after these
+corrections. Ninety-nine scoped tests and all three builds passed. Source fixes
+were committed separately as 0cd4ad5cc1, 677d16c7bf and 37070dbdd9 after the main
+propagation commit 28f0d39a5b.
+
+The first observation deadline expired while preparation continued; a second
+filesystem watcher observed completion without reseeding OMP or restarting jobs.
+This was a cold, retry-heavy run with fixes applied during the sweep, not a clean
+latency benchmark. The final gateway/testuser10 restart retained verified catalog
+state; other profile workers were restored down. Captures:
+`.probe-runtime/profile-onboarding/warm-all-final.json` and `warm-all-seed.jsonl`.
+**Falsification:** a profile's saved scope is not actually Always allow, or an
+unchanged verified catalog causes another warmup model request.
+
