@@ -1001,7 +1001,7 @@ export async function handleChatCompletion(
       const paidPromptEnabled = process.env.M365_PAID_TURN_PROMPT !== "0";
       const hasAskTool = body.tools.some((tool) => tool.function.name === "ask");
       const paidDirective = isPaidModel && paidPromptEnabled
-        ? `[Turn budget: minimize turns per task — maximize what you accomplish and batch tool calls within this turn. Always end with a brief open-ended question asking how the user wants to continue${hasAskTool ? " (prefer the `ask` tool so the reply stays in this turn)" : ""}.]`
+        ? `[Turn budget: maximize tokens and work done per turn — push as far as possible within this turn, be thorough, batch tool calls, and do not stop early or defer reachable work to a follow-up turn. Always end with a brief open-ended question asking how the user wants to continue${hasAskTool ? " (prefer the `ask` tool so the reply stays in this turn)" : ""}.]`
         : "";
       const prompt = paidDirective ? (basePrompt ? `${basePrompt}\n\n${paidDirective}` : paidDirective) : basePrompt;
       mcpBridge.startTurn(cid, requestedModel, (signal, onReasoning) =>
