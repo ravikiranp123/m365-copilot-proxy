@@ -9065,6 +9065,129 @@ it. **Probe:** compare requested schemas, MCP `tools/list`, M365's selected
 functions and returned calls for the same mixed task on Opus 4.8 and Sonnet 4.6;
 keep each fresh sample, including failures, without changing the model policy.
 
+### F71.9 — agentConnectors is a different registration path, not yet a second-user-turn fix (`2026-12-19`) 🟡
+
+We explored whether app-manifest `agentConnectors` would keep MCP tools available
+on the second and later user turns, without relying on the selected Sentinel
+agent. We worked in a separate Orca worktree from pristine `fork/main`, kept the
+requested azure-credits/gpt-6.1-sol coding assistant, and read the current native
+implementation and F71.6–F71.8 captures without changing them. We did not merge
+integration, replace the installed agent, change the live configuration, or start
+another account worker. The account inspected was ato; the M365 service build was
+not captured.
+
+The registration is genuinely different. Microsoft's
+[MCP configuration docs](https://learn.microsoft.com/en-us/plugins/configure-plugin-mcp-servers)
+put `agentConnectors[]` in the app manifest, with a connector ID, description and
+`toolSource.remoteMcpServer` containing `mcpServerUrl`, `authorization` and optional
+`mcpToolDescription`. Our current path is a declarative-agent action whose plugin
+uses `RemoteMCPServer`, `spec.url`, empty `functions` and `run_for_functions: ["*"]`.
+App schema 1.29+ lets us omit tool definitions, but only on a supporting host;
+our existing action already discovers tools dynamically. Package validity alone
+would not fix callback routing or prove that either host keeps tools on the next
+user turn. [Build/reuse MCP servers](https://learn.microsoft.com/en-us/plugins/build-reuse-mcp-servers)
+also distinguishes these paths from Agent 365 BYO registration.
+
+We checked the actual ato browser surface before spending any turns. It showed
+M365 Copilot (Basic), and `/plugins` offered New agent, New skill and Upload.
+That is a plugin UI, not evidence that a connector-only package activates in
+included Chat. The first-party `POST /resources/app-shell-action` request with
+`{"action":"RefreshNavPane"}` returned 200, but `installedPluginPackages` was
+empty and the returned plugin metadata contained no connector registration.
+The Chat selectors showed Auto, Quick response and Think deeper, not a verified
+included-Opus connector path. `enablePluginsPage` and `enableCoworkRoute` were
+true; `enableM365CoworkAgent` and the investigated FluxV4 flags were false.
+We also checked two loaded public bundles, `index.d2f4d422.js` and
+`index.vendors.6f104c7e.js`, without finding the connector declaration terms.
+This bounded inspection does not prove absence elsewhere, or that StreamHub
+native continuations fail. Existing Sentinel agents remained visible.
+
+The docs leave a host boundary, not a green result. The
+[Chat-skills docs](https://learn.microsoft.com/en-us/plugins/build-copilot-chat-skills)
+now describe connector capability and require testing in each host; they also
+restrict Chat skills to Premium users, not Basic. So "connectors never work in
+Chat" would be too strong, but we did not establish activation on ato's included
+path. [Cowork plugin development](https://learn.microsoft.com/en-us/copilot/cowork/cowork-plugin-development)
+does confirm dynamic connector discovery and says Cowork ignores packaged tool
+descriptions. [Cowork governance](https://learn.microsoft.com/en-us/copilot/cowork/cowork-admin-governance)
+requires usage-based billing and a spending-policy grant, and its
+[model catalog](https://learn.microsoft.com/en-us/copilot/cowork/cowork-models)
+is separate from Chat's included Opus 4.8 route. We stopped there: zero new M365
+chat turns, zero Cowork turns, no upload, installation or consent (n=0 live).
+
+Auth is another place where schema acceptance would mislead us. The app schema
+accepts `ApiKeyPluginVault`, whereas declarative-agent MCP actions do not support
+API-key auth ([authentication docs](https://learn.microsoft.com/en-us/plugins/plugin-authentication)).
+But Cowork currently documents API-key authentication as unavailable despite that
+enum. An OAuth vault reference is a separately registered configuration, not a
+secret to put in the endpoint. The New API client key and Microsoft-to-MCP auth
+remain separate boundaries; we did not copy credentials or change either one.
+
+We did build and run a small real MCP server locally, to check that the proposed
+experiment itself was sound. It used MCP SDK 1.26.0, Streamable HTTP over private
+HTTPS, protocol 2025-11-25, and a new connector-only app GUID
+`7ae48dd9-f702-462a-91cb-52d3caa4768f`. Its localhost URL was deliberately not
+reachable by Microsoft. One SDK session retained the same conversation label
+and MCP session across two sequential phases (n=1 local, not M365 user turns).
+The second random file was generated only after the first phase finished. Actual
+reads returned `382a7437e799c89e835a510b2e93674d296f815f\n` and
+`16cfc5e8723287f90fac41223ea0fef202713c2904aa66\n`; a real `wc -c` returned 47.
+The phases took 2 ms and 5 ms. A list-changed notification followed by `tools/list`
+replaced `read_file` with `read_later`; calling the stale name returned a tool
+error, while the new name read the second file exactly. There was no fallback
+pretending to execute the missing tool.
+
+The local capture's conversation label was
+`d0cc7fef-40c7-4a68-aa2e-10a2266d38e7`, MCP session
+`bc88a3a4-8de1-40a6-b92a-cbdfca535e25`; read request IDs were
+`fde8a01b-2e5a-43ae-b3c1-e54ed1ef30d5` and
+`0f549a2e-7d3a-425f-8db2-03dd819082eb`. Six real-HTTP tests passed, including
+fresh reads/mixed tools, refresh/stale names, conversation binding, auth,
+path/symlink/file-size limits and unknown/closed sessions. Schema 1.29 and ZIP/icon
+checks passed; schema 1.28 rejected the omitted tool description as expected.
+All five probe files passed `node --check`. The SDK returned `-32601` for the
+unimplemented Microsoft `server/discover` extension rather than claiming support.
+These were offline package and local protocol checks, not Microsoft upload or
+runtime validation. At the user's request only this notebook record is retained;
+the exploration code, package, raw local captures and test TLS material are being
+discarded with the worktree. Existing F71.6–F71.8 evidence stays untouched.
+
+Even on a supporting host, the current bridge would need more than a new manifest.
+It uses the M365 conversation ID to park `tools/call`, pass the call to OMP, accept
+the real client result and resume the owning request. Connector registration does
+not supply that ownership or make OMP the executor. Cowork's `copilot-cowork`
+User-Agent / initialize `clientInfo` identifies software, not a user, conversation
+or individual connector. Its documented under-30-second call limit also differs
+from our 120-second parked-call default. None of this replaces the ready-worker
+routing fix in `605b9502078440a3f41af9fc55bf3170defebe6c`.
+
+For now we would keep the working included Chat integration, not migrate it to
+agentConnectors. A separately approved Cowork experiment could be useful, but
+would test a different billed host/model. Second-USER-turn persistence remains
+unproved. The n=1 Opus 4.8 full-OMP mixed-tool success in F71.8 still stands;
+multiple MCP calls resumed inside one upstream turn are not a second user turn.
+Cancellation timing and registry-overwrite causes also remain open. Changing the
+public URL, package identity or MCP auth still needs its own activation, consent
+and callback-ownership verification, without changing Sentinel, channel 8, the
+production registry, ato :4142, gateway :4141 or cloudflared routes for this hunch.
+
+**Hypothesis / Prediction:** a host that activates a standalone connector retains
+its tools on a second completed USER turn with unchanged installation, model and
+schemas, on the same upstream conversation. **Falsified:** valid first-turn
+activation is followed by second-turn tool loss under those controls, or a real
+returned tool result cannot resume its owning request. **Probe:** first establish
+an authorized included-Chat connector path; if only Cowork supports it, obtain
+explicit credit approval and label it a different-host experiment. Run sequentially
+on ato through the normal New API/channel-8 path, with profile-scoped turn-budget
+headroom, `M365_AVOID_THROTTLING=1` and `M365_DEBUG=1`; stop on
+TurnBudgetHold/PerUserThrottled. Wait for the first assistant final and upstream
+EndOfRequest before generating a fresh file and submitting USER TURN 2 on the same
+conversation. Require actual read and bash executions and exact outputs, using
+ato/debug.log. Keep definition-refresh tests separate, and correlate list/schema
+hashes, selected functions, call/result IDs and Stop timing so stale definitions,
+selection, callback routing, cancellation and client-policy rejection are not
+collapsed into an assistant's "tool unavailable" claim.
+
 ### F71.10 — Directory onboarding through CLI (`2026-12-19`)
 
 🟢 We assigned `CCIBOTS_PRIVPREV_VIRAL` to the previously unlicensed
@@ -9215,4 +9338,29 @@ state; other profile workers were restored down. Captures:
 `.probe-runtime/profile-onboarding/warm-all-final.json` and `warm-all-seed.jsonl`.
 **Falsification:** a profile's saved scope is not actually Always allow, or an
 unchanged verified catalog causes another warmup model request.
+
+### F71.15 — Three user turns: StreamHub fails follow-ups, Chathub retains tools (`2026-12-19`)
+
+🟢/🔴 On testuser10 with included Opus 4.8 and the same fourteen-tool catalog,
+we tested three completed USER turns per transport. Each file contained a fresh
+random token generated only after the previous assistant final. We executed only
+real read calls for the expected file and returned their exact contents. All
+other account workers remained up. StreamHub passed turn 1, then failed turns 2
+and 3 without any actual read calls. The model's NO CONTENT AVAILABLE statements
+were not backed by executions. Its upstream conversation stayed
+`d9c70eb0-5af4-4666-9758-5abd46ad6c6d`; no fresh session or turn=0 reset occurred.
+
+Chathub passed all three turns with real reads and exact token returns, keeping
+`891a39a3-17bb-421a-bbdf-4a74e24fd86c` throughout. This is n=1 three-turn sequence
+per transport, not a stability guarantee. No StreamHub recovery was observed
+within three turns. Recovery on other threads may involve a new conversation,
+but this comparison cannot establish that as the only explanation.
+
+Explicit routes needed native/included suffixes to satisfy the policy axes.
+Initial transport-only requests were rejected locally and are not upstream
+samples. A temporary Chathub allow rule required restarting testuser10 because
+its worker policy is loaded at startup; the original five rules and StreamHub
+default were restored, with another restart, after the comparison. No permanent
+code changes. Captures: `.probe-runtime/profile-onboarding/three-turn-results.json`
+(StreamHub portion) and `three-turn-chathub-results.json`.
 
