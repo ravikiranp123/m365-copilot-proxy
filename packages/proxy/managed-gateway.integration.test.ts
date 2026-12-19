@@ -108,6 +108,16 @@ function startFixture(profile: string) {
       res.end(JSON.stringify({ profile, authReady: true, recharge: { account: accountKeys.get(profile), waitMs: rechargeWaits.get(profile) ?? 0 }, capabilities: { backends: ["chat"], models: profile === "included" ? ["gpt-5.5"] : ["gpt-5.5", "gpt-6.1-sol"] } }));
       return;
     }
+    if (req.method === "GET" && req.url === "/_internal/models") {
+      if (req.headers["x-m365-internal-profile"] !== profile) {
+        res.writeHead(403);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ object: "list", data: (profile === "included" ? ["gpt-5.5"] : ["gpt-5.5", "gpt-6.1-sol"]).map(id => ({ id, object: "model", created: 0, owned_by: "microsoft" })) }));
+      return;
+    }
     if (req.method === "GET" && req.url === "/health") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
@@ -310,9 +320,7 @@ describe("managed fixed gateway over built Nitro", () => {
     expect(response.status).toBe(200);
     const models = await response.json();
     const ids = models.data.map((model: { id: string }) => model.id);
-    expect(ids.length).toBeGreaterThan(0);
-    expect(ids).toContain("gpt-5.5");
-    expect(ids).toContain("gpt-6.1-sol");
+    expect(ids).toEqual(["gpt-5.5", "gpt-6.1-sol"]);
     expect(ids.every((id: string) => !id.startsWith("included/") && !id.startsWith("premium/"))).toBe(true);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.some((id: string) => id.includes("(code)"))).toBe(false);

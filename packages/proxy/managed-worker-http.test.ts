@@ -36,6 +36,8 @@ beforeAll(async () => {
   app.use((await import("./middleware/managed-worker")).default);
   // h3/Nitro's defineEventHandler global is installed by this local-server setup.
   app.use(MANAGED_WORKER_READINESS_PATH, (await import("./routes/_internal/readiness.get")).default);
+  // This Nitro handler cannot load until h3 installs defineEventHandler above.
+  app.use("/_internal/models", (await import("./routes/_internal/models.get")).default);
   app.use("/_internal/prepare", (await import("./routes/_internal/prepare.post")).default);
   app.use("/mcp", () => Response.json({ mcp: true }));
   app.use("/v1/chat/completions", () => {
@@ -297,6 +299,23 @@ describe("managed worker HTTP boundary", () => {
     });
     expect(new Set(readiness.capabilities.models).size).toBe(readiness.capabilities.models.length);
     expect(downstreamCalls).toBe(0);
+  });
+
+  it("serves the approved model catalog only to the expected worker profile", async () => {
+    workerRuntime();
+    vi.stubEnv("M365_MODEL_POLICY", JSON.stringify({
+      routes: { "claude-opus-4.8": { transport: "streamhub", scenario: "included" } },
+      rules: [{ allow: { model: "claude-opus-4.8", transport: "streamhub", scenario: "included" } }],
+    }));
+    try {
+      const denied = await fetch(`${baseUrl}/_internal/models`, { headers: { [MANAGED_WORKER_HEADERS.profile]: "other" } });
+      expect(denied.status).toBe(403);
+      const response = await fetch(`${baseUrl}/_internal/models`, { headers: { [MANAGED_WORKER_HEADERS.profile]: "premium" } });
+      expect(response.status).toBe(200);
+      expect((await response.json()).data.map((model: { id: string }) => model.id)).toEqual(["claude-opus-4.8"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("reports authentication pending without attempting to refresh it", async () => {

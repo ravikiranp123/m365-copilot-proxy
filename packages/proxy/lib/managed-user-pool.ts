@@ -13,6 +13,8 @@ import {
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   CsvUserPoolStore,
+  ACCOUNT_PRIVATE_ENV,
+  SENSITIVE_ENV_NAME,
   allocateWorkerPort,
   buildManagedWorkerEnv,
   deriveProfileName,
@@ -46,6 +48,7 @@ export interface UserPoolConfig {
   sharedPassword?: string;
   stateFile?: string;
   profilesFile?: string;
+  templateProfile?: string;
   maxWorkers: number;
   lowWatermark: number;
   bootTimeoutMs: number;
@@ -72,6 +75,7 @@ export function loadUserPoolConfig(env: NodeJS.ProcessEnv = process.env): UserPo
     sharedPassword,
     stateFile: env.M365_USER_POOL_STATE_FILE?.trim() || undefined,
     profilesFile: env.M365_PROFILES_FILE?.trim() || undefined,
+    templateProfile: env.M365_USER_POOL_PROFILE_TEMPLATE?.trim() || undefined,
     maxWorkers: num(env.M365_USER_POOL_MAX_WORKERS, DEFAULT_MAX_WORKERS, 1),
     lowWatermark: num(env.M365_USER_POOL_LOW_WATERMARK, DEFAULT_LOW_WATERMARK, 0),
     bootTimeoutMs: num(env.M365_USER_POOL_BOOT_TIMEOUT_MS, DEFAULT_BOOT_TIMEOUT_MS, 100),
@@ -247,6 +251,18 @@ export class ManagedUserPoolProvisioner {
       return null;
     }
 
+    const templateName = cfg.templateProfile ?? registry.defaultProfile;
+    const template = templateName ? registry.profiles[templateName] : undefined;
+    if (templateName && !template) {
+      throw new Error(`CSV user pool template profile "${templateName}" is not configured`);
+    }
+    const privateKeys = new Set<string>(ACCOUNT_PRIVATE_ENV);
+    privateKeys.delete("M365_AGENT_ID");
+    privateKeys.delete("M365_TRANSPORT");
+    for (const key of ["M365_BUDGET_LOGS", "M365_LOG_FILE", "M365_FRAME_DIR", "M365_MODEL_POLICY"]) privateKeys.add(key);
+    const templateEnv = Object.fromEntries(Object.entries(template?.env ?? {}).filter(([key]) =>
+      !privateKeys.has(key) && !SENSITIVE_ENV_NAME.test(key)));
+
     if (Object.keys(registry.profiles).length >= cfg.maxWorkers) {
       log.info(`CSV user pool hit M365_USER_POOL_MAX_WORKERS (${cfg.maxWorkers}) — waiting for existing workers to recharge`);
       this.cooldownUntil = this.now() + DEFAULT_COOLDOWN_MS;
@@ -283,12 +299,18 @@ export class ManagedUserPoolProvisioner {
 
       const profileName = deriveProfileName(entry.email, entry.name, Object.keys(registry.profiles));
       const port = await allocateWorkerPort(registry);
+      const hasRoutes = Boolean(template?.modelPolicy?.routes && Object.keys(template.modelPolicy.routes).length);
       const profileConfig: ProfileConfig = {
         port,
+        ...(template?.modelPolicy ? { modelPolicy: structuredClone(template.modelPolicy) } : {}),
+        ...(template?.observe ? { observe: { ...template.observe } } : {}),
         env: {
-          M365_SCENARIO: entry.scenario || cfg.defaultScenario,
-          M365_LICENSE_TYPE: entry.licenseType || cfg.defaultLicenseType,
-          M365_TRANSPORT: entry.transport || cfg.defaultTransport,
+          ...templateEnv,
+          ...(!hasRoutes ? {
+            M365_SCENARIO: entry.scenario || templateEnv.M365_SCENARIO || cfg.defaultScenario,
+            M365_LICENSE_TYPE: entry.licenseType || templateEnv.M365_LICENSE_TYPE || cfg.defaultLicenseType,
+            M365_TRANSPORT: entry.transport || templateEnv.M365_TRANSPORT || cfg.defaultTransport,
+          } : {}),
         },
       };
 

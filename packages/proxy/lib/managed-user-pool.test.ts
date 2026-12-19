@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ProfileFailurePolicy,
   ProfileHealthStore,
@@ -17,10 +17,12 @@ describe("ManagedUserPoolProvisioner and auto-placement", () => {
   afterEach(async () => {
     if (dir) await rm(dir, { recursive: true, force: true });
     dir = "";
+    vi.unstubAllEnvs();
   });
 
   it("adds and starts a new CSV worker on exhaustion, coalesces bursts, skips failed rows, and balances", async () => {
     dir = await mkdtemp(join(tmpdir(), "m365-user-pool-e2e-"));
+    vi.stubEnv("HOME", dir);
     const profilesFile = join(dir, "profiles.json");
     const csvPath = join(dir, "users.csv");
     const stateFile = join(dir, "state.json");
@@ -167,6 +169,73 @@ describe("ManagedUserPoolProvisioner and auto-placement", () => {
       }
     }
     expect(new Set(picked)).toEqual(new Set(["ato", "good1"]));
+  });
+
+  it.each([false, true])("inherits the shared native agent and policy from the selected template (explicit=%s)", async explicit => {
+    dir = await mkdtemp(join(tmpdir(), "m365-pool-template-"));
+    vi.stubEnv("HOME", dir);
+    const profilesFile = join(dir, "profiles.json");
+    const csvPath = join(dir, "users.csv");
+    const policy = {
+      allowCredits: false,
+      routes: { "claude-opus-4.8": { transport: "streamhub", scenario: "included", agent: "native" } },
+      rules: [{ allow: { model: "claude-opus-4.8", transport: "streamhub", scenario: "included", agent: "native" } }],
+    };
+    await writeFile(profilesFile, JSON.stringify({
+      defaultProfile: explicit ? "other" : "template",
+      profiles: {
+        other: { port: 4141, dataDir: join(dir, "other") },
+        template: { port: 4142, dataDir: join(dir, "template"), modelPolicy: policy, observe: { accessLog: true }, env: {
+          M365_NATIVE_MCP_AGENT_ID: "T_shared.sentinelMcpAgent", M365_FRAMING_VARIANT: "relay_batch",
+          M365_PASSWORD: "must-not-copy", M365_EMAIL: "template@example.com",
+          M365_SECRETS_FILE: "/private/template/secrets.json", M365_BUDGET_LOGS: "/private/template/debug.log",
+        } },
+      },
+    }));
+    await writeFile(csvPath, "userPrincipalName\nnewuser@example.com\n");
+    const readiness = new ManagedWorkerReadinessClient({ fetcher: async () => Response.json({
+      profile: "newuser", authReady: true, capabilities: { backends: ["chat"], models: ["claude-opus-4.8"] },
+    }) });
+    const provisioner = new ManagedUserPoolProvisioner({
+      readiness,
+      env: () => ({ M365_PROFILES_FILE: profilesFile, M365_USER_POOL_CSV: csvPath,
+        M365_USER_POOL_STATE_FILE: join(dir, "state.json"),
+        ...(explicit ? { M365_USER_POOL_PROFILE_TEMPLATE: "template" } : {}),
+      }),
+      spawnWorker: async ({ profile, env }) => {
+        expect(profile.modelPolicy).toEqual(policy);
+        expect(env.M365_NATIVE_MCP_AGENT_ID).toBe("T_shared.sentinelMcpAgent");
+        expect(JSON.parse(env.M365_MODEL_POLICY)).toEqual(policy);
+        expect(env.M365_ACCESS_LOG).toBe("1");
+        expect(env.M365_PASSWORD).toBe("");
+        expect(env.M365_EMAIL).toBe("");
+        expect(env.M365_BUDGET_LOGS).toBe("");
+        expect(env.M365_SECRETS_FILE).not.toBe("/private/template/secrets.json");
+        return { pid: 9992, exited: new Promise(() => {}), stop: async () => {} };
+      },
+    });
+    const worker = await provisioner.ensureCapacity({ reason: "exhausted" });
+    expect(worker?.profile).toBe("newuser");
+    const created = loadProfileRegistry(profilesFile).profiles.newuser;
+    expect(created.modelPolicy).toEqual(policy);
+    expect(created.observe).toEqual({ accessLog: true });
+    expect(created.env).toEqual({ M365_NATIVE_MCP_AGENT_ID: "T_shared.sentinelMcpAgent", M365_FRAMING_VARIANT: "relay_batch" });
+  });
+
+  it("rejects a missing explicitly selected template before consuming a CSV account", async () => {
+    dir = await mkdtemp(join(tmpdir(), "m365-pool-invalid-template-"));
+    vi.stubEnv("HOME", dir);
+    const profilesFile = join(dir, "profiles.json");
+    const stateFile = join(dir, "state.json");
+    await writeFile(profilesFile, JSON.stringify({ profiles: {} }));
+    const provisioner = new ManagedUserPoolProvisioner({
+      readiness: new ManagedWorkerReadinessClient(),
+      env: () => ({ M365_PROFILES_FILE: profilesFile, M365_USER_POOL_CSV: join(dir, "missing.csv"),
+        M365_USER_POOL_PROFILE_TEMPLATE: "missing", M365_USER_POOL_STATE_FILE: stateFile }),
+    });
+    await expect(provisioner.ensureCapacity({ reason: "exhausted" })).rejects.toThrow('template profile "missing"');
+    await expect(readFile(stateFile)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(loadProfileRegistry(profilesFile).profiles).toEqual({});
   });
 
   it('defaults sharedPassword to "defaultPass1" when M365_USER_POOL_PASSWORD is unset', () => {

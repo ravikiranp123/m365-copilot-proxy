@@ -109,7 +109,7 @@ credit safety. Serialized verbatim to `M365_MODEL_POLICY`.
 
 ### 3c. Which models each profile exposes
 - **Claude-capable accounts (t10011, ato):** all five routes above.
-- **h2564: disable** (Claude dead-routes InternalError; no agent-install perm).
+- Account activation is operator-managed. Do not change unrelated profiles; stopped workers contribute no models to discovery.
 - GPT-only accounts could expose only the `gpt-6-sol` chathub route (pending §5).
 
 ---
@@ -167,6 +167,8 @@ Take (functional minimum):
 Leave behind (eval-only): `5192d33` (-officeweb suffix), all `docs/model-matrix*`
 and hypotheses/agents-voice doc commits, the turn-budget default-flip.
 
+Deployment configuration is separate from Git integration: `config/profiles.json` is ignored. The tracked `config/profiles.example.json` contains the approved Claude policy and shared-agent placeholder. Updating the example does not migrate live accounts. Catalog policy is evaluated after default-route resolution, just as requests are, and managed discovery uses actual ready workers rather than replicating a static catalog.
+
 Every feature is gated by the presence of `modelPolicy`/a suffix, so when policy
 is absent the code paths are unchanged -> **non-users get identical standard
 behaviour**, and upstream changes rarely collide.
@@ -177,9 +179,9 @@ behaviour**, and upstream changes rarely collide.
 
 1. Confirm GPT-chathub x3 (§5); decide GPT in/out.
 2. Decide §6 (A or B). Default A.
-3. Cherry-pick §7 onto integration; build + run the core/proxy-lib suites.
-4. Edit `proxies.toml` (§3a) and each profile’s `modelPolicy` (§3b); disable h2564.
-5. `proxyctl restart m365`; verify `/v1/models` shows the honest ids and a bare
+3. Integrate §7; build affected packages and run focused policy, gateway and CSV provisioning tests.
+4. Preserve the live registry's ports, data directories and credentials. Apply exact route allow rules and defaults to approved accounts; set their installed native MCP agent. Use the default profile as the CSV template (or select one with `M365_USER_POOL_PROFILE_TEMPLATE`). Leave unrelated accounts unchanged. Keep global safety flags in `proxies.toml`; do not add global transport/scenario pins.
+5. Stop/start only the affected running workers and gateway, never all registered accounts implicitly. Verify `/v1/models` is the union of ready workers' approved routes and a bare
    `claude-opus-4.8` turn logs `scenario=included transport=streamhub` serving 4.8.
 6. One Claude + (if kept) one GPT 2-turn native tool run as the smoke test.
 
@@ -204,7 +206,7 @@ Full 216-cell table: `docs/model-matrix-full.md`. Real coverage 116/216 (h2564's
   (the discovery-wrapper staleness, see native-tools-architecture.md).
 - **h2564 = different class:** all Claude routes dead (`InternalError`, budgets
   held but route dead); only GPT-6 Sol serves. No agent-install permission.
-  → **disabled**; not part of the shipping matrix.
+  Account start/stop remains the operator's choice; no account-specific code or config exclusion.
 
 ### t10011 — identity by model × scenario (the account that ships)
 Transport/agent collapsed (they don't affect identity); spend noted where metered.

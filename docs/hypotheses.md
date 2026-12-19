@@ -8946,3 +8946,59 @@ logged `native_mcp=used` with `agent=none`: omp runs its own tool loop, so the
 (Harness pointer, not a finding: the omp `m365exp` default is now
 `claude-opus-5.5-streamhub-native-paid` — pinned `Claude_Opus` tone so identity is
 as verifiable as this interface allows, native MCP `used`, free on streamhub.)
+
+### F71.6 — live gateway Claude tool continuations work, but Sonnet 5.5 had an empty continuation (`2026-12-19`) 🟡
+
+We checked the four advertised Claude IDs through the running managed gateway,
+using the ato account and its shared Sentinel native MCP agent. Every request
+used StreamHub; Opus 4.8/Sonnet 4.6 used the included scenario and the 5.5 IDs
+used paid. We asked the model to read a local file containing a random token,
+then to read a different file on the next turn and report both tokens after the
+tool result. The harness really read the files in response to MCP callbacks;
+these were not self-reports of tool availability. The account's service build
+was not captured. Route/tone pairs are recorded in its debug log, not proof of
+the concrete deployment's identity.
+
+Opus 4.8, Sonnet 4.6 and Opus 5.5 each completed one fresh conversation: two real
+read calls across three HTTP requests, then the correct two-token answer. The
+wire kept the same conversation ID across each model's continuations. That is
+n=1 per model, not a stability estimate. Evidence:
+`.probe-runtime/native-model-verification/claude-opus-4.8.json`,
+`claude-sonnet-4.6.json` and `claude-opus-5.5.json` in that directory.
+
+Sonnet 5.5 completed one of two fresh conversations. The first read worked,
+then the first continuation returned HTTP 200 with empty content and no tool
+call. The ato debug log at 06:18:06 UTC shows the previous request's
+`Canceled/RequestStopped`, followed by the new request's `InternalError` in
+conversation `2e6562df-38aa-4d3a-9c63-41fd5fb94fdf`. We did not establish the
+cause: cancellation timing and upstream continuation handling remain open.
+The second conversation read both files, asked to read the first again, and
+finished correctly when we executed that additional legitimate tool call and
+returned its result. Our initial three-request cap was too strict for that
+sample; allowing the extra read produced a four-request completion. Evidence:
+`.probe-runtime/native-model-verification/claude-sonnet-5.5.json` and the first
+failure summary alongside it. So all four can complete a native tool loop, but
+Sonnet 5.5 is not consistently verified on this route (1/2 completions).
+
+**Hypothesis / Prediction:** the Sonnet empty continuation is a race around
+stopping the first native turn, rather than lack of an installed agent; the
+same installed agent should keep working on fresh turns while some immediate
+continuations fail. **Falsified:** traces show the failure without cancellation
+or consistently missing discovery independent of timing. **Probe:** a bounded,
+sequential repeated continuation test with request IDs and Stop timing captured;
+no blanket retries or scenario changes until that trace identifies the cause.
+
+### F71.7 — GPT-6 Sol completes native tools on Chathub/included (`2026-12-19`) 🟢
+
+We ran the same real-file tool test on `gpt-6-sol`, this time with its explicit
+Chathub/included/native route on ato and the shared Sentinel agent. Three fresh
+conversations completed, each with two actual client-side reads across three
+HTTP requests and both random file contents preserved in the final answer
+(n=3, nine requests total). No retry was needed. The service build was not
+captured; this verifies the requested route's tool loop, not the deployment's
+concrete identity or reliability on other accounts. Evidence:
+`.probe-runtime/gpt-native-verification/sample-{1,2,3}.json`.
+
+We added this route to the ato/CSV policy and deployment example. Catalog names
+now label the effective included/paid scenario without changing request IDs;
+these labels are routing information, not a measurement of billing.

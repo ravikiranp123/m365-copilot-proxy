@@ -1,4 +1,4 @@
-import { type ModelSessionOptions, enabledBackends, formatModelId, getAvailableModels, listModelEntries, runtimeCatalog, parseModelPolicy, policyAllows, filterCatalog } from "@m365-copilot/core";
+import { type ModelSessionOptions, enabledBackends, formatModelId, getAvailableModels, listModelEntries, runtimeCatalog, parseModelPolicy, applyDefaultRoute, policyAllows, filterCatalog, resolveModelRoute as resolveCatalogRoute } from "@m365-copilot/core";
 import { ChatCompletionRequest } from "./schemas.js";
 import { SessionPool, handleChatCompletion } from "./handler.js";
 import { ImageGenerationRequest, handleImageGeneration } from "./images.js";
@@ -153,12 +153,13 @@ export const HEALTH_PAYLOAD = { status: "ok" } as const;
 const CONTEXT_WINDOW_TOKENS = Number(process.env.M365_CONTEXT_WINDOW) || 1_000_000;
 const MAX_OUTPUT_TOKENS = Number(process.env.M365_MAX_OUTPUT_TOKENS) || 1_000_000;
 
-function modelEntry(id: string, window: number, created: number, extra: Record<string, unknown> = {}) {
+function modelEntry(id: string, window: number, created: number, extra: Record<string, unknown> = {}, scenario?: string) {
   return {
     id,
     object: "model",
     created,
     owned_by: "microsoft",
+    ...(scenario ? { name: `${id} [${scenario} scenario]`, x_m365_scenario: scenario } : {}),
     context_window: window,
     max_context_length: window,
     max_input_tokens: window,
@@ -197,8 +198,8 @@ function chatModelsPayload(created: number) {
   return {
     object: "list" as const,
     data: [
-      ...base.map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created)),
-      ...variants.map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created, { x_m365_route_variant: true })),
+      ...base.map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created, {}, resolveCatalogRoute(applyDefaultRoute(id, policy)).scenarioOverride)),
+      ...variants.map((id) => modelEntry(id, CONTEXT_WINDOW_TOKENS, created, { x_m365_route_variant: true }, resolveCatalogRoute(applyDefaultRoute(id, policy)).scenarioOverride)),
     ],
   };
 }
@@ -224,14 +225,14 @@ export async function buildModelsPayload() {
     data: [
       ...chatModelsPayload(created).data,
       ...listModelEntries(backends, catalog)
-        .filter((m) => policyAllows(formatModelId(m), policy).allowed)
+        .filter((m) => policyAllows(applyDefaultRoute(formatModelId(m), policy), policy).allowed)
         .map((m) =>
           modelEntry(formatModelId(m), m.window ?? CONTEXT_WINDOW_TOKENS, created, {
             x_m365_backend: m.backend,
             x_m365_model: m.base,
             x_m365_uses_credits: m.credits,
             ...(m.window ? { x_m365_measured_window: m.window } : {}),
-          }),
+          }, resolveCatalogRoute(applyDefaultRoute(formatModelId(m), policy)).scenarioOverride),
         ),
     ],
   };

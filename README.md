@@ -319,32 +319,28 @@ reserve, it waits before each turn, inside the open stream so pi doesn't time ou
 
 The steps above start the **legacy direct proxy**. To keep multiple M365 accounts running at once, configure an isolated StreamHub worker per account and one managed gateway bound to `127.0.0.1`. It shares the same CORS (`M365_CORS_ORIGIN`) and optional API-key (`M365_PROXY_KEY` / `M365_PROXY_KEY_FILE`) handling as the direct proxy.
 
-Copy `config/profiles.example.json` to the gitignored `config/profiles.json`, set a distinct `dataDir`, port and `models` allow-list for each profile, and put each account's `secrets.json` in its own data directory (or use `pnpm profiles add <name> --secrets <path> --model <id>`). Configure `routing.port` on a third port, distinct from the worker ports. For example:
+For a new installation, copy `config/profiles.example.json` to the gitignored `config/profiles.json`. **Do not overwrite an existing registry:** merge the policy into its existing accounts, preserving ports, data directories and credentials. Put each account's `secrets.json` in its own data directory and use distinct gateway/worker ports.
 
-```json
-{
-  "routing": { "mode": "fixed", "port": 4140 },
-  "profiles": {
-    "included": { "port": 4141, "dataDir": "~/.config/opencode-m365-profiles/included", "models": ["gpt-5.5"] },
-    "premium": { "port": 4142, "dataDir": "~/.config/opencode-m365-profiles/premium", "models": ["gpt-5.5", "gpt-6.1-sol"] }
-  }
-}
-```
+The example approves five routes: Opus 4.8 and Sonnet 4.6 on StreamHub/included, Opus 5.5 and Sonnet 5.5 on StreamHub/paid, and GPT-6 Sol on Chathub/included. Replace its `M365_NATIVE_MCP_AGENT_ID` placeholder with an agent installed for those accounts and pointing to the gateway's publicly reachable `/mcp` endpoint. The policy uses exact allow rules, not just default routes: other models, transports and scenarios are excluded. `models` is legacy metadata, **not** an allow-list. Credit-billed models remain blocked; paid-model quota exhaustion remains an explicit error, never a silent downgrade.
+
+Use `modelPolicy.routes` as the transport/scenario source of truth. Remove conflicting worker-wide `M365_TRANSPORT`, `M365_SCENARIO` and `M365_LICENSE_TYPE` pins for these profiles. Verify additional routes' identity and tool continuations for the account before approving them. Catalog display names include `[paid scenario]` or `[included scenario]` from the effective configured route; IDs remain unchanged. These labels describe routing, not proof of billing. Run `proxyctl sync --direct m365` to copy the current catalog and labels into OMP, Pi and OpenCode without syncing unrelated providers.
 
 ```sh
 pnpm build
-pnpm profiles start all            # start both workers and the gateway on loopback
+pnpm profiles start default gateway # start the chosen worker and gateway on loopback
 pnpm profiles status
 pnpm profiles sync                 # write Pi's gateway model catalog; does NOT supply thread IDs
 curl -s http://127.0.0.1:4140/v1/models
 # Stop one worker without stopping the other, or stop the entire topology:
-pnpm profiles stop premium
+pnpm profiles stop default
 pnpm profiles stop all
 ```
 
-`routing.mode` can be `fixed` or `auto` (default if omitted); `M365_ROUTING_MODE=auto|fixed` overrides it. Fixed mode uses explicit IDs such as `included/gpt-5.5` and `premium/gpt-6.1-sol` (`m365/<profile>/<model>` is also accepted); bare model IDs are rejected. Auto mode additionally advertises bare IDs such as `gpt-5.5` and chooses an eligible account for new threads. An explicit prefix selects a specific account. The advertised catalog does not prove M365 entitlement or which deployment a scenario serves.
+`routing.mode` can be `fixed` or `auto` (default if omitted); `M365_ROUTING_MODE=auto|fixed` overrides it. `/v1/models` queries ready, authenticated workers and includes only their policy-approved Chat models. Stopped, stale, disabled, draining or recharging workers contribute no models. Auto mode advertises a deduplicated union of bare IDs; fixed mode advertises `<profile>/<model>` IDs only for workers offering that model. An explicit prefix still selects a specific account. Discovery uses profile-validated `/_internal/readiness` and `/_internal/models` loopback HTTP requests, not M365 chat turns. Worker `/v1/models` remains unavailable publicly; an approved catalog is not a fresh upstream entitlement probe.
 
-Set `profiles.<name>.env.M365_SCENARIO` and `profiles.<name>.env.M365_LICENSE_TYPE` in the registry to choose a scenario for that account, for example `OfficeWebIncludedCopilot` and `Starter`. These are worker-wide defaults, not per-request options. Omit them to inherit the launch environment and the proxy's defaults. Restart only the affected worker to load changes; any still-pinned conversations on that worker can become unavailable.
+Restart only affected workers after changing policy; pinned conversations can become unavailable. Restart the gateway after updating its implementation. Do not use `start all` if you intend to leave some registered accounts stopped.
+
+**CSV worker configuration.** With `M365_USER_POOL_CSV` configured, newly provisioned accounts inherit `env`, `modelPolicy` and `observe` from `defaultProfile`. `M365_USER_POOL_PROFILE_TEMPLATE=<profile>` explicitly selects a different template; a missing selected template fails before consuming a CSV row. Credentials, account-private paths, account budget logs, ports and data directories are never copied. The accounts must already have the template's native MCP agent installed. Explicit per-model routes take precedence over CSV scenario/transport defaults. With no selected/default template, legacy CSV defaults remain available. Existing CSV profiles are not automatically migrated: apply the same policy and agent to them, then restart only those you want running.
 
 **Every managed chat request must carry `X-M365-Thread-ID`**: requests without it return HTTP 400. Choose a distinct stable ID for each client thread and repeat it on every turn, including tool-result continuations. Changing the explicit profile or model on a bound thread returns a conflict. This ID is a continuity key, **not authentication**; `user`, `prompt_cache_key` and the opening prompt are not substitutes.
 
@@ -358,7 +354,7 @@ For a client able to set headers, a minimal request looks like:
 curl -sS http://127.0.0.1:4140/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -H 'X-M365-Thread-ID: my-unique-thread-001' \
-  -d '{"model":"included/gpt-5.5","messages":[{"role":"user","content":"Hello"}]}'
+  -d '{"model":"default/claude-opus-4.8","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
 No Pi extension is being added. **Pi model sync does not make Pi send the header**, and Pi managed continuations are unsupported without an adapter that supplies it. Use managed mode through a different API client/system that actually sends a stable per-thread header. If your Pi/OpenClaw configuration cannot do that, keep using the legacy direct proxy above rather than reusing one header for unrelated threads. Managed admin endpoints, if present, are loopback-only read-only diagnostics; change processes/configuration through the local CLI, not public admin mutations. See the [active recovery plan](multi-profile-recovery-plan.md) for continuity and validation gates.

@@ -1,4 +1,5 @@
-import { enabledBackends, getAvailableModels } from "@m365-copilot/core";
+import { enabledBackends } from "@m365-copilot/core";
+import { buildChatModelsPayload } from "@m365-copilot/proxy-lib";
 import { managedRuntime } from "../../lib/managed-runtime";
 import { workerAuthReady, workerBudgetStatus, workerRechargeStatus } from "../../lib/worker-readiness-state";
 
@@ -13,6 +14,6 @@ export default defineEventHandler(() => {
     authReady: workerAuthReady(),
     recharge: workerRechargeStatus(),
     ...(budget ? { budget } : {}),
-    capabilities: { backends: enabledBackends(), models: getAvailableModels() },
+    capabilities: { backends: enabledBackends(), models: buildChatModelsPayload().data.map(model => model.id) },
   };
 });

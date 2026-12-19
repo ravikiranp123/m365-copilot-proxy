@@ -43,6 +43,10 @@ describe("applyDefaultRoute", () => {
     expect(applyDefaultRoute("claude-auto-chathub", p)).toBe("claude-auto-chathub");
     expect(applyDefaultRoute("gpt-6-sol", p)).toBe("gpt-6-sol");
   });
+  it("never converts a credit-billed runtime request into a Chat route", () => {
+    expect(applyDefaultRoute("claude-opus-5.5(cowork)", p)).toBe("claude-opus-5.5(cowork)");
+    expect(applyDefaultRoute("claude-opus-5.5(code)", p)).toBe("claude-opus-5.5(code)");
+  });
 });
 
 describe("policyAllows", () => {
@@ -85,5 +89,16 @@ describe("filterCatalog", () => {
     const p = policy({ rules: [{ deny: { model: "*-think-deeper" } }] });
     const ids = ["claude-opus-4.8", "gpt-6.2-astra", "gpt-6-think-deeper", "gpt-6-sol"];
     expect(filterCatalog(ids, p)).toEqual(["claude-opus-4.8", "gpt-6-sol"]);
+  });
+  it("keeps bare ids whose default routes are allowed, but rejects unapproved combinations", () => {
+    const p = policy({
+      routes: { "claude-opus-4.8": { transport: "streamhub", agent: "native", scenario: "included" } },
+      rules: [{ allow: { model: "claude-opus-4.8", transport: "streamhub", agent: "native", scenario: "included" } }],
+    });
+    expect(filterCatalog([
+      "claude-opus-4.8", "claude-opus-4.8-streamhub-native-included",
+      "claude-opus-4.8-chathub-native-included", "claude-opus-4.8-streamhub-native-paid",
+      "claude-opus-5.5", "claude-auto", "claude-opus-4.8(cowork)",
+    ], p)).toEqual(["claude-opus-4.8", "claude-opus-4.8-streamhub-native-included"]);
   });
 });

@@ -47,66 +47,6 @@ export function resolveFixedModelRoute(
   };
 }
 
-/** Canonical model IDs advertised by a fixed gateway for configured profiles. */
-
-export function resolveFixedModelIds(
-  registry: ProfileRegistry,
-  models: readonly string[],
-): string[] {
-  return Object.keys(registry.profiles).flatMap(profile =>
-    models.filter(model => !model.includes("(")).map(model => `${profile}/${model}`));
-}
-
-export function resolveAutoModelIds(
-  registry: ProfileRegistry,
-  models: readonly string[],
-): string[] {
-  return Object.keys(registry.profiles).length
-    ? [...new Set(models.filter(model => !model.includes("(")))]
-    : [];
-}
-
-/** Build deterministic fixed-mode discovery from the configured Chat groups only. */
-export function resolveFixedModelsPayload(
-  payload: ModelsPayload,
-  registry: ProfileRegistry,
-): ModelsPayload {
-  const catalog = new Map(payload.data
-    .filter((model) => !model.id.includes("("))
-    .map((model) => [model.id, model]));
-  const data: ModelsPayload["data"] = [];
-
-  for (const id of resolveFixedModelIds(registry, [...catalog.keys()])) {
-    const separator = id.indexOf("/");
-    const profile = id.slice(0, separator);
-    const model = catalog.get(id.slice(separator + 1));
-    if (model) data.push({ ...model, id, owned_by: `microsoft/${profile}` });
-  }
-  return { ...payload, data };
-}
-
-/**
- * Build auto-mode discovery: bare model IDs only. The gateway auto-places a
- * bare model on a ready profile and keeps the thread sticky, so the namespaced
- * `<profile>/<model>` IDs would only duplicate the picker. They still route
- * (resolveModelRoute pins them), they are just not advertised in auto mode.
- */
-export function resolveAutoModelsPayload(
-  payload: ModelsPayload,
-  registry: ProfileRegistry,
-): ModelsPayload {
-  const catalog = new Map(payload.data
-    .filter((model) => !model.id.includes("("))
-    .map((model) => [model.id, model]));
-  const data: ModelsPayload["data"] = [];
-  for (const id of resolveAutoModelIds(registry, [...catalog.keys()])) {
-    const model = catalog.get(id);
-    if (model) data.push(model);
-  }
-  return { ...payload, data };
-}
-
-
 /**
  * Decide where a request for `model` goes.
  *

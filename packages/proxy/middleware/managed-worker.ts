@@ -39,7 +39,7 @@ export default defineEventHandler((event) => {
     return denied(404, "managed_route_unavailable", "This route is not integrated with managed account routing.");
   }
 
-  if (event.method === "GET" && path === "/_internal/readiness") {
+  if (event.method === "GET" && (path === "/_internal/readiness" || path === "/_internal/models")) {
     const verified = verifyManagedWorkerRequest(
       { headers: requestHeaders(event.node.req.headers) },
       { profile: runtime.profile },

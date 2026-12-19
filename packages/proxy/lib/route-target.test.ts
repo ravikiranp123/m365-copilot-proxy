@@ -2,11 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProfileRegistry } from "@m365-copilot/proxy-lib";
 
 import {
-  resolveFixedModelIds,
   resolveFixedModelRoute,
-  resolveFixedModelsPayload,
-  resolveAutoModelIds,
-  resolveAutoModelsPayload,
   resolveModelRoute,
   resolveModelsPayload,
 } from "./route-target.js";
@@ -112,39 +108,6 @@ describe("resolveModelsPayload", () => {
     vi.stubEnv("M365_ADVERTISE_ALL_PROFILES", "1");
     const out = resolveModelsPayload(samplePayload, "ato", customRegistry);
     expect(out.data.some((m) => m.id.startsWith("default/"))).toBe(true);
-  });
-});
-
-describe("gateway catalog payloads", () => {
-  const samplePayload = {
-    object: "list" as const,
-    data: [
-      { id: "gpt-5.5", object: "model", created: 0, owned_by: "microsoft" },
-      { id: "claude-sonnet", object: "model", created: 0, owned_by: "microsoft" },
-      { id: "gpt-5.5(cowork)", object: "model", created: 0, owned_by: "microsoft" },
-    ],
-  };
-  const payloadRegistry: ProfileRegistry = {
-    profiles: {
-      h2564: { port: 4145 },
-      ato: { port: 4142 },
-    },
-  };
-
-  it("advertises only bare models in auto mode, dropping namespaced and backend IDs", () => {
-    const out = resolveAutoModelsPayload(samplePayload, payloadRegistry);
-    expect(out.data.map((m) => m.id)).toEqual(["gpt-5.5", "claude-sonnet"]);
-  });
-
-  it("advertises only namespaced per-profile models in fixed mode", () => {
-    const out = resolveFixedModelsPayload(samplePayload, payloadRegistry);
-    expect(out.data.map((m) => m.id)).toEqual([
-      "h2564/gpt-5.5",
-      "h2564/claude-sonnet",
-      "ato/gpt-5.5",
-      "ato/claude-sonnet",
-    ]);
-    expect(out.data.every((m) => !m.id.includes("("))).toBe(true);
   });
 });
 

@@ -137,7 +137,7 @@ function selectorMatches(sel: RouteSelector, a: RouteAxes): boolean {
  */
 export function applyDefaultRoute(requested: string, policy: ModelPolicy): string {
   const route = resolveModelRoute(requested.trim());
-  if (route.transportOverride || route.agentOverride || route.scenarioOverride) return requested; // requester already chose
+  if (route.backend !== "chat" || route.transportOverride || route.agentOverride || route.scenarioOverride) return requested; // requester already chose
   const d = policy.routes[route.model];
   if (!d) return requested;
   return [route.model, d.transport, d.agent, d.scenario].filter(Boolean).join("-");
@@ -164,7 +164,7 @@ export function policyAllows(fullId: string, policy: ModelPolicy): PolicyDecisio
   return { allowed: true };
 }
 
-/** Filter a list of advertised model ids for the catalog, by the same policy. */
+/** Evaluate discovery against the same effective route as execution, keeping public ids. */
 export function filterCatalog(ids: string[], policy: ModelPolicy): string[] {
-  return ids.filter((id) => policyAllows(id, policy).allowed);
+  return ids.filter((id) => policyAllows(applyDefaultRoute(id, policy), policy).allowed);
 }

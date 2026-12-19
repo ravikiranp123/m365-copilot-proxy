@@ -10,28 +10,85 @@
       "port": 4141,
       "dataDir": "~/.config/opencode-m365",
       "env": {
-        "M365_AGENT_ID": "T_xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+        "M365_NATIVE_MCP_AGENT_ID": "T_xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.sentinelMcpAgent"
       },
-      "notes": "Primary tenant on :4141. Remove env.M365_AGENT_ID to auto-provision the fenced-tool agent instead of attaching a published one."
-    },
-    "ato": {
-      "port": 4142,
-      "dataDir": "~/.config/opencode-m365-profiles/ato",
-      "env": {
-        "M365_AGENT_ID": "T_xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-        "M365_FRAMING_VARIANT": "relay_batch"
+      "observe": {
+        "accessLog": true
       },
       "modelPolicy": {
         "allowCredits": false,
         "allowMetered": true,
-        "rules": [
-          { "deny": { "model": "claude-opus-5.5", "transport": "chathub" } }
-        ],
         "routes": {
-          "claude-auto": { "transport": "streamhub", "scenario": "paid" }
-        }
+          "claude-opus-4.8": {
+            "transport": "streamhub",
+            "scenario": "included",
+            "agent": "native"
+          },
+          "claude-sonnet-4.6": {
+            "transport": "streamhub",
+            "scenario": "included",
+            "agent": "native"
+          },
+          "claude-opus-5.5": {
+            "transport": "streamhub",
+            "scenario": "paid",
+            "agent": "native"
+          },
+          "claude-sonnet-5.5": {
+            "transport": "streamhub",
+            "scenario": "paid",
+            "agent": "native"
+          },
+          "gpt-6-sol": {
+            "transport": "chathub",
+            "scenario": "included",
+            "agent": "native"
+          }
+        },
+        "rules": [
+          {
+            "allow": {
+              "model": "claude-opus-4.8",
+              "transport": "streamhub",
+              "scenario": "included",
+              "agent": "native"
+            }
+          },
+          {
+            "allow": {
+              "model": "claude-sonnet-4.6",
+              "transport": "streamhub",
+              "scenario": "included",
+              "agent": "native"
+            }
+          },
+          {
+            "allow": {
+              "model": "claude-opus-5.5",
+              "transport": "streamhub",
+              "scenario": "paid",
+              "agent": "native"
+            }
+          },
+          {
+            "allow": {
+              "model": "claude-sonnet-5.5",
+              "transport": "streamhub",
+              "scenario": "paid",
+              "agent": "native"
+            }
+          },
+          {
+            "allow": {
+              "model": "gpt-6-sol",
+              "transport": "chathub",
+              "scenario": "included",
+              "agent": "native"
+            }
+          }
+        ]
       },
-      "notes": "Second tenant on :4142. Copy this block with `pnpm profiles add <name> --port 4143`. Its separate dataDir prevents sharing the primary account's credential/cache tree. modelPolicy (optional): allowCredits defaults false (credit-safe) and allowMetered true; rules deny/allow on route axes {model,transport,scenario,agent,tier}; routes set a per-model default for a bare id (here claude-auto -> free Opus 5.5 on streamhub/paid)."
+      "notes": "Replace the native MCP agent ID with the shared installed agent. Default CSV template: agent, modelPolicy and observe are inherited; credentials and dataDir are not. GPT-6 Sol uses Chathub/included; Claude uses StreamHub with its explicit scenario."
     }
   }
 }
