@@ -96,7 +96,7 @@ describe("persistent browser permission lease", () => {
     const account = { click: vi.fn(async () => {}), first() { return this; } };
     const identity = { waitFor: vi.fn(async () => {}), first() { return this; } };
     const page = {
-      goto: vi.fn(async () => {}), url: () => "https://copilot.cloud.microsoft/home", keyboard: { press: vi.fn(async () => {}) },
+      goto: vi.fn(async () => {}), url: () => "https://copilot.cloud.microsoft/home", keyboard: { press: vi.fn(async () => {}) }, getByTestId: vi.fn(), addLocatorHandler: vi.fn(async () => {}),
       getByRole: vi.fn(() => account), getByText: vi.fn(() => identity),
     };
     mocks.browser.mockImplementation(async () => ({
@@ -119,6 +119,8 @@ describe("persistent browser permission lease", () => {
     await expect(Promise.all([first, second])).resolves.toEqual([1, 2]);
     expect(mocks.browser).toHaveBeenCalledTimes(2);
     expect(close).toHaveBeenCalledTimes(2);
+    expect(page.getByTestId).toHaveBeenCalledWith("fre-modal-close-button");
+    expect(page.addLocatorHandler).toHaveBeenCalledTimes(2);
     expect(mocks.browser.mock.calls[0][0]).toBe(mocks.browser.mock.calls[1][0]);
   });
 
@@ -127,7 +129,7 @@ describe("persistent browser permission lease", () => {
     mocks.readSecrets.mockReturnValue(JSON.stringify({ email: "user@example.com", password: "secret" }));
     const close = vi.fn(async () => {});
     mocks.browser.mockResolvedValue({
-      pages: () => [{ goto: async () => {}, url: () => "https://copilot.cloud.microsoft/home",
+      pages: () => [{         goto: async () => {}, url: () => "https://copilot.cloud.microsoft/home", getByTestId: vi.fn(), addLocatorHandler: vi.fn(async () => {}),
         getByRole: () => ({ first: () => ({ click: async () => {} }) }),
         getByText: () => ({ first: () => ({ waitFor: async () => { throw new Error("not visible"); } }) }),
       }],

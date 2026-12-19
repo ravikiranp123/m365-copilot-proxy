@@ -690,6 +690,7 @@ export async function withProfileBrowser<T>(
     const context = await launchLoginContext(chromium, true);
     try {
       const page = context.pages()[0] ?? await context.newPage();
+      await page.addLocatorHandler(page.getByTestId("fre-modal-close-button"), async (close) => { await close.click(); });
       await page.goto("https://copilot.cloud.microsoft/home", { waitUntil: "domcontentloaded" });
       if (new URL(page.url()).hostname === "login.microsoftonline.com") {
         await addEmptyAuthenticator(context, page);
