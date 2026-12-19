@@ -4,6 +4,7 @@ import { resolveModelRoute } from "../../../lib/route-target";
 import { managedRuntime } from "../../../lib/managed-runtime";
 import { handleManagedGatewayChat } from "../../../lib/managed-chat";
 import { profileEvents } from "../../../server-profile-state";
+import { toolCatalogSync } from "../../../lib/tool-catalog-sync";
 
 export default defineEventHandler(async (event) => {
   const req = event.node.req;
@@ -34,7 +35,12 @@ export default defineEventHandler(async (event) => {
 
   const runtime = managedRuntime();
   if (runtime.role === "gateway") {
-    return handleManagedGatewayChat({
+    const sync = toolCatalogSync();
+    const release = sync.enterForeground();
+    try { sync.observe(body.tools as Parameters<typeof sync.observe>[0]); }
+    catch { /* preparation cannot interrupt foreground traffic */ }
+    try {
+      const response = await handleManagedGatewayChat({
       hasThreadIdHeader: event.node.req.headers["x-m365-thread-id"] !== undefined,
       threadIdHeader: getRequestHeader(event, "x-m365-thread-id") ?? null,
       raw, body, runtime, signal: controller.signal,
@@ -42,7 +48,21 @@ export default defineEventHandler(async (event) => {
         requestId, startedAt: requestStartedAt,
         onFirstOutput: () => profileEvents.record({ type: "first_output", at: Date.now(), requestId }),
       },
-    });
+      });
+      if (!response.body) { release(); return response; }
+      const reader = response.body.getReader();
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const chunk = await reader.read();
+            if (chunk.done) { release(); controller.close(); }
+            else controller.enqueue(chunk.value);
+          } catch (error) { release(); controller.error(error); }
+        },
+        async cancel(reason) { release(); await reader.cancel(reason); },
+      });
+      return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
+    } catch (error) { release(); throw error; }
   }
 
   let route: ReturnType<typeof resolveModelRoute>;

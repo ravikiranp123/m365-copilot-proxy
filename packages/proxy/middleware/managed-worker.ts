@@ -73,7 +73,8 @@ export default defineEventHandler((event) => {
   }
 
   const isPrepare = event.method === "POST" && path === "/_internal/prepare";
-  if (!isPrepare && (event.method !== "POST" || path !== "/v1/chat/completions")) {
+  const isToolPrepare = event.method === "POST" && path === "/_internal/tool-prepare";
+  if (!isPrepare && !isToolPrepare && (event.method !== "POST" || path !== "/v1/chat/completions")) {
     return denied(404, "managed_route_unavailable", "Managed workers accept only Chat turns and private thread preparation.");
   }
 
@@ -82,7 +83,9 @@ export default defineEventHandler((event) => {
     { profile: runtime.profile },
   );
   if (verified.ok === false) return verified.response;
-  if (isPrepare) {
+  if (isToolPrepare) {
+    if (verified.threadId || verified.sessionId || verified.conversationId) return denied(400, "invalid_worker_envelope", "Tool preparation cannot borrow a foreground conversation");
+  } else if (isPrepare) {
     if (!verified.threadId) {
       return denied(400, "invalid_worker_envelope", "Managed worker request envelope is missing its thread identity.");
     }

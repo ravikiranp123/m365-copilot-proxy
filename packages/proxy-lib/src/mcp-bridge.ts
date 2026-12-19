@@ -335,6 +335,24 @@ export function buildNativeMcpResponse(
 }
 
 export class McpToolBridge {
+  private readonly microsoftDiscovered = new Set<string>();
+  wasDiscoveredByMicrosoft(conversationId: string): boolean { return this.microsoftDiscovered.has(conversationId); }
+  releasePreparationConversation(conversationId: string): void {
+    this.cancelTurn(conversationId, "tool preparation finished");
+    this.toolsByConversation.delete(conversationId);
+    this.microsoftDiscovered.delete(conversationId);
+  }
+  async discoverPreparationTools(conversationId: string, agentId: string): Promise<McpToolDefinition[]> {
+    if (!this.toolsByConversation.has(conversationId)) throw new Error("Preparation catalog not registered");
+    const response = await this.handleRequest(new Request("http://localhost/mcp", {
+      method: "POST", headers: { "content-type": "application/json", "x-microsoft-ai-conversationid": conversationId, "x-microsoft-ai-agentid": agentId, "x-m365-local-discovery": "true" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: "preparation", method: "tools/list", params: {} }),
+    }));
+    if (!response.ok) throw new Error("Explicit discovery failed");
+    const payload = await response.json() as { result?: { tools?: McpToolDefinition[] } };
+    if (!payload.result?.tools) throw new Error("Explicit discovery has no catalog");
+    return payload.result.tools;
+  }
   ownsConversation(conversationId: string): boolean {
     return this.toolsByConversation.has(conversationId);
   }
@@ -618,6 +636,7 @@ export class McpToolBridge {
     if (method === "tools/list") {
       const tools = this.getToolsForConversation(conversationId);
       log.info(`MCP tools/list cid=${conversationId ?? "none"} count=${tools.length}`);
+      if (conversationId && this.toolsByConversation.has(conversationId) && req.headers.get("x-m365-local-discovery") !== "true") this.microsoftDiscovered.add(conversationId);
       const agentId = req.headers.get("x-microsoft-ai-agentid") ?? nativeMcpAgentId();
       if (process.env.M365_ROLE === "worker" && agentId && tools.length > 0) {
         observeToolPermissions(agentId, tools);

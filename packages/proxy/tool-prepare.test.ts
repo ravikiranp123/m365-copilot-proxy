@@ -1,0 +1,14 @@
+import {test,expect,vi,beforeEach} from 'vitest';
+const state=vi.hoisted(()=>({chat:vi.fn(),consent:vi.fn(),release:vi.fn(),discover:vi.fn(),was:vi.fn(()=>false),descriptor:{threadId:'t',sessionId:'s',conversationId:'c'}}));
+vi.mock('@m365-copilot/core',()=>({awaitToolPermissions:state.consent}));
+vi.mock('@m365-copilot/proxy-lib',()=>({handleChatCompletion:state.chat,nativeMcpAgentId:()=> 'agent',SessionPool:class{prepareManagedThread(){return state.descriptor;}},readRequestJson:vi.fn(),RequestBodyError:class extends Error{status=400;}}));
+vi.mock('./server-pool',()=>({mcpBridge:{wasDiscoveredByMicrosoft:state.was,discoverPreparationTools:state.discover,releasePreparationConversation:state.release}}));
+vi.mock('./lib/managed-runtime',()=>({managedRuntime:()=>({role:'worker'})}));
+vi.stubGlobal('defineEventHandler',(fn:unknown)=>fn);
+const {prepareToolCatalog}=await import('./routes/_internal/tool-prepare.post');
+beforeEach(()=>{vi.clearAllMocks();state.chat.mockResolvedValue(Response.json({choices:[{message:{tool_calls:[{id:'never-execute',function:{name:'read',arguments:'{}'}}]}}]}));state.discover.mockResolvedValue([{name:'read',description:'read',inputSchema:{type:'object'}}]);state.consent.mockResolvedValue([{agentId:'agent',user:'u',verified:['read'],pending:[]}]);});
+const tools=[{type:'function' as const,function:{name:'read',parameters:{type:'object'}}}];
+test('discards returned tool calls, verifies permissions and cleans the isolated conversation',async()=>{const result=await prepareToolCatalog({catalogId:'safe-1',tools});expect(result).toMatchObject({verified:true,microsoftDiscovered:false,explicitDiscovery:true});expect(state.chat).toHaveBeenCalledTimes(1);expect(state.chat.mock.calls[0][0].messages).toHaveLength(1);expect(state.release).toHaveBeenCalledWith('c');});
+test('does not mark missing permissions verified',async()=>{state.consent.mockResolvedValue([{agentId:'agent',verified:[],pending:['read']}]);expect(await prepareToolCatalog({catalogId:'pending-1',tools})).toMatchObject({verified:false,pending:['read']});expect(state.release).toHaveBeenCalledWith('c');});
+test('cleanup runs after a failed warmup without a fabricated tool result',async()=>{state.chat.mockRejectedValue(Error('upstream failed'));expect(await prepareToolCatalog({catalogId:'failed-1',tools})).toMatchObject({verified:false,error:'upstream failed'});expect(state.discover).not.toHaveBeenCalled();expect(state.release).toHaveBeenCalledWith('c');});
+test('rejects a mismatching registered catalog',async()=>{state.discover.mockResolvedValue([{name:'bash'}]);expect(await prepareToolCatalog({catalogId:'mismatch-1',tools})).toMatchObject({verified:false});expect(state.release).toHaveBeenCalledWith('c');});

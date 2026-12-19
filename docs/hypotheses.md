@@ -9162,3 +9162,27 @@ private verified state: testuser10's `tool-permissions.json`.
 Always allow row for the expected account, or overlapping consent/login work
 opens the same persistent browser profile concurrently.
 
+### F71.13 — New catalogs automatically prepare other profiles (`2026-12-19`)
+
+🟢 A normal authenticated request advertised read/glob and returned READY in
+7.614 seconds. Without a separate sync command, the gateway captured its exact
+catalog and prepared ato and testuser10 sequentially. Both workers verified
+Always allow for both tools; the whole live test finished in 103.23 seconds
+(n=1 two-profile fan-out). Microsoft did not initiate discovery in these isolated
+prompts: explicit tools/list drove consent reconciliation, and results record
+that distinction. No tool calls were executed or resolved with invented results.
+The test used a temporary two-profile registry to avoid spending turns on every
+account. Captures: `.probe-runtime/auto-sync-live/result.json` and its
+`tool-catalog-state.json`. The normal registry was restored afterward.
+
+The gateway persists catalogs/results privately, skips verified catalogs, queues
+new profiles after registry changes, and conservatively defers preparation during
+foreground traffic. Identity changes invalidate saved results; tenant domains
+come from the authenticated administrative CLI rather than email-domain guesses.
+Preparation failures get at most three background attempts per gateway lifetime;
+worker reconciliation separately bounds missing-row retries. Newly started
+workers are stopped after preparation; existing workers are not restarted.
+Eighty-nine scoped tests and the proxy build passed after the final source edit.
+**Falsification:** a new catalog reaches only its originating profile, an unchanged
+verified catalog spends another model turn, or preparation executes a harness tool.
+
