@@ -9002,3 +9002,65 @@ concrete identity or reliability on other accounts. Evidence:
 We added this route to the ato/CSV policy and deployment example. Catalog names
 now label the effective included/paid scenario without changing request IDs;
 these labels are routing information, not a measurement of billing.
+
+### F71.8 — Stopped profiles broke ordinary-client MCP routing; Opus 4.8 works with OMP's full tool set (`2026-12-19`) 🟡
+
+We investigated a report that the running proxy could not access tools, keeping
+only ato's account worker up and reading its `debug.log`. OMP used the normal
+New API path: `default/<model>` → :8321 → channel 8 → gateway :4141 → ato :4142.
+The management API confirmed that channel 8 was enabled in group `default`,
+pointed at `http://host.docker.internal:4141`, and contained exactly the five
+approved model IDs. We did not read the New API database. All five IDs were
+present in OMP, Pi and OpenCode, each using the :8321 provider; their ato policy
+kept the Claude included/paid split on StreamHub and GPT-6 Sol on
+Chathub/included/native. The service build was not captured.
+
+Our first hypothesis was a callback-routing failure, not a missing MCP server.
+The same `server/discover` request returned 404, "Unknown or ambiguous MCP
+conversation", at the gateway and 200 at ato. The gateway's ordinary-client
+fallback counted every configured profile sharing the native agent ID: ato plus
+11 stopped profiles. Ordinary OMP clients have no managed-thread ownership
+record, so those stopped profiles made their callbacks ambiguous. Before the
+fix, a Sonnet 4.6 OMP read-only probe claimed its file read had failed but emitted
+zero actual client tool executions (n=1). We changed the fallback to consider
+only ready, non-stale workers; explicit managed-conversation ownership still
+wins, and multiple ready candidates still fail closed. After rebuilding and
+restarting only the gateway, the identical discovery request returned 200.
+The scoped gateway/readiness/worker/bridge tests passed 45/45.
+
+We then ran one fresh OMP conversation per exposed model, sequentially with
+throttle prevention. Opus 4.8, Sonnet 4.6, Opus 5.5, Sonnet 5.5 and GPT-6 Sol each
+executed two actual `read` calls and returned both random file tokens correctly
+(n=1 per model). The ato wire showed ten parked native MCP calls and ten matching
+resolutions. These tests used a read-only harness; they establish that every
+route can complete that loop, not that every model reliably chooses among a
+large tool set. Evidence: `.probe-runtime/omp-tool-diagnostics/summary.json`,
+`config-audit.json`, the per-model JSONL captures, and `ato-native-debug.log`.
+
+The full OMP tool set exposed a separate selection problem on Sonnet 4.6. MCP
+advertised all 13 tools, including `read` and `bash`, but a normal mixed task used
+only `read` and calculated the byte count instead of running `wc -c`. An explicit
+connected-MCP prompt executed `wc -c` through `bash`, but also tried shell reads
+that OMP's policy rejected before eventually obtaining the contents through
+another shell command; it never used the requested `read` tool. A bash-only OMP
+probe did execute `wc -c` correctly (n=1). So shell execution and tool-result
+continuation are working; we have not established why Sonnet's full-tool runs
+choose only one of the two requested tool types. We did not weaken OMP's tool
+policy or add a prompt workaround. Evidence: `full-tools-summary.json`,
+`full-connected-summary.json` and `bash-only-summary.json` in that directory.
+
+Following the requested preference, we repeated the original full-tool mixed
+prompt with **Opus 4.8 included**, changing only the model. It executed both
+`bash` (`wc -c`, actual result 33 bytes) and `read`, then returned the exact random
+file contents and byte count, with no tool errors (n=1). Evidence:
+`.probe-runtime/omp-tool-diagnostics/opus-full-tools-summary.json`. This supports
+using Opus 4.8 for the current OMP loop, not a general reliability claim.
+
+**Hypothesis / Prediction:** after fixing stopped-profile routing, Sonnet's
+remaining mixed-tool issue is native tool selection or exposure within M365,
+rather than the proxy failing to advertise `bash` or execute tool results.
+**Falsified:** a failed run's MCP response omits the tool, carries the wrong
+conversation's schemas, or loses a valid returned tool call before OMP executes
+it. **Probe:** compare requested schemas, MCP `tools/list`, M365's selected
+functions and returned calls for the same mixed task on Opus 4.8 and Sonnet 4.6;
+keep each fresh sample, including failures, without changing the model policy.

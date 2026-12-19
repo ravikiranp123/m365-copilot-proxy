@@ -1,0 +1,93 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({
+  runtime: { role: "gateway" },
+  registry: { profiles: {} as Record<string, { port: number; env: { M365_NATIVE_MCP_AGENT_ID: string } }> },
+  owner: vi.fn(),
+  readiness: vi.fn(),
+  bridge: vi.fn(),
+  fetch: vi.fn(),
+}));
+vi.mock("@m365-copilot/proxy-lib", () => ({ loadProfileRegistry: () => state.registry }));
+vi.mock("./lib/managed-runtime", () => ({ managedRuntime: () => state.runtime }));
+vi.mock("./lib/managed-thread-state", () => ({ managedThreadOwnership: () => ({ lookupConversation: state.owner }) }));
+vi.mock("./lib/managed-readiness", () => ({ checkManagedWorkerReadiness: state.readiness }));
+vi.mock("./server-pool", () => ({ mcpBridge: { handleRequest: state.bridge } }));
+
+let handle: (event: Request) => Promise<Response>;
+const agent = "shared-native-agent";
+const profile = (port: number) => ({ port, env: { M365_NATIVE_MCP_AGENT_ID: agent } });
+function request(headers: Record<string, string> = {}) {
+  return new Request("http://localhost/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-microsoft-ai-conversationid": "ordinary-cid", "x-microsoft-ai-agentid": agent, ...headers },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover" }),
+  });
+}
+
+beforeAll(async () => {
+  vi.stubGlobal("defineEventHandler", (handler: typeof handle) => handler);
+  vi.stubGlobal("toWebRequest", (event: Request) => event);
+  // Exercise Nitro's loading boundary: defineEventHandler must exist before the route module loads.
+  handle = (await import("./routes/mcp.post")).default as unknown as typeof handle;
+});
+afterAll(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubGlobal("fetch", state.fetch);
+  state.runtime.role = "gateway";
+  state.registry.profiles = { ato: profile(4142), stopped: profile(4147) };
+  state.readiness.mockImplementation(async ({ profile }: { profile: string }) =>
+    profile === "ato" ? { status: "ready", stale: false } : { status: "unavailable" });
+  state.fetch.mockImplementation(async () => Response.json({ jsonrpc: "2.0", id: 1, result: { capabilities: { tools: {} } } }));
+});
+
+describe("gateway native MCP callbacks", () => {
+  it("routes ordinary discovery to the ready worker despite stopped profiles sharing its agent", async () => {
+    const response = await handle(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ jsonrpc: "2.0", id: 1, result: { capabilities: { tools: {} } } });
+    expect(state.fetch).toHaveBeenCalledWith("http://127.0.0.1:4142/mcp", expect.objectContaining({ method: "POST" }));
+  });
+
+  it("rejects ordinary callbacks when multiple matching workers are ready", async () => {
+    state.readiness.mockResolvedValue({ status: "ready", stale: false });
+    expect((await handle(request())).status).toBe(404);
+    expect(state.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([{ status: "unavailable" }, { status: "auth-pending", stale: false }, { status: "ready", stale: true }])(
+    "does not route ordinary callbacks to unavailable, unauthenticated or stale workers (%j)", async (readiness) => {
+      state.readiness.mockResolvedValue(readiness);
+      expect((await handle(request())).status).toBe(404);
+      expect(state.fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses the managed conversation owner even with multiple ready workers", async () => {
+    state.owner.mockReturnValue({ profile: "stopped" });
+    const response = await handle(request());
+    expect(response.status).toBe(200);
+    expect(state.fetch).toHaveBeenCalledWith("http://127.0.0.1:4147/mcp", expect.anything());
+    expect(state.readiness).not.toHaveBeenCalled();
+  });
+
+  it("rejects an agent that differs from the managed conversation owner's", async () => {
+    state.owner.mockReturnValue({ profile: "ato" });
+    expect((await handle(request({ "x-microsoft-ai-agentid": "wrong-agent" }))).status).toBe(403);
+    expect(state.fetch).not.toHaveBeenCalled();
+  });
+
+  it("returns an upstream error when the selected worker becomes unreachable", async () => {
+    state.fetch.mockRejectedValue(new Error("connection refused"));
+    expect((await handle(request())).status).toBe(502);
+  });
+
+  it("keeps worker callbacks on the local MCP bridge", async () => {
+    state.runtime.role = "worker";
+    state.bridge.mockResolvedValue(Response.json({ result: { tools: [] } }));
+    expect(await (await handle(request())).json()).toEqual({ result: { tools: [] } });
+    expect(state.fetch).not.toHaveBeenCalled();
+    expect(state.readiness).not.toHaveBeenCalled();
+  });
+});

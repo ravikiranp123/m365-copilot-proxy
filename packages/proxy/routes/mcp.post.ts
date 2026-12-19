@@ -2,6 +2,7 @@ import { mcpBridge } from "../server-pool";
 import { loadProfileRegistry } from "@m365-copilot/proxy-lib";
 import { managedRuntime } from "../lib/managed-runtime";
 import { managedThreadOwnership } from "../lib/managed-thread-state";
+import { checkManagedWorkerReadiness } from "../lib/managed-readiness";
 
 /**
  * Native MCP Streamable-HTTP endpoint (`POST /mcp`) for M365 Declarative Agent
@@ -16,16 +17,23 @@ export default defineEventHandler(async (event) => {
     const owner = managedThreadOwnership().lookupConversation(conversationId);
     const { profiles } = loadProfileRegistry();
     const agentId = req.headers.get("x-microsoft-ai-agentid");
-    const candidates = owner ? [] : Object.values(profiles).filter(({ env }) => {
+    const candidates = owner ? [] : Object.entries(profiles).filter(([, { env }]) => {
       const configured = env?.M365_NATIVE_MCP_AGENT_ID?.trim();
       return configured && (!agentId || agentId === configured);
     });
-    // Ordinary clients have no managed thread record. Only forward to an
-    // unambiguous native worker; the bridge checks the conversation on tools/call.
-    if (!owner && candidates.length !== 1) {
+    const readiness = await Promise.all(candidates.map(([profile, { port }]) =>
+      checkManagedWorkerReadiness({ profile, port }),
+    ));
+    const readyCandidates = candidates.filter((_, index) => {
+      const state = readiness[index];
+      return state.status === "ready" && !state.stale;
+    });
+    // Ordinary clients have no managed thread record. Stopped profiles sharing
+    // the agent are not candidates; tools/call still verifies the conversation.
+    if (!owner && readyCandidates.length !== 1) {
       return Response.json({ error: "Unknown or ambiguous MCP conversation" }, { status: 404 });
     }
-    const profile = owner ? profiles[owner.profile] : candidates[0];
+    const profile = owner ? profiles[owner.profile] : readyCandidates[0][1];
     if (!profile?.env?.M365_NATIVE_MCP_AGENT_ID?.trim()) {
       return Response.json({ error: "Owning profile does not support native MCP" }, { status: 403 });
     }
