@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@m365-copilot/core": "workspace:*",
+    "@modelcontextprotocol/server": "2.6.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
