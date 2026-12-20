@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CopilotStream } from "@m365-copilot/core";
-import { McpToolBridge, buildNativeMcpResponse, formatNativeMcpPrompt, nativeMcpKeepaliveMs, nativeMcpSseMode, nativeMcpTimeoutMs } from "./mcp-bridge.js";
+import { McpToolBridge, buildNativeMcpResponse, formatNativeMcpPrompt, formatNativeMcpToolAllowlist, nativeMcpKeepaliveMs, nativeMcpSseMode, nativeMcpTimeoutMs } from "./mcp-bridge.js";
 
 function postMcp(body: unknown, headers: Record<string, string> = {}): Request {
   return new Request("http://localhost/mcp", {
@@ -448,5 +448,41 @@ describe("McpToolBridge", () => {
       2,
     );
     expect(delta).toBe("Assistant: reply 1\n\nturn 2\n\nAssistant: reply 2\n\nturn 3");
+  });
+
+  it("adds workspace_<name> tool allowlist in original order on the first turn only", () => {
+    const tools = [
+      { type: "function" as const, function: { name: "read" } },
+      { type: "function" as const, function: { name: "bash" } },
+      { type: "function" as const, function: { name: "edit" } },
+    ];
+    const allowlist = formatNativeMcpToolAllowlist(tools);
+    expect(allowlist).toContain("workspace_read, workspace_bash, workspace_edit");
+    expect(allowlist).toContain("never call them");
+
+    const first = formatNativeMcpPrompt(
+      [
+        { role: "system", content: "You are concise." },
+        { role: "user", content: "Inspect files" },
+      ],
+      true,
+      0,
+      tools,
+    );
+    expect(first).toBe(`You are concise.\n\n${allowlist}\n\nInspect files`);
+
+    const followup = formatNativeMcpPrompt(
+      [
+        { role: "system", content: "You are concise." },
+        { role: "user", content: "Inspect files" },
+        { role: "assistant", content: "OK" },
+        { role: "user", content: "Next step" },
+      ],
+      false,
+      2,
+      tools,
+    );
+    expect(followup).toBe("Next step");
+    expect(formatNativeMcpToolAllowlist([])).toBe("");
   });
 });

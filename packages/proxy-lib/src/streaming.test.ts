@@ -3755,3 +3755,183 @@ describe("managed thread sessions", () => {
     scripted.queue = [];
   });
 });
+
+describe("native MCP per-conversation tool allowlist instruction", () => {
+  const ompTools = [
+    { type: "function" as const, function: { name: "read" } },
+    { type: "function" as const, function: { name: "bash" } },
+    { type: "function" as const, function: { name: "edit" } },
+  ];
+  const hermesTools = [
+    { type: "function" as const, function: { name: "read_file" } },
+    { type: "function" as const, function: { name: "terminal" } },
+  ];
+
+  beforeEach(() => {
+    vi.stubEnv("M365_NATIVE_MCP_AGENT_ID", "test-native-agent");
+    scripted.gate = null;
+    scripted.deltas = ["OK"];
+    scripted.fullText = undefined;
+    scripted.result = null;
+    scripted.reasoning = [];
+    scripted.queue = [];
+    scripted.texts = [];
+    scripted.runs = 0;
+    scripted.newConversations = 0;
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    scripted.queue = [];
+  });
+
+  it("includes exact workspace_<name> allowlist in order on turn 0 and omits it on turn 1", async () => {
+    const bridge = new McpToolBridge();
+    const pool = new SessionPool({ getToken: async () => "unused", useAgent: false });
+
+    const r0 = await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-opus-4.8",
+      tools: ompTools,
+      messages: [
+        { role: "system", content: "System instructions." },
+        { role: "user", content: "Turn 0" },
+      ],
+    }), pool, { mcpBridge: bridge });
+    expect(r0.status).toBe(200);
+    expect(scripted.texts).toHaveLength(1);
+    expect(scripted.texts[0]).toContain("workspace_read, workspace_bash, workspace_edit");
+
+    const r1 = await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-opus-4.8",
+      tools: ompTools,
+      messages: [
+        { role: "system", content: "System instructions." },
+        { role: "user", content: "Turn 0" },
+        { role: "assistant", content: "OK" },
+        { role: "user", content: "Turn 1" },
+      ],
+    }), pool, { mcpBridge: bridge });
+    expect(r1.status).toBe(200);
+    expect(scripted.texts).toHaveLength(2);
+    expect(scripted.texts[1]).toBe("Turn 1");
+    expect(scripted.texts[1]).not.toContain("workspace_read");
+  });
+
+  it("re-injects the allowlist when a model switch, StreamHub reset, or handoff opens a new conversation", async () => {
+    const bridge = new McpToolBridge();
+    const pool = new SessionPool({ getToken: async () => "unused", useAgent: false });
+
+    await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-opus-4.8",
+      tools: ompTools,
+      messages: [{ role: "user", content: "Turn 0" }],
+    }), pool, { mcpBridge: bridge });
+
+    const switched = await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-sonnet-4.6",
+      tools: ompTools,
+      messages: [
+        { role: "user", content: "Turn 0" },
+        { role: "assistant", content: "OK" },
+        { role: "user", content: "Switch model" },
+      ],
+    }), pool, { mcpBridge: bridge });
+    expect(switched.status).toBe(200);
+    expect(scripted.newConversations).toBe(1);
+    expect(scripted.texts).toHaveLength(2);
+    expect(scripted.texts[1]).toContain("workspace_read, workspace_bash, workspace_edit");
+
+    vi.stubEnv("M365_STREAMHUB_MCP_RESET", "1");
+    const streamhubPool = new SessionPool({ getToken: async () => "unused", useAgent: false });
+    await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-opus-4.8-streamhub",
+      tools: ompTools,
+      messages: [{ role: "user", content: "SH turn 0" }],
+    }), streamhubPool, { mcpBridge: bridge });
+    await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-opus-4.8-streamhub",
+      tools: ompTools,
+      messages: [
+        { role: "user", content: "SH turn 0" },
+        { role: "assistant", content: "OK" },
+        { role: "user", content: "SH turn 1" },
+      ],
+    }), streamhubPool, { mcpBridge: bridge });
+    expect(scripted.texts).toHaveLength(4);
+    expect(scripted.texts[3]).toContain("workspace_read, workspace_bash, workspace_edit");
+
+    const handoffPool = new SessionPool({ getToken: async () => "unused", useAgent: false });
+    const descriptor = handoffPool.prepareManagedThread({ threadId: "handoff-thread" }, "claude-opus-4.8");
+    await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-opus-4.8",
+      tools: ompTools,
+      messages: [
+        { role: "system", content: "System instructions." },
+        { role: "user", content: "Prior turn" },
+        { role: "assistant", content: "Prior reply" },
+        { role: "user", content: "Handoff turn" },
+      ],
+    }), handoffPool, { mcpBridge: bridge, managedThread: descriptor });
+    expect(scripted.texts).toHaveLength(5);
+    expect(scripted.texts[4]).toContain("workspace_read, workspace_bash, workspace_edit");
+  });
+
+  it("skips the allowlist on side-channel, -agentless, and tool-less requests", async () => {
+    const bridge = new McpToolBridge();
+    const pool = new SessionPool({ getToken: async () => "unused", useAgent: false });
+
+    await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-opus-4.8",
+      tools: ompTools,
+      metadata: { omp_request_class: "side" },
+      messages: [{ role: "user", content: "Side request" }],
+    }), pool, { mcpBridge: bridge });
+
+    await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-opus-4.8-agentless",
+      tools: ompTools,
+      messages: [{ role: "user", content: "Agentless request" }],
+    }), pool, { mcpBridge: bridge });
+
+    await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-opus-4.8",
+      messages: [{ role: "user", content: "No tools request" }],
+    }), pool, { mcpBridge: bridge });
+
+    expect(scripted.texts).toHaveLength(3);
+    for (const text of scripted.texts) {
+      expect(text).not.toContain("Use tool discovery, then call only these tools");
+      expect(text).not.toContain("workspace_read");
+    }
+  });
+
+  it("gives concurrent conversations with different catalogs only their own allowlist", async () => {
+    const bridge = new McpToolBridge();
+    const pool = new SessionPool({ getToken: async () => "unused", useAgent: false });
+
+    const [rOmp, rHermes] = await Promise.all([
+      handleChatCompletion(ChatCompletionRequest.parse({
+        model: "claude-opus-4.8",
+        tools: ompTools,
+        prompt_cache_key: "omp-session",
+        messages: [{ role: "user", content: "Start OMP" }],
+      }), pool, { mcpBridge: bridge }),
+      handleChatCompletion(ChatCompletionRequest.parse({
+        model: "claude-opus-4.8",
+        tools: hermesTools,
+        prompt_cache_key: "hermes-session",
+        messages: [{ role: "user", content: "Start Hermes" }],
+      }), pool, { mcpBridge: bridge }),
+    ]);
+
+    expect(rOmp.status).toBe(200);
+    expect(rHermes.status).toBe(200);
+    expect(scripted.texts).toHaveLength(2);
+    const ompPrompt = scripted.texts.find((t) => t.includes("Start OMP"))!;
+    const hermesPrompt = scripted.texts.find((t) => t.includes("Start Hermes"))!;
+    expect(ompPrompt).toContain("workspace_read, workspace_bash, workspace_edit");
+    expect(ompPrompt).not.toContain("workspace_read_file");
+    expect(hermesPrompt).toContain("workspace_read_file, workspace_terminal");
+    expect(hermesPrompt).not.toContain("workspace_bash");
+  });
+});

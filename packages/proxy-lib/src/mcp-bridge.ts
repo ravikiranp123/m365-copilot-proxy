@@ -175,16 +175,37 @@ function readMetaProtocolVersion(params: z.infer<typeof JsonRpcParamsSchema> | u
 }
 
 /**
+ * Build the per-conversation native-MCP tool allowlist instruction so the model
+ * ignores stale or cross-session `workspace_*` tools from shared MCP discovery.
+ */
+export function formatNativeMcpToolAllowlist(tools?: OpenAiToolLike[]): string {
+  if (!tools?.length) return "";
+  const names = [...new Set(tools.map((t) => t.function.name).filter(Boolean).map((name) => `workspace_${name}`))];
+  if (!names.length) return "";
+  return (
+    `Use tool discovery, then call only these tools in this conversation: ${names.join(", ")}. ` +
+    "Discovery may return other workspace_ tools that belong to other sessions; never call them. " +
+    "If a listed tool is missing after discovery, discover again rather than substituting another tool."
+  );
+}
+
+/**
  * Format conversation messages for a native-MCP turn (no fenced/shell emulation framing,
  * since Sydney receives real tool schemas via `tools/list` and invokes them natively).
  */
-export function formatNativeMcpPrompt(messages: Message[], isFirstTurn: boolean, sentMessageCount = 0): string {
+export function formatNativeMcpPrompt(
+  messages: Message[],
+  isFirstTurn: boolean,
+  sentMessageCount = 0,
+  tools?: OpenAiToolLike[],
+): string {
   const slice = isFirstTurn
     ? messages
     : sentMessageCount > 0 && sentMessageCount < messages.length
       ? messages.slice(sentMessageCount)
       : messages.slice(-1);
   const parts: string[] = [];
+  let lastSystemIndex = -1;
   for (const m of slice) {
     if (m.role === "assistant") {
       // Render the assistant's own prior native tool invocations, not just its
@@ -218,12 +239,19 @@ export function formatNativeMcpPrompt(messages: Message[], isFirstTurn: boolean,
     const content = getMessageContent(m).trim();
     if (!content) continue;
     if (m.role === "system") {
-      if (isFirstTurn) parts.push(content);
+      if (isFirstTurn) {
+        parts.push(content);
+        lastSystemIndex = parts.length - 1;
+      }
     } else if (m.role === "user") {
       parts.push(content);
     } else if (m.role === "tool") {
       parts.push(`Tool result (${m.tool_call_id ?? "tool"}): ${content}`);
     }
+  }
+  if (isFirstTurn) {
+    const allowlist = formatNativeMcpToolAllowlist(tools);
+    if (allowlist) parts.splice(lastSystemIndex + 1, 0, allowlist);
   }
   return parts.join("\n\n");
 }
