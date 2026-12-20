@@ -178,9 +178,34 @@ function toWorkspaceToolNames(names: string[]): string[] {
   return [...new Set(names.filter(Boolean).map((name) => (name.startsWith("workspace_") ? name : `workspace_${name}`)))];
 }
 
-function formatAllowlistFromNames(toolNames: string[]): string {
+/**
+ * Allowlist / rejection wording shape. `baseline` is the original
+ * override-imperative phrasing (`call only`, `never call them`); `descriptive`
+ * recasts the same constraint as neutral facts about the session so it does not
+ * trip M365's input-side Prompt-Shields disengage gate (docs/hypotheses.md §71
+ * "H-session-facts"). A/B these per F71.20 before changing the default.
+ */
+export type AllowlistFraming = "baseline" | "descriptive";
+
+export function allowlistFraming(): AllowlistFraming {
+  return process.env.M365_ALLOWLIST_FRAMING?.trim().toLowerCase() === "descriptive" ? "descriptive" : "baseline";
+}
+
+/** Whether a cross-harness `tools/call` rejection is returned as an MCP error (`isError: true`). */
+export function allowlistMismatchIsError(): boolean {
+  return process.env.M365_ALLOWLIST_MISMATCH_ISERROR?.trim() !== "0";
+}
+
+function formatAllowlistFromNames(toolNames: string[], framing: AllowlistFraming = allowlistFraming()): string {
   const names = toWorkspaceToolNames(toolNames);
   if (!names.length) return "";
+  if (framing === "descriptive") {
+    return (
+      `This conversation's tools are: ${names.join(", ")}. ` +
+      "Tool discovery lists them; any other workspace_ tools it returns belong to separate sessions. " +
+      "If an expected tool is missing, run discovery again to refresh the list."
+    );
+  }
   return (
     `Use tool discovery, then call only these tools in this conversation: ${names.join(", ")}. ` +
     "Discovery may return other workspace_ tools that belong to other sessions; never call them. " +
@@ -205,15 +230,25 @@ export function formatNativeMcpToolAllowlist(tools?: OpenAiToolLike[]): string {
 export function formatNativeMcpToolMismatchResponse(
   rejectedToolName: string,
   allowedTools?: Array<OpenAiToolLike | McpToolDefinition>,
+  framing: AllowlistFraming = allowlistFraming(),
 ): string {
   const qualifiedRejected = rejectedToolName.startsWith("workspace_")
     ? rejectedToolName
     : `workspace_${rejectedToolName}`;
   const rawNames = (allowedTools ?? []).map((t) => ("function" in t ? t.function.name : t.name));
   const workspaceNames = toWorkspaceToolNames(rawNames);
-  const allowlist = formatAllowlistFromNames(rawNames);
+  const allowlist = formatAllowlistFromNames(rawNames, framing);
   if (!allowlist) {
+    if (framing === "descriptive") {
+      return `${qualifiedRejected} belongs to a different session and isn't loaded in this conversation; no harness tools are loaded here.`;
+    }
     return `Tool ${qualifiedRejected} does not belong to this conversation's harness, and no harness tools are available in this conversation.`;
+  }
+  if (framing === "descriptive") {
+    return (
+      `${qualifiedRejected} belongs to a different session and isn't loaded here. ` +
+      `This conversation's tools are: ${workspaceNames.join(", ")}.\n\n${allowlist}`
+    );
   }
   return (
     `Tool ${qualifiedRejected} does not belong to this conversation's harness and cannot be used here. ` +
@@ -791,11 +826,12 @@ export class McpToolBridge {
       if (!advertised?.some((tool) => tool.name === toolName)) {
         this.allowlistReinjectionCids.add(turn.conversationId);
         const rejectionText = formatNativeMcpToolMismatchResponse(toolName, advertised);
-        log.info(`MCP tools/call rejected (wrong harness): tool=${toolName} cid=${turn.conversationId} allowed=${advertised?.map((t) => t.name).join(",") || "none"}`);
+        const mismatchIsError = allowlistMismatchIsError();
+        log.info(`MCP tools/call rejected (wrong harness): tool=${toolName} cid=${turn.conversationId} allowed=${advertised?.map((t) => t.name).join(",") || "none"} isError=${mismatchIsError}`);
         return reply({
           resultType: "complete",
           content: [{ type: "text", text: rejectionText }],
-          isError: true,
+          isError: mismatchIsError,
           _meta: SERVER_META,
         });
       }

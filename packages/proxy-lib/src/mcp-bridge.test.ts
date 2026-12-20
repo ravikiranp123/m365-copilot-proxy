@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CopilotStream } from "@m365-copilot/core";
-import { McpToolBridge, buildNativeMcpResponse, formatNativeMcpPrompt, formatNativeMcpToolAllowlist, formatNativeMcpToolMismatchResponse, nativeMcpKeepaliveMs, nativeMcpSseMode, nativeMcpTimeoutMs } from "./mcp-bridge.js";
+import { McpToolBridge, allowlistFraming, allowlistMismatchIsError, buildNativeMcpResponse, formatNativeMcpPrompt, formatNativeMcpToolAllowlist, formatNativeMcpToolMismatchResponse, nativeMcpKeepaliveMs, nativeMcpSseMode, nativeMcpTimeoutMs } from "./mcp-bridge.js";
 
 function postMcp(body: unknown, headers: Record<string, string> = {}): Request {
   return new Request("http://localhost/mcp", {
@@ -536,5 +536,93 @@ describe("McpToolBridge", () => {
     );
     expect(foreignSlice).toContain(allowlist);
     expect(foreignSlice).toContain("Assistant called tool terminal({})");
+  });
+
+  it("recasts allowlist and rejection as session facts under descriptive framing", () => {
+    const prev = process.env.M365_ALLOWLIST_FRAMING;
+    process.env.M365_ALLOWLIST_FRAMING = "descriptive";
+    try {
+      expect(allowlistFraming()).toBe("descriptive");
+      const tools = [
+        { type: "function" as const, function: { name: "read" } },
+        { type: "function" as const, function: { name: "bash" } },
+      ];
+      const allowlist = formatNativeMcpToolAllowlist(tools);
+      expect(allowlist).toContain("This conversation's tools are: workspace_read, workspace_bash.");
+      expect(allowlist).not.toContain("never call them");
+      expect(allowlist).not.toContain("call only these tools");
+
+      const mismatch = formatNativeMcpToolMismatchResponse("terminal", tools);
+      expect(mismatch).toContain("workspace_terminal belongs to a different session and isn't loaded here.");
+      expect(mismatch).toContain("This conversation's tools are: workspace_read, workspace_bash.");
+      expect(mismatch).not.toContain("cannot be used here");
+      expect(mismatch).not.toContain("does not belong to this conversation's harness");
+
+      const empty = formatNativeMcpToolMismatchResponse("terminal", []);
+      expect(empty).toContain("no harness tools are loaded here");
+    } finally {
+      if (prev === undefined) delete process.env.M365_ALLOWLIST_FRAMING;
+      else process.env.M365_ALLOWLIST_FRAMING = prev;
+    }
+  });
+
+  it("lets an explicit framing argument override the env default", () => {
+    const tools = [{ type: "function" as const, function: { name: "read" } }];
+    expect(formatNativeMcpToolMismatchResponse("terminal", tools, "descriptive"))
+      .toContain("belongs to a different session and isn't loaded here");
+    expect(formatNativeMcpToolMismatchResponse("terminal", tools, "baseline"))
+      .toContain("does not belong to this conversation's harness and cannot be used here");
+  });
+
+  it("toggles the cross-harness rejection isError flag via env", () => {
+    const prev = process.env.M365_ALLOWLIST_MISMATCH_ISERROR;
+    try {
+      delete process.env.M365_ALLOWLIST_MISMATCH_ISERROR;
+      expect(allowlistMismatchIsError()).toBe(true);
+      process.env.M365_ALLOWLIST_MISMATCH_ISERROR = "0";
+      expect(allowlistMismatchIsError()).toBe(false);
+      process.env.M365_ALLOWLIST_MISMATCH_ISERROR = "1";
+      expect(allowlistMismatchIsError()).toBe(true);
+    } finally {
+      if (prev === undefined) delete process.env.M365_ALLOWLIST_MISMATCH_ISERROR;
+      else process.env.M365_ALLOWLIST_MISMATCH_ISERROR = prev;
+    }
+  });
+
+  it("returns the rejection as a non-error MCP result when configured", async () => {
+    const prev = process.env.M365_ALLOWLIST_MISMATCH_ISERROR;
+    process.env.M365_ALLOWLIST_MISMATCH_ISERROR = "0";
+    try {
+      const bridge = new McpToolBridge();
+      bridge.registerTools("first", [
+        { type: "function", function: { name: "read" } },
+        { type: "function", function: { name: "bash" } },
+      ]);
+      const turnEnded = Promise.withResolvers<void>();
+      bridge.startTurn("first", "gpt-5.5", async (signal) => {
+        async function* stream() {
+          const aborted = Promise.withResolvers<void>();
+          signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+          await aborted.promise;
+          turnEnded.resolve();
+        }
+        return stream() as unknown as CopilotStream;
+      });
+      const response = await bridge.handleRequest(postMcp(
+        { jsonrpc: "2.0", id: 13, method: "tools/call", params: { name: "terminal", arguments: {} } },
+        { "x-microsoft-ai-conversationid": "first" },
+      ));
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+      expect(body.result.isError).toBe(false);
+      expect(body.result.content[0].text).toContain("workspace_terminal");
+      expect(bridge.consumeAllowlistReinjection("first")).toBe(true);
+      bridge.cancelTurn("first");
+      await turnEnded.promise;
+      expect((await bridge.awaitNextEvent("first")).kind).toBe("error");
+    } finally {
+      if (prev === undefined) delete process.env.M365_ALLOWLIST_MISMATCH_ISERROR;
+      else process.env.M365_ALLOWLIST_MISMATCH_ISERROR = prev;
+    }
   });
 });
