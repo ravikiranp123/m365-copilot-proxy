@@ -9406,8 +9406,60 @@ All fourteen workers were ready with zero active requests after restart;
 h2564 stayed stopped. This verifies the auxiliary override, not an end-to-end
 replay of the original heavy-tool failure.
 
+### F71.17 — A stranded burst and two fully resolved heavy bursts are different observations (`2026-12-20`, partial)
+
+We joined the gateway and fourteen Copilot Harness profiles' debug logs for
+2026-12-19 16:00–20:00 UTC, across several builds and preparation runs. We
+matched 111 of 132 distinct parks to a resolution by profile, full conversation
+ID and call ID. The remaining 21 aren't a user failure rate: the window includes
+cancellations, old 120-second timeouts and restarts. We counted 115 isolated
+catalog preparation starts among 221 model runs. We made no new Microsoft
+requests; we don't have an authoritative service build for these samples.
+
+The most useful correction to F71.16 is the ordering. On testuser10003, CID
+`15882146…`, the first of six reads parked at 19:35:03.495Z. The gateway saw an
+API POST at .581 and testuser10004 logged the same opener fingerprint on a new
+conversation at .599. The other five parks came later, including `call_89d1…`
+at 19:35:04.124Z. All six still logged keepalives about twelve minutes later
+(testuser10003 `debug.log:1891-1902,2027-2034`; gateway `debug.log:1555-1561`;
+testuser10004 `debug.log:1610-1615`). So we can't identify that early POST as the
+last call's result. We also can't tell which queued calls the harness received.
+This is one pre-repair incident, not evidence that `831b21b` failed. We found no
+MCP parks in the 19:48–20:00Z tail to test the repair against.
+
+**Hypothesis:** a separate upstream action boundary contributes to reports that
+heavy turns lose tools even when all results reach the right worker. **Prediction:**
+we'll see a repeatable stop near the same call count with no outstanding calls.
+Two overlapping Chathub paid Opus 5.5 turns on testuser1000 and testuser10001 each
+parked and resolved exactly twenty calls before a type-2 frame (n=2; local logs
+`1497-1927` and `2023-2740`). That's not evidence of a documented maximum or
+proof that either needed another call. **Falsified:** a twenty-first resolved
+call on one unchanged upstream turn rules out a hard twenty-call limit for that
+route; missing delivery or an earlier cancellation would point elsewhere.
+**Probe:** on the next naturally occurring heavy turn correlate selected actions,
+park, client emission, execution, result, callback close and structured upstream
+end under one turn ID. Reproduce overlapping delivery offline, not with concurrent
+live traffic. See [the implementation plan](../multi-profile-reliability-plan.md)
+for the controls and the separate three-user-turn transport comparison.
+
+### F71.18 — Client session headers disappear at New API, not at the CLI (2026-12-20, partial)
+
+We read channel 8 through the management API and copied its advanced custom chat route into a disposable instance of the same New API image (`v1.0.0-rc.52`, `53356d161303…`). We used dummy keys and a local SSE read fixture, no Microsoft account. We compared identity fields on both sides for OMP 19.8.4, Pi 1.10.0 and OpenCode 2.5.1 (one initial/tool/second-turn/new-session sequence per configuration, two OMP configurations, 32 requests per arm including background work).
+
+With no overrides the backend saw Go's user agent and no session headers. Pi's installed extension still supplied its session in metadata. Copying `X-Session-Id` to `X-M365-Thread-ID` and preserving `User-Agent` delivered all ten tagged OMP and seven OpenCode session headers without inserting one for Pi or ten untagged OMP requests. We also added a comparison hook in the second OMP arm: its session-manager ID matched the incoming header on all ten tagged requests. Both arms preserved the measured body identity fields and tool result IDs. See [step 4](../multi-profile-reliability-plan.md) for settings and limits.
+
+**Hypothesis:** these identities suffice for foreground routing. **Prediction:** children and forks have independent keys and background requests never claim the foreground turn. **Falsified** by a shared child key or an indistinguishable background request. **Probe:** repeat with child, fork, side, compaction and title traffic before changing channel 8.
+
+### F71.19 — OpenCode forks share affinity; Pi children are anonymous (2026-12-20, partial)
+
+We falsified F71.18's generic session mapping. We exercised installed clients against local fake-key Chat Completions fixtures (n=1 per scenario, no Microsoft account). OMP 19.8.4 RPC `task` and `fork` produced distinct session IDs. `btw` reused the main ID and eleven tools but carried `side`. OMP and Pi 1.10.0 both sent untagged tool-less summaries and marked the next foreground request `omp_compacted=1`. Pi CLI fork changed the main metadata key. `pi-subagents` foreground and detached scouts sent seven tools and neither metadata nor a session header. They are not auxiliary inference.
+
+OpenCode 2.5.1 `run --standalone --fork` and a real `subagent` call retained the parent's generic session ID. `x-opencode-session-id` changed in both cases. We forced automatic compaction with simulated high usage. Our first replies failed the summary template; after supplying its required headings we confirmed `status=completed` via session export and a successful next turn. Summary and ordinary calls shared the same identity, streaming and twelve tools. A separate tool-less request also shared main identity; we didn't establish its exact purpose.
+
+We replayed sanitized identity fields, not transcripts, via the F71.18 image and chat route. Copying generic session and OpenCode branch into **separate** headers preserved expected headers and metadata on 50/50 requests including retries. The [plan](../multi-profile-reliability-plan.md) supersedes the first mapping. **Hypothesis:** a client hook can mark OpenCode summaries. **Prediction:** every summary and retry carries a distinct purpose before dispatch. **Falsified** by any unmarked summary. **Probe:** repeat forced compaction with the hook and inspect both sides before enabling reuse.
 
 ### F71.20 — Per-conversation native-MCP tool allowlist keeps OMP tools across cross-catalog prep (`2026-12-20`, partial)
+
 On `testuser10000` (`4f8830a2-8797-4231-8e35-30672c20d0e1`, paid `claude-opus-5.5` on Chathub), turn 0 ran OMP's 14-tool catalog normally, an unrelated tool-catalog preparation ran at `07:34:09Z`, and turn 1 (`07:37Z`) returned `Could not find tool… Loaded tools are: workspace_read_file, workspace_terminal, workspace_patch…` (Hermes names) with zero `tools/call` callbacks reaching the bridge (`testuser10000/debug.log:4531-5216`). Because all shared-agent profiles register both OMP and Hermes catalogs under the `workspace` server, M365's runtime tool index can carry another session's loaded set.
 
 **Hypothesis:** injecting a short per-conversation allowlist (`workspace_<function.name>` in `body.tools` order, instructing discovery first and forbidding substitution or calls to other sessions' `workspace_*` tools) on turn 0 of each upstream native-MCP conversation keeps the model on its own harness tools even after another catalog is prepared on the same worker. **Prediction:** sequential OMP threads through New API (`default/claude-opus-4.8`) will execute real `read` on turn 0 and `read` + `bash` on turn 1 with zero `Could not find tool` errors after a Hermes `/_internal/tool-prepare` on the owning worker between turns. **Falsified** by a missing `tools/call` or a cross-catalog tool error on turn 1.
