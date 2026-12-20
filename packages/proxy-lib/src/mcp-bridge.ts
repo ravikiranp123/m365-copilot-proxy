@@ -174,18 +174,50 @@ function readMetaProtocolVersion(params: z.infer<typeof JsonRpcParamsSchema> | u
   return proto?.trim() || undefined;
 }
 
+function toWorkspaceToolNames(names: string[]): string[] {
+  return [...new Set(names.filter(Boolean).map((name) => (name.startsWith("workspace_") ? name : `workspace_${name}`)))];
+}
+
+function formatAllowlistFromNames(toolNames: string[]): string {
+  const names = toWorkspaceToolNames(toolNames);
+  if (!names.length) return "";
+  return (
+    `Use tool discovery, then call only these tools in this conversation: ${names.join(", ")}. ` +
+    "Discovery may return other workspace_ tools that belong to other sessions; never call them. " +
+    "If a listed tool is missing after discovery, discover again rather than substituting another tool."
+  );
+}
+
 /**
  * Build the per-conversation native-MCP tool allowlist instruction so the model
  * ignores stale or cross-session `workspace_*` tools from shared MCP discovery.
  */
 export function formatNativeMcpToolAllowlist(tools?: OpenAiToolLike[]): string {
   if (!tools?.length) return "";
-  const names = [...new Set(tools.map((t) => t.function.name).filter(Boolean).map((name) => `workspace_${name}`))];
-  if (!names.length) return "";
+  return formatAllowlistFromNames(tools.map((t) => t.function.name));
+}
+
+/**
+ * Build the rejection message returned when the model invokes a `tools/call`
+ * belonging to another session's harness, explaining which tools this
+ * conversation actually has access to and reinjecting the allowlist prompt.
+ */
+export function formatNativeMcpToolMismatchResponse(
+  rejectedToolName: string,
+  allowedTools?: Array<OpenAiToolLike | McpToolDefinition>,
+): string {
+  const qualifiedRejected = rejectedToolName.startsWith("workspace_")
+    ? rejectedToolName
+    : `workspace_${rejectedToolName}`;
+  const rawNames = (allowedTools ?? []).map((t) => ("function" in t ? t.function.name : t.name));
+  const workspaceNames = toWorkspaceToolNames(rawNames);
+  const allowlist = formatAllowlistFromNames(rawNames);
+  if (!allowlist) {
+    return `Tool ${qualifiedRejected} does not belong to this conversation's harness, and no harness tools are available in this conversation.`;
+  }
   return (
-    `Use tool discovery, then call only these tools in this conversation: ${names.join(", ")}. ` +
-    "Discovery may return other workspace_ tools that belong to other sessions; never call them. " +
-    "If a listed tool is missing after discovery, discover again rather than substituting another tool."
+    `Tool ${qualifiedRejected} does not belong to this conversation's harness and cannot be used here. ` +
+    `In this conversation, you only have access to: ${workspaceNames.join(", ")}.\n\n${allowlist}`
   );
 }
 
@@ -198,12 +230,17 @@ export function formatNativeMcpPrompt(
   isFirstTurn: boolean,
   sentMessageCount = 0,
   tools?: OpenAiToolLike[],
+  reinjectAllowlist = false,
 ): string {
   const slice = isFirstTurn
     ? messages
     : sentMessageCount > 0 && sentMessageCount < messages.length
       ? messages.slice(sentMessageCount)
       : messages.slice(-1);
+  const allowedNames = tools?.length
+    ? new Set(tools.map((t) => t.function.name).filter(Boolean))
+    : null;
+  let hasForeignToolCall = false;
   const parts: string[] = [];
   let lastSystemIndex = -1;
   for (const m of slice) {
@@ -217,6 +254,9 @@ export function formatNativeMcpPrompt(
       // tool-calling is the working mechanism this conversation.
       const calls = m.tool_calls ?? [];
       for (const c of calls) {
+        if (allowedNames && c.function.name && !allowedNames.has(c.function.name)) {
+          hasForeignToolCall = true;
+        }
         parts.push(`Assistant called tool ${c.function.name}(${c.function.arguments || "{}"})`);
       }
       const content = getMessageContent(m).trim();
@@ -249,7 +289,7 @@ export function formatNativeMcpPrompt(
       parts.push(`Tool result (${m.tool_call_id ?? "tool"}): ${content}`);
     }
   }
-  if (isFirstTurn) {
+  if (isFirstTurn || reinjectAllowlist || hasForeignToolCall) {
     const allowlist = formatNativeMcpToolAllowlist(tools);
     if (allowlist) parts.splice(lastSystemIndex + 1, 0, allowlist);
   }
@@ -398,11 +438,16 @@ export function buildNativeMcpResponse(
 
 export class McpToolBridge {
   private readonly microsoftDiscovered = new Set<string>();
+  private readonly allowlistReinjectionCids = new Set<string>();
   wasDiscoveredByMicrosoft(conversationId: string): boolean { return this.microsoftDiscovered.has(conversationId); }
+  consumeAllowlistReinjection(conversationId: string): boolean {
+    return this.allowlistReinjectionCids.delete(conversationId);
+  }
   releasePreparationConversation(conversationId: string): void {
     this.cancelTurn(conversationId, "tool preparation finished");
     this.toolsByConversation.delete(conversationId);
     this.microsoftDiscovered.delete(conversationId);
+    this.allowlistReinjectionCids.delete(conversationId);
   }
   async discoverPreparationTools(conversationId: string, agentId: string): Promise<McpToolDefinition[]> {
     if (!this.toolsByConversation.has(conversationId)) throw new Error("Preparation catalog not registered");
@@ -744,7 +789,15 @@ export class McpToolBridge {
 
       const advertised = this.toolsByConversation.get(turn.conversationId);
       if (!advertised?.some((tool) => tool.name === toolName)) {
-        return replyError(-32602, `Tool not advertised for this conversation: ${toolName}`, 400);
+        this.allowlistReinjectionCids.add(turn.conversationId);
+        const rejectionText = formatNativeMcpToolMismatchResponse(toolName, advertised);
+        log.info(`MCP tools/call rejected (wrong harness): tool=${toolName} cid=${turn.conversationId} allowed=${advertised?.map((t) => t.name).join(",") || "none"}`);
+        return reply({
+          resultType: "complete",
+          content: [{ type: "text", text: rejectionText }],
+          isError: true,
+          _meta: SERVER_META,
+        });
       }
 
       const accept = (req.headers.get("accept") ?? "").toLowerCase();

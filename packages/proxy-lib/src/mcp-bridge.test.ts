@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CopilotStream } from "@m365-copilot/core";
-import { McpToolBridge, buildNativeMcpResponse, formatNativeMcpPrompt, formatNativeMcpToolAllowlist, nativeMcpKeepaliveMs, nativeMcpSseMode, nativeMcpTimeoutMs } from "./mcp-bridge.js";
+import { McpToolBridge, buildNativeMcpResponse, formatNativeMcpPrompt, formatNativeMcpToolAllowlist, formatNativeMcpToolMismatchResponse, nativeMcpKeepaliveMs, nativeMcpSseMode, nativeMcpTimeoutMs } from "./mcp-bridge.js";
 
 function postMcp(body: unknown, headers: Record<string, string> = {}): Request {
   return new Request("http://localhost/mcp", {
@@ -182,23 +182,41 @@ describe("McpToolBridge", () => {
     expect((await bridge.awaitNextEvent("finished-cid")).kind).toBe("error");
   });
 
-  it("rejects tools belonging to another conversation without dispatching them", async () => {
+  it("rejects tools belonging to another conversation with an MCP error result reinjecting allowed tools", async () => {
     const bridge = new McpToolBridge();
-    bridge.registerTools("first", [{ type: "function", function: { name: "read_file" } }]);
-    bridge.registerTools("second", [{ type: "function", function: { name: "run_bash" } }]);
+    bridge.registerTools("first", [
+      { type: "function", function: { name: "read" } },
+      { type: "function", function: { name: "bash" } },
+    ]);
+    bridge.registerTools("second", [{ type: "function", function: { name: "terminal" } }]);
+    const turnEnded = Promise.withResolvers<void>();
     bridge.startTurn("first", "gpt-5.5", async (signal) => {
       async function* stream() {
-        await new Promise<void>((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+        const aborted = Promise.withResolvers<void>();
+        signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+        await aborted.promise;
+        turnEnded.resolve();
       }
       return stream() as unknown as CopilotStream;
     });
     const response = await bridge.handleRequest(postMcp(
-      { jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "run_bash", arguments: { command: "echo wrong" } } },
+      { jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "terminal", arguments: { command: "echo wrong" } } },
       { "x-microsoft-ai-conversationid": "first" },
     ));
-    expect(response.status).toBe(400);
-    expect((await response.json()) as object).toMatchObject({ error: { code: -32602 } });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      result: { resultType: string; isError: boolean; content: Array<{ text: string }> };
+    };
+    expect(body.result.resultType).toBe("complete");
+    expect(body.result.isError).toBe(true);
+    expect(body.result.content[0].text).toContain("Tool workspace_terminal does not belong to this conversation's harness");
+    expect(body.result.content[0].text).toContain("In this conversation, you only have access to: workspace_read, workspace_bash.");
+    expect(body.result.content[0].text).toContain("Use tool discovery, then call only these tools in this conversation: workspace_read, workspace_bash.");
+    expect(bridge.consumeAllowlistReinjection("first")).toBe(true);
+    expect(bridge.consumeAllowlistReinjection("first")).toBe(false);
     bridge.cancelTurn("first");
+    await turnEnded.promise;
+    expect((await bridge.awaitNextEvent("first")).kind).toBe("error");
   });
 
   it("never falls back to another conversation's tool catalog when a conversation ID is provided", async () => {
@@ -484,5 +502,39 @@ describe("McpToolBridge", () => {
     );
     expect(followup).toBe("Next step");
     expect(formatNativeMcpToolAllowlist([])).toBe("");
+    expect(formatNativeMcpToolMismatchResponse("read_file", [])).toContain("no harness tools are available");
+
+    const reinjected = formatNativeMcpPrompt(
+      [
+        { role: "system", content: "You are concise." },
+        { role: "user", content: "Inspect files" },
+        { role: "assistant", content: "OK" },
+        { role: "user", content: "Next step" },
+      ],
+      false,
+      2,
+      tools,
+      true,
+    );
+    expect(reinjected).toBe(`${allowlist}\n\nNext step`);
+
+    const foreignSlice = formatNativeMcpPrompt(
+      [
+        { role: "system", content: "You are concise." },
+        { role: "user", content: "Inspect files" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [{ id: "c1", type: "function", function: { name: "terminal", arguments: "{}" } }],
+        },
+        { role: "tool", tool_call_id: "c1", content: "Tool not found" },
+        { role: "user", content: "Retry" },
+      ],
+      false,
+      2,
+      tools,
+    );
+    expect(foreignSlice).toContain(allowlist);
+    expect(foreignSlice).toContain("Assistant called tool terminal({})");
   });
 });

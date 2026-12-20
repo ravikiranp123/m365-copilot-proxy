@@ -3776,6 +3776,7 @@ describe("native MCP per-conversation tool allowlist instruction", () => {
     scripted.reasoning = [];
     scripted.queue = [];
     scripted.texts = [];
+    scripted.convs = [];
     scripted.runs = 0;
     scripted.newConversations = 0;
   });
@@ -3933,5 +3934,81 @@ describe("native MCP per-conversation tool allowlist instruction", () => {
     expect(ompPrompt).not.toContain("workspace_read_file");
     expect(hermesPrompt).toContain("workspace_read_file, workspace_terminal");
     expect(hermesPrompt).not.toContain("workspace_bash");
+  });
+
+  it("reinjects the allowlist on follow-up turn after a cross-harness MCP tools/call rejection", async () => {
+    const bridge = new McpToolBridge();
+    const pool = new SessionPool({ getToken: async () => "unused", useAgent: false });
+
+    await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-opus-4.8",
+      tools: ompTools,
+      messages: [{ role: "user", content: "Turn 0" }],
+    }), pool, { mcpBridge: bridge });
+
+    const cid = scripted.convs[0];
+    expect(cid).toBeTruthy();
+    const ended = Promise.withResolvers<void>();
+    bridge.startTurn(cid, "claude-opus-4.8", async (signal) => {
+      async function* stream() {
+        const aborted = Promise.withResolvers<void>();
+        signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+        await aborted.promise;
+        ended.resolve();
+      }
+      return stream() as unknown as CopilotStream;
+    });
+
+    const mismatchRes = await bridge.handleRequest(new Request("http://localhost/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-microsoft-ai-conversationid": cid,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "terminal", arguments: { command: "pwd" } },
+      }),
+    }));
+    expect(mismatchRes.status).toBe(200);
+    const mismatchJson = (await mismatchRes.json()) as {
+      result: { isError: boolean; content: Array<{ text: string }> };
+    };
+    expect(mismatchJson.result.isError).toBe(true);
+    expect(mismatchJson.result.content[0].text).toContain("workspace_terminal");
+    expect(mismatchJson.result.content[0].text).toContain("workspace_read, workspace_bash, workspace_edit");
+
+    bridge.cancelTurn(cid);
+    await ended.promise;
+
+    const r1 = await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-opus-4.8",
+      tools: ompTools,
+      messages: [
+        { role: "user", content: "Turn 0" },
+        { role: "assistant", content: "OK" },
+        { role: "user", content: "Turn 1 after mismatch" },
+      ],
+    }), pool, { mcpBridge: bridge });
+    expect(r1.status).toBe(200);
+    expect(scripted.texts).toHaveLength(2);
+    expect(scripted.texts[1]).toContain("Use tool discovery, then call only these tools in this conversation: workspace_read, workspace_bash, workspace_edit.");
+    expect(scripted.texts[1]).toContain("Turn 1 after mismatch");
+
+    const r2 = await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-opus-4.8",
+      tools: ompTools,
+      messages: [
+        { role: "user", content: "Turn 0" },
+        { role: "assistant", content: "OK" },
+        { role: "user", content: "Turn 1 after mismatch" },
+        { role: "assistant", content: "OK" },
+        { role: "user", content: "Turn 2 clean" },
+      ],
+    }), pool, { mcpBridge: bridge });
+    expect(r2.status).toBe(200);
+    expect(scripted.texts[2]).toBe("Turn 2 clean");
   });
 });

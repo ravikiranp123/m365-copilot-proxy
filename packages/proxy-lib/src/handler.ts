@@ -1015,7 +1015,14 @@ export async function handleChatCompletion(
       const cid = session.conversationId;
       mcpBridge.registerTools(cid, body.tools, { allowFallback: !managed });
       const isFirstTurn = session.turnCount === 0;
-      const basePrompt = formatNativeMcpPrompt(body.messages, isFirstTurn, conv.sentMessageCount, body.tools);
+      const reinjectAllowlist = mcpBridge.consumeAllowlistReinjection(cid);
+      const basePrompt = formatNativeMcpPrompt(
+        body.messages,
+        isFirstTurn,
+        conv.sentMessageCount,
+        body.tools,
+        reinjectAllowlist,
+      );
       const isPaidModel = meteredBudgetOf(requestedModel, route.scenarioOverride) !== null;
       const paidPromptEnabled = process.env.M365_PAID_TURN_PROMPT !== "0";
       const hasAskTool = body.tools.some((tool) => tool.function.name === "ask");
