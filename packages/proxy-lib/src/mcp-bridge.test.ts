@@ -48,6 +48,49 @@ describe("McpToolBridge", () => {
     expect(badJson.status).toBe(400);
   });
 
+  it("with M365_MCP_SDK=1 parks a Microsoft tools/call on the live turn and returns the harness result", async () => {
+    const prev = process.env.M365_MCP_SDK;
+    process.env.M365_MCP_SDK = "1";
+    try {
+      const bridge = new McpToolBridge({ timeoutMs: 5_000, keepaliveMs: 20 });
+      const cid = "cid-sdk";
+      bridge.registerTools(cid, [{ type: "function", function: { name: "read", parameters: { type: "object", properties: { path: { type: "string" } } } } }]);
+      const done = Promise.withResolvers<void>();
+      bridge.startTurn(cid, "claude-opus-4.8", async () => {
+        async function* gen() {
+          await done.promise;
+          yield "ok";
+        }
+        return gen() as unknown as CopilotStream;
+      });
+      const call = bridge.handleRequest(new Request("http://localhost/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json,text/event-stream",
+          "mcp-protocol-version": "2026-07-28",
+          "mcp-method": "tools/call",
+          "mcp-name": "read",
+          "x-microsoft-ai-conversationid": cid,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read", arguments: { path: "/tmp/a" }, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "m365", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} } } }),
+      }));
+      const ev = await bridge.awaitNextEvent(cid);
+      expect(ev.kind).toBe("tool_call");
+      if (ev.kind !== "tool_call") return;
+      expect(ev.toolName).toBe("read");
+      expect(ev.toolArgs).toEqual({ path: "/tmp/a" });
+      bridge.resolveToolResult(ev.callId, "FILE_BODY", false, cid);
+      const body = await (await call).text();
+      expect(body).toContain("FILE_BODY");
+      expect(bridge.hasParkedCall(ev.callId)).toBe(false);
+      done.resolve();
+    } finally {
+      if (prev === undefined) delete process.env.M365_MCP_SDK;
+      else process.env.M365_MCP_SDK = prev;
+    }
+  });
+
   it("repeats the allowlist on follow-up turns only when M365_ALLOWLIST_EVERY_TURN=1", () => {
     const tools = [{ type: "function" as const, function: { name: "read" } }];
     const messages = [

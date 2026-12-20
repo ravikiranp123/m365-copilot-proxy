@@ -9,6 +9,13 @@
 import crypto from "node:crypto";
 import { z } from "zod/v4";
 import { createLogger, getMessageContent, observeToolPermissions, type CopilotStream, type Message } from "@m365-copilot/core";
+import type { McpHttpHandler } from "@modelcontextprotocol/server";
+import { createHarnessMcpHandler, type HarnessMcpBackend, type HarnessTool } from "./mcp-server/handler.js";
+
+/** `M365_MCP_SDK=1`: serve `/mcp` through the official SDK v2 handler instead of the hand-rolled codec. */
+export function nativeMcpSdk(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.M365_MCP_SDK?.trim() === "1";
+}
 
 const log = createLogger("mcp-bridge");
 
@@ -725,10 +732,110 @@ export class McpToolBridge {
   }
 
   /**
+   * Park one Microsoft `tools/call` on a live turn: emits the `tool_call` event to the
+   * chat consumer and resolves when the harness posts its result, the timeout fires,
+   * or `abort` is called. Shared by the legacy codec and the SDK v2 backend.
+   */
+  private parkCall(turn: ActiveTurn, toolName: string, toolArgs: Record<string, unknown>) {
+    const callId = `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    const { promise, resolve } = Promise.withResolvers<ToolCallResolution>();
+    let settled = false;
+    const finish = (resolution: ToolCallResolution) => {
+      if (settled) return;
+      settled = true;
+      resolve(resolution);
+    };
+    const timer = setTimeout(() => {
+      this.parkedCalls.delete(callId);
+      turn.pendingCallIds.delete(callId);
+      log.info(`MCP tools/call timed out after ${this.timeoutMs}ms: tool=${toolName} callId=${callId}`);
+      finish({ text: `Tool ${toolName} timed out after ${this.timeoutMs}ms`, isError: true });
+    }, this.timeoutMs);
+    this.parkedCalls.set(callId, { callId, conversationId: turn.conversationId, toolName, toolArgs, resolve: finish, timer });
+    turn.pendingCallIds.add(callId);
+
+    const ev: TurnEvent = { kind: "tool_call", callId, toolName, toolArgs };
+    if (turn.eventWaiter) {
+      const w = turn.eventWaiter;
+      turn.eventWaiter = null;
+      w(ev);
+    } else {
+      turn.eventQueue.push(ev);
+    }
+
+    return {
+      callId,
+      promise,
+      isSettled: () => settled,
+      abort: (text: string) => {
+        if (settled) return;
+        this.parkedCalls.delete(callId);
+        turn.pendingCallIds.delete(callId);
+        clearTimeout(timer);
+        finish({ text, isError: true });
+      },
+    };
+  }
+
+  private sdkHandler?: McpHttpHandler;
+
+  /** Bridge state exposed to the SDK v2 handler: catalogs, parking, wrong-harness rejection. */
+  private sdkBackend(): HarnessMcpBackend {
+    const asHarnessTools = (tools: McpToolDefinition[]): HarnessTool[] =>
+      tools.map((tool) => ({ ...tool, inputSchema: { ...tool.inputSchema, type: "object" } }));
+    return {
+      catalog: (conversationId) => {
+        const tools = this.toolsByConversation.get(conversationId);
+        return tools ? asHarnessTools(tools) : undefined;
+      },
+      observeList: (conversationId, request) => {
+        const tools = this.toolsByConversation.get(conversationId) ?? [];
+        const localDiscovery = request?.headers.get("x-m365-local-discovery") === "true";
+        log.info(`MCP tools/list (sdk) cid=${conversationId} count=${tools.length}${localDiscovery ? " local=true" : ""}`);
+        if (this.toolsByConversation.has(conversationId) && !localDiscovery) this.microsoftDiscovered.add(conversationId);
+        const agentId = request?.headers.get("x-microsoft-ai-agentid") ?? nativeMcpAgentId();
+        if (process.env.M365_ROLE === "worker" && agentId && tools.length > 0) observeToolPermissions(agentId, tools);
+      },
+      rejectForeignTool: (name, catalog) => {
+        log.info(`MCP tools/call rejected (wrong harness, sdk): tool=${name} allowed=${catalog.map((t) => t.name).join(",")}`);
+        return formatNativeMcpToolMismatchResponse(name, catalog.map((tool) => ({ type: "function" as const, function: { name: tool.name } })));
+      },
+      callTool: async ({ conversationId, name, arguments: args, signal }) => {
+        const turn = this.activeTurns.get(conversationId);
+        if (!turn) {
+          log.info(`MCP tools/call unroutable (sdk): tool=${name} cid=${conversationId}`);
+          return { content: [{ type: "text", text: `No active proxy turn for x-microsoft-ai-conversationid=${conversationId}` }], isError: true };
+        }
+        this.allowlistReinjectionCids.delete(conversationId);
+        const toolArgs = args && typeof args === "object" && !Array.isArray(args) ? Object.fromEntries(Object.entries(args)) : {};
+        const parked = this.parkCall(turn, name, toolArgs);
+        log.info(`MCP tools/call parked (sdk): tool=${name} callId=${parked.callId} cid=${conversationId}`);
+        const onAbort = () => {
+          log.info(`MCP tools/call client aborted (sdk): tool=${name} callId=${parked.callId}`);
+          parked.abort("Tool call aborted: client disconnected");
+        };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+        try {
+          const result = await parked.promise;
+          log.info(`MCP tools/call completed (sdk): tool=${name} callId=${parked.callId} isError=${result.isError}`);
+          return { content: [{ type: "text", text: result.text }], isError: result.isError };
+        } finally {
+          signal.removeEventListener("abort", onAbort);
+        }
+      },
+    };
+  }
+
+  /**
    * Handle an inbound MCP Streamable-HTTP `POST /mcp` request (Web Fetch API).
    * Used by both `createApp()` and Nitro's `routes/mcp.post.ts`.
    */
   async handleRequest(req: Request): Promise<Response> {
+    if (nativeMcpSdk()) {
+      this.sdkHandler ??= createHarnessMcpHandler(this.sdkBackend(), { serverVersion: SERVER_INFO.version, keepAliveMs: this.keepaliveMs });
+      return this.sdkHandler.fetch(req);
+    }
     if (req.method.toUpperCase() !== "POST") {
       return new Response(JSON.stringify({ error: "Method not allowed" }), {
         status: 405,
@@ -874,42 +981,9 @@ export class McpToolBridge {
         : undefined;
       const startedAt = Date.now();
 
-      const callId = `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+      const parked = this.parkCall(turn, toolName, toolArgs);
+      const { callId, promise } = parked;
       log.info(`MCP tools/call parked: tool=${toolName} callId=${callId} cid=${turn.conversationId} mode=${responseMode} sseMode=${this.sseMode} timeoutMs=${this.timeoutMs} keepaliveMs=${this.keepaliveMs} ${reqSummary()}`);
-
-      const { promise, resolve } = Promise.withResolvers<ToolCallResolution>();
-      let settled = false;
-      const finish = (resolution: ToolCallResolution) => {
-        if (settled) return;
-        settled = true;
-        resolve(resolution);
-      };
-      const timer = setTimeout(() => {
-        this.parkedCalls.delete(callId);
-        turn.pendingCallIds.delete(callId);
-        log.info(`MCP tools/call timed out after ${this.timeoutMs}ms: tool=${toolName} callId=${callId} mode=${responseMode} elapsedMs=${Date.now() - startedAt}`);
-        finish({ text: `Tool ${toolName} timed out after ${this.timeoutMs}ms`, isError: true });
-      }, this.timeoutMs);
-
-      const parked: ParkedToolCall = {
-        callId,
-        conversationId: turn.conversationId,
-        toolName,
-        toolArgs,
-        resolve: finish,
-        timer,
-      };
-      this.parkedCalls.set(callId, parked);
-      turn.pendingCallIds.add(callId);
-
-      const ev: TurnEvent = { kind: "tool_call", callId, toolName, toolArgs };
-      if (turn.eventWaiter) {
-        const w = turn.eventWaiter;
-        turn.eventWaiter = null;
-        w(ev);
-      } else {
-        turn.eventQueue.push(ev);
-      }
 
       const buildPayload = (toolResult: ToolCallResolution) => ({
         jsonrpc: "2.0",
@@ -924,12 +998,9 @@ export class McpToolBridge {
 
       if (!useSse) {
         const onAbort = () => {
-          if (settled) return;
+          if (parked.isSettled()) return;
           log.info(`MCP tools/call client aborted: tool=${toolName} callId=${callId} mode=json elapsedMs=${Date.now() - startedAt}`);
-          this.parkedCalls.delete(callId);
-          turn.pendingCallIds.delete(callId);
-          clearTimeout(timer);
-          finish({ text: "Tool call aborted: client disconnected", isError: true });
+          parked.abort("Tool call aborted: client disconnected");
         };
         req.signal.addEventListener("abort", onAbort, { once: true });
         try {
@@ -983,12 +1054,9 @@ export class McpToolBridge {
             if (closed) return;
             closed = true;
             cleanup();
-            if (!settled) {
+            if (!parked.isSettled()) {
               log.info(`MCP tools/call client aborted (${source}): tool=${toolName} callId=${callId} mode=sse elapsedMs=${Date.now() - startedAt} keepalives=${keepalives}`);
-              this.parkedCalls.delete(callId);
-              turn.pendingCallIds.delete(callId);
-              clearTimeout(timer);
-              finish({ text: "Tool call aborted: client disconnected", isError: true });
+              parked.abort("Tool call aborted: client disconnected");
             }
           };
 
@@ -1002,7 +1070,7 @@ export class McpToolBridge {
           }
 
           keepaliveTimer = setInterval(() => {
-            if (closed || settled) {
+            if (closed || parked.isSettled()) {
               cleanup();
               return;
             }
@@ -1037,12 +1105,9 @@ export class McpToolBridge {
           if (closed) return;
           closed = true;
           cleanup();
-          if (!settled) {
+          if (!parked.isSettled()) {
             log.info(`MCP tools/call client aborted (stream.cancel): tool=${toolName} callId=${callId} mode=sse elapsedMs=${Date.now() - startedAt} keepalives=${keepalives}`);
-            this.parkedCalls.delete(callId);
-            turn.pendingCallIds.delete(callId);
-            clearTimeout(timer);
-            finish({ text: "Tool call aborted: client disconnected", isError: true });
+            parked.abort("Tool call aborted: client disconnected");
           }
         },
       });
