@@ -45,6 +45,16 @@
             "transport": "streamhub",
             "scenario": "included",
             "agent": "native"
+          },
+          "gpt-6.1-sol": {
+            "transport": "streamhub",
+            "scenario": "included",
+            "agent": "native"
+          },
+          "gpt-6.2-sol": {
+            "transport": "streamhub",
+            "scenario": "included",
+            "agent": "native"
           }
         },
         "rules": [
@@ -83,6 +93,22 @@
           {
             "allow": {
               "model": "gpt-6-sol",
+              "transport": "streamhub",
+              "scenario": "included",
+              "agent": "native"
+            }
+          },
+          {
+            "allow": {
+              "model": "gpt-6.1-sol",
+              "transport": "streamhub",
+              "scenario": "included",
+              "agent": "native"
+            }
+          },
+          {
+            "allow": {
+              "model": "gpt-6.2-sol",
               "transport": "streamhub",
               "scenario": "included",
               "agent": "native"
