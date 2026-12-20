@@ -9486,6 +9486,23 @@ We added `formatNativeMcpToolAllowlist()`, `formatNativeMcpToolMismatchResponse(
 
 **Live (testuser10001, Opus 4.8 included, OMP only, sequential):** first SDK run 2/3; after cutover 3 runs × 3 user turns = **9/9**, every call `parked (sdk)` → `completed (sdk)`, zero -32020/unroutable/aborted. ato serves on the SDK path since the 21:09 restart. Small n; single harness.
 
+### F71.24 — StreamHub turn-1/2 tool loss is model-specific; FluxV4 variants fix only GPT-6 Sol (`2026-12-20`) 🟡
+
+Real OMP (`omp -p --session-id`, then `--resume` twice), testuser10001, StreamHub, Copilot Harness agent, fixed `X-M365-Thread-ID`, `M365_PAID_ASK_DIRECTIVE=0`. Turns: read → bash `wc -c` → grep, random expected values. A turn passes only if the proxy parked a `tools/call` on the conversation identified by Microsoft's `request_pending` echo and OMP printed the expected value. Harness: `/tmp/m365-e2e/run.py`, `arms.sh`.
+
+| Model | off (n=2) | `enableFluxV4` (n=2) | `enableFluxV4Auto` | `fluxv3orleans` |
+|---|---|---|---|---|
+| Opus 4.8 included | ✅❌❌ ×2 | ✅❌❌ ×2 | ✅❌❌ | ✅❌❌ |
+| Opus 5.5 paid | ✅❌❌ ×2 | ✅❌❌ ×2 | ✅❌❌ | ✅❌❌ |
+| GPT-6 Sol included | ✅❌❌ ×2 | ✅✅✅ ×2 | ✅✅✅ | ✅✅✅ |
+| Sonnet 4.6 included | ✅✅✅ ×2 | ❌ + InternalError ×2 | ❌ + InternalError | ❌ + InternalError |
+| Sonnet 5.5 paid | ✅✅✅ (n=1) | ✅✅✅ (n=1) | — | — |
+
+- Every failing turn stayed on the same CID (upstream turn 1, 2) and reported `Success`. The proxy received **zero** callbacks, so neither routing nor the per-turn callback cap (20 observed on testuser10001) explains it.
+- The three FluxV4 variants behave identically per model.
+- The new-session-per-run design differs from the user's long-session runs where Opus 5.5 kept tools with FluxV4. Not reconciled.
+- Action: `M365_STREAMHUB_EXTRA_VARIANTS` defaults off. New `M365_STREAMHUB_MODEL_VARIANTS=gpt-6-sol=feature.enableFluxV4` applies variants per base model. Opus on StreamHub has no fix; keep it on Chathub.
+
 ### F71.23 — Retry wording reaches the model, but a rejected turn ends without another call (`2026-12-20`, n=1) 🟡
 
 Mixed OMP + Hermes on the SDK path: **3/4** (OMP t1 correct, which failed in every earlier mixed run). Hermes t1 picked OMP's `read`, was rejected, then ended with prose ("Now retrying the allowed tool `workspace_read_file`…") and made **no further `tools/call`**. **Inference, untested:** Microsoft schedules no further tool call in a turn after a rejected one, so a retry needs a new user turn or a proxy-initiated continuation. Repeat before drawing rates.

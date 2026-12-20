@@ -147,6 +147,23 @@ const VARIANTS = [
 // the socket idles on pings (2026-11-11). `feature.enablestreamhubstop` is the
 // client's switch for its `stop` item.
 const STREAMHUB_VARIANTS = `${VARIANTS},streamhub11,feature.enablestreamhubstop`;
+/** Extra StreamHub variants (comma list) from M365_STREAMHUB_EXTRA_VARIANTS; off by default.
+ *  Probe bisection 2026-12-20: `feature.enableFluxV4` kept RemoteMCPServer tools on turn >= 1
+ *  for some models but broke others (5-model probe), so it is opt-in per profile. */
+const DEFAULT_STREAMHUB_EXTRA_VARIANTS = "";
+/** Per-model extras from M365_STREAMHUB_MODEL_VARIANTS: `model=v1|v2;model2=v3`, added to the
+ *  global list for that base model only (FluxV4 helped gpt-6-sol and broke claude-sonnet-4.6). */
+export function streamHubVariants(model?: string): string {
+  const extras = [(process.env.M365_STREAMHUB_EXTRA_VARIANTS ?? DEFAULT_STREAMHUB_EXTRA_VARIANTS).trim()];
+  if (model) {
+    for (const entry of (process.env.M365_STREAMHUB_MODEL_VARIANTS ?? "").split(";")) {
+      const eq = entry.indexOf("=");
+      if (eq > 0 && entry.slice(0, eq).trim() === model) extras.push(entry.slice(eq + 1).split("|").map((v) => v.trim()).filter(Boolean).join(","));
+    }
+  }
+  const extra = extras.filter(Boolean).join(",");
+  return extra ? `${STREAMHUB_VARIANTS},${extra}` : STREAMHUB_VARIANTS;
+}
 
 // How long a StreamHub turn waits for `request_end` after its `EndOfRequest`
 // message (it follows within milliseconds), before closing the socket anyway.
@@ -553,6 +570,7 @@ export function buildStreamHubParams(o: {
   scenario: string;
   licenseType: string;
   agentId?: string;
+  model?: string;
 }): URLSearchParams {
   const params = new URLSearchParams({
     chatsessionid: o.requestId,
@@ -563,7 +581,7 @@ export function buildStreamHubParams(o: {
   if (o.agentId) params.set("gptId", `${o.agentId}@MOS3`);
   if (o.temporaryChat) params.set("disableMemory", "1");
   params.set("access_token", o.token);
-  params.set("variants", STREAMHUB_VARIANTS);
+  params.set("variants", streamHubVariants(o.model));
   params.set("source", "officeweb");
   params.set("product", "Office");
   params.set("agentHost", "Bizchat.FullScreen");
@@ -657,6 +675,7 @@ export class CopilotSession {
           temporaryChat: this.temporaryChat,
           scenario,
           licenseType,
+          model,
           ...(nativeMcp ? { agentId } : {}),
         })
       : new URLSearchParams({

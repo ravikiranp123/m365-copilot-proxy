@@ -1026,10 +1026,15 @@ export async function handleChatCompletion(
       const isPaidModel = meteredBudgetOf(requestedModel, route.scenarioOverride) !== null;
       const paidPromptEnabled = process.env.M365_PAID_TURN_PROMPT !== "0";
       const hasAskTool = body.tools.some((tool) => tool.function.name === "ask");
+      // M365_PAID_ASK_DIRECTIVE=0 keeps the turn-budget line but drops the closing-question
+      // rule (headless harness tests, where nobody can answer `ask`).
+      const askRule = process.env.M365_PAID_ASK_DIRECTIVE === "0"
+        ? ""
+        : hasAskTool
+          ? " MANDATORY: your final action in every reply MUST be a call to the workspace `ask` tool (exposed as `workspace_ask`; if it is not in your direct tool list, discover it through your tool-search capability and invoke it through the tool-call capability) with a brief open-ended question about how the user wants to continue. NEVER end with that question as prose instead of the `workspace_ask` call; this rule has no exceptions and is not a preference."
+          : " MANDATORY: end every reply with a brief open-ended question asking how the user wants to continue.";
       const paidDirective = isPaidModel && paidPromptEnabled
-        ? `[Turn budget: maximize tokens and work done per turn — push as far as possible within this turn, be thorough, batch tool calls, and do not stop early or defer reachable work to a follow-up turn. ${hasAskTool
-          ? "MANDATORY: your final action in every reply MUST be a call to the workspace `ask` tool (exposed as `workspace_ask`; if it is not in your direct tool list, discover it through your tool-search capability and invoke it through the tool-call capability) with a brief open-ended question about how the user wants to continue. NEVER end with that question as prose instead of the `workspace_ask` call; this rule has no exceptions and is not a preference."
-          : "MANDATORY: end every reply with a brief open-ended question asking how the user wants to continue."}]`
+        ? `[Turn budget: maximize tokens and work done per turn — push as far as possible within this turn, be thorough, batch tool calls, and do not stop early or defer reachable work to a follow-up turn.${askRule}]`
         : "";
       const prompt = paidDirective ? (basePrompt ? `${basePrompt}\n\n${paidDirective}` : paidDirective) : basePrompt;
       mcpBridge.startTurn(cid, requestedModel, (signal, onReasoning) =>
