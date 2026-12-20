@@ -9516,7 +9516,9 @@ Real OMP (`omp -p --session-id`, then `--resume` twice), testuser10001, StreamHu
 | hint off | ✅❌❌ | ✅❌❌ | ✅❌❌ |
 | hint on | ✅✅✅ | ✅✅✅ | ✅✅✅ |
 
-Every hint turn parked the right tool (`bash`, `grep`) on the original CID and returned the expected random value. Opus 5.5 and long real sessions are untested.
+Every hint turn parked the right tool (`bash`, `grep`) on the original CID and returned the expected random value.
+
+**Opus 5.5 paid, hint on (same harness, `M365_PAID_ASK_DIRECTIVE=0`):** ✅✅✅ ×2 (CIDs `ea5a90ec`, `3c637d88`), against 1/7 without the hint in F71.24. Rolled out: hint on and all five routes on StreamHub for every Harness profile. Long real sessions untested.
 
 ### F71.23 — Retry wording reaches the model, but a rejected turn ends without another call (`2026-12-20`, n=1) 🟡
 
