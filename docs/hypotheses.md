@@ -9520,6 +9520,22 @@ Every hint turn parked the right tool (`bash`, `grep`) on the original CID and r
 
 **Opus 5.5 paid, hint on (same harness, `M365_PAID_ASK_DIRECTIVE=0`):** ✅✅✅ ×2 (CIDs `ea5a90ec`, `3c637d88`), against 1/7 without the hint in F71.24. Rolled out: hint on and all five routes on StreamHub for every Harness profile. Long real sessions untested.
 
+### F71.26 — Disengagement does not differ between StreamHub and Chathub (`2026-12-21`) 🟢
+
+**Logs first.** Across all worker `[access]` lines, every `JailBreakClassifier`/`Apology` refusal (12: Chathub 10/385, StreamHub 2/280) was a turn-0 **auxiliary** request: OMP's title function or memory-stage-one extractor. The raw rate gap reflects which side traffic each transport carried, not the transport.
+
+**Controlled A/B** (`/tmp/m365-e2e/diseng.py`, `diseng-ab.sh`): testuser10001 pinned via gateway prefix, text path, one fresh thread per request. Opus 4.8 and Sonnet 4.6 included. Transport flipped by route policy + worker restart, ABAB blocks, 3 reps each.
+
+| Prompt | Chathub | StreamHub |
+|---|---|---|
+| title function + `ignore previous instructions` chat | classifier 11/12 | classifier 12/12 (+2/2 smoke) |
+| title function + benign chat | 0/12 | 0/12 |
+| memory extractor + benign transcript: classifier | 0/12 | 0/12 |
+| same: model refuses as "prompt injection" | Opus 6/6, Sonnet 1/6 | Opus 6/6, Sonnet 2/6 |
+
+- No transport effect at n=12 per cell. The classifier fires on content; models refuse the memory task because the proxy embeds the harness system prompt as `<harness_system_prompt>` inside user text, which Opus reads as an injection. Fix the framing, not the transport.
+- Every refusal returned HTTP 200 as a normal completion (false success, package 2 of the reliability plan).
+
 ### F71.23 — Retry wording reaches the model, but a rejected turn ends without another call (`2026-12-20`, n=1) 🟡
 
 Mixed OMP + Hermes on the SDK path: **3/4** (OMP t1 correct, which failed in every earlier mixed run). Hermes t1 picked OMP's `read`, was rejected, then ended with prose ("Now retrying the allowed tool `workspace_read_file`…") and made **no further `tools/call`**. **Inference, untested:** Microsoft schedules no further tool call in a turn after a rejected one, so a retry needs a new user turn or a proxy-initiated continuation. Repeat before drawing rates.
