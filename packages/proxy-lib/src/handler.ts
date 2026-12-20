@@ -1036,7 +1036,12 @@ export async function handleChatCompletion(
       const paidDirective = isPaidModel && paidPromptEnabled
         ? `[Turn budget: maximize tokens and work done per turn — push as far as possible within this turn, be thorough, batch tool calls, and do not stop early or defer reachable work to a follow-up turn.${askRule}]`
         : "";
-      const prompt = paidDirective ? (basePrompt ? `${basePrompt}\n\n${paidDirective}` : paidDirective) : basePrompt;
+      // M365_DIRECT_TOOL_HINT=1 (experiment, F71.24): on continuation turns Microsoft rejects the
+      // api_tool_* wrappers and expects tools by direct name; Opus keeps retrying the wrappers.
+      const directHint = !isFirstTurn && process.env.M365_DIRECT_TOOL_HINT === "1"
+        ? "[Tool calling: if a tool-search or tool-call wrapper fails or reports that a tool is directly callable, call that tool directly by its exposed name (for example `workspace_bash`, `workspace_read`, `workspace_grep`), even if it is not in your visible function list. Do not keep retrying the wrappers.]"
+        : "";
+      const prompt = [basePrompt, paidDirective, directHint].filter(Boolean).join("\n\n");
       mcpBridge.startTurn(cid, requestedModel, (signal, onReasoning) =>
         session.run(prompt, requestedModel, signal, true, [], () => awaitTurnBudget({ signal }),
           { ...turnOptions, onReasoning, agentIdOverride: mcpAgentId, allowAgentOnStreamHub: true }),

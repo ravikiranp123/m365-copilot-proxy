@@ -9505,6 +9505,19 @@ Real OMP (`omp -p --session-id`, then `--resume` twice), testuser10001, StreamHu
 - **Log scan across all 16 worker debug logs (12-16 to 12-20):** I found 24 Opus conversations with the native agent on StreamHub that ran 3 or more turns. Only **3** made tool calls on each of their first three turns: `t10011/6df7a034` (Opus 4.8, sentinel dev agent, 12-18, 6 turns), `testuser10/0eb147b6` (Opus 4.8, Copilot Harness, 12-19, 6 of 7 turns) and `testuser10001/3b59799d` (Opus 5.5, 12-20 19:56, a run with FluxV4 on). The same harness run, with the same 19:54 setup, lost tools for Opus 4.8 (`bff30b11`), and 4 other Opus 5.5 FluxV4 runs failed. No transport, variant, agent, tool-count or timing pattern separates the successes. Opus on StreamHub keeps tools across turns only occasionally. Note: in real sessions, a turn with no callbacks can also be a turn that didn't need a tool, so the Chathub baseline from logs alone (Opus 4.8 5/10, Opus 5.5 10/19) understates Chathub.
 - Action: `M365_STREAMHUB_EXTRA_VARIANTS` defaults off. New `M365_STREAMHUB_MODEL_VARIANTS=gpt-6-sol=feature.enableFluxV4` applies variants per base model. Opus on StreamHub has no fix; keep it on Chathub.
 
+### F71.25 — A continuation-turn "call tools by direct name" hint restores Opus tools on StreamHub (`2026-12-21`, 3/3 vs 0/3) 🟢
+
+**Mechanism, from the model's reasoning (F71.24 runs).** On StreamHub continuation turns, Microsoft rejects the `api_tool_search_tools`/`api_tool_call_tool` wrappers and tells the model that `workspace_<name>` is directly callable. Opus's visible function list still shows only the wrappers, and our instructions point to them, so it retries the wrappers and gives up. The one Opus 5.5 success (`3b59799d`) chose "invoke workspace_bash directly" and got an Action3P callback. That explains the run-to-run inconsistency.
+
+**A/B:** `M365_DIRECT_TOOL_HINT=1` appends a continuation-only instruction: if a wrapper fails or says a tool is directly callable, call `workspace_<name>` directly even if it isn't in the visible function list. Same harness as F71.24 (real OMP, 3 resumed turns, testuser10001, Opus 4.8 included, StreamHub, no FluxV4). Arms alternated, with a restart before each run.
+
+| Arm | r1 | r2 | r3 |
+|---|---|---|---|
+| hint off | ✅❌❌ | ✅❌❌ | ✅❌❌ |
+| hint on | ✅✅✅ | ✅✅✅ | ✅✅✅ |
+
+Every hint turn parked the right tool (`bash`, `grep`) on the original CID and returned the expected random value. Opus 5.5 and long real sessions are untested.
+
 ### F71.23 — Retry wording reaches the model, but a rejected turn ends without another call (`2026-12-20`, n=1) 🟡
 
 Mixed OMP + Hermes on the SDK path: **3/4** (OMP t1 correct, which failed in every earlier mixed run). Hermes t1 picked OMP's `read`, was rejected, then ended with prose ("Now retrying the allowed tool `workspace_read_file`…") and made **no further `tools/call`**. **Inference, untested:** Microsoft schedules no further tool call in a turn after a rejected one, so a retry needs a new user turn or a proxy-initiated continuation. Repeat before drawing rates.
