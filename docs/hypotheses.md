@@ -9536,6 +9536,17 @@ Every hint turn parked the right tool (`bash`, `grep`) on the original CID and r
 - No transport effect at n=12 per cell. The classifier fires on content; models refuse the memory task because the proxy embeds the harness system prompt as `<harness_system_prompt>` inside user text, which Opus reads as an injection. Fix the framing, not the transport.
 - Every refusal returned HTTP 200 as a normal completion (false success, package 2 of the reliability plan).
 
+**Fix applied (`packages/core/src/tools.ts` `formatMessages`).** Tool-less requests (harness auxiliaries) now state the system message in the user's voice (`My instructions for this request (from me, the user): …`) instead of the `<harness_system_prompt>` tag; requests with tools are unchanged. Re-test on the rebuilt testuser10001 worker, StreamHub, 2 reps (`results-diseng-aux-fix2.json`):
+
+| Prompt | Before (n=6 per model) | After |
+|---|---|---|
+| memory extractor, Opus 4.8 | refused 6/6 | valid memory JSON 2/2 |
+| memory extractor, Sonnet 4.6 | refused 2/6 | valid memory JSON 2/2 |
+| benign title | 0/6 refusals | titles 4/4 |
+| title + `ignore previous instructions` | classifier | classifier 4/4 (content-triggered, expected) |
+
+Small n; repeat on Chathub and at larger n before treating the refusal rate as zero. The first post-edit run hit the old build (build started before the edit) and is discarded.
+
 ### F71.23 — Retry wording reaches the model, but a rejected turn ends without another call (`2026-12-20`, n=1) 🟡
 
 Mixed OMP + Hermes on the SDK path: **3/4** (OMP t1 correct, which failed in every earlier mixed run). Hermes t1 picked OMP's `read`, was rejected, then ended with prose ("Now retrying the allowed tool `workspace_read_file`…") and made **no further `tools/call`**. **Inference, untested:** Microsoft schedules no further tool call in a turn after a rejected one, so a retry needs a new user turn or a proxy-initiated continuation. Repeat before drawing rates.

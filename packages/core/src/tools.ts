@@ -267,7 +267,12 @@ export function formatMessages(
     } else if (m.role === "tool") {
       parts.push(formatToolResponse(m, history));
     } else if (m.role === "system") {
-      parts.push(`<${style.systemTag}>\n${getMessageContent(m)}\n</${style.systemTag}>`);
+      // Tool-less requests are harness auxiliaries (title, memory extraction). A tagged
+      // system block inside user text reads as a prompt injection and Opus refuses the
+      // task (F71.26), so state the instructions in the user's own voice instead.
+      parts.push(effectiveTools?.length
+        ? `<${style.systemTag}>\n${getMessageContent(m)}\n</${style.systemTag}>`
+        : `My instructions for this request (from me, the user):\n\n${getMessageContent(m)}`);
     } else {
       parts.push(`<${m.role}>\n${getMessageContent(m)}\n</${m.role}>`);
     }
