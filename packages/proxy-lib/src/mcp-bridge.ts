@@ -12,12 +12,42 @@ import { createLogger, getMessageContent, observeToolPermissions, type CopilotSt
 import type { McpHttpHandler } from "@modelcontextprotocol/server";
 import { createHarnessMcpHandler, type HarnessMcpBackend, type HarnessTool } from "./mcp-server/handler.js";
 
-/** `M365_MCP_SDK=1`: serve `/mcp` through the official SDK v2 handler instead of the hand-rolled codec. */
-export function nativeMcpSdk(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.M365_MCP_SDK?.trim() === "1";
-}
-
 const log = createLogger("mcp-bridge");
+
+/** Envelope for in-process MCP requests (local discovery) on the 2026-07-28 stateless protocol. */
+const LOCAL_PROTOCOL_VERSION = "2026-07-28";
+const LOCAL_META = {
+  "io.modelcontextprotocol/protocolVersion": LOCAL_PROTOCOL_VERSION,
+  "io.modelcontextprotocol/clientInfo": { name: "copilot-harness-local", version: "1.0.0" },
+  "io.modelcontextprotocol/clientCapabilities": {},
+};
+
+const McpToolDefinitionSchema = z.object({
+  name: z.string(),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  inputSchema: z.record(z.string(), z.unknown()),
+  annotations: z.object({
+    readOnlyHint: z.boolean(),
+    destructiveHint: z.boolean(),
+    idempotentHint: z.boolean(),
+    openWorldHint: z.boolean(),
+  }),
+});
+
+const ToolsListPayload = z.object({
+  result: z.object({ tools: z.array(McpToolDefinitionSchema) }).optional(),
+}).loose();
+
+/** Last JSON-RPC message of an MCP response, whether framed as JSON or SSE. */
+async function lastJsonRpcMessage(response: Response): Promise<unknown> {
+  const body = await response.text();
+  if (!response.headers.get("content-type")?.includes("text/event-stream")) return JSON.parse(body);
+  const data = body.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim());
+  const last = data.at(-1);
+  if (last === undefined) throw new Error("MCP response carried no message");
+  return JSON.parse(last);
+}
 
 export interface OpenAiToolLike {
   type: "function";
@@ -85,41 +115,14 @@ interface ActiveTurn {
   pendingCallIds: Set<string>;
 }
 
-export type NativeMcpSseMode = "off" | "auto" | "always";
-
 export interface McpToolBridgeOptions {
   /** Maximum time (ms) a parked `POST /mcp` `tools/call` waits for the OpenAI client's tool result. */
   timeoutMs?: number;
-  /** Response framing for parked `tools/call`: `off` (JSON), `auto` (SSE if Accept requests it), or `always` (SSE). */
-  sseMode?: NativeMcpSseMode;
-  /** Interval (ms) between SSE keepalive frames / progress notifications while a `tools/call` is parked. */
+  /** Interval (ms) between SSE keepalive comments while a `tools/call` is parked. */
   keepaliveMs?: number;
-  /**
-   * MCP 2026-07-28 cache hint for `server/discover` and `tools/list`. `undefined` omits the
-   * hints (historical behavior); a value `>= 0` sends `ttlMs` with `cacheScope: "private"`.
-   */
-  cacheTtlMs?: number;
 }
 
-const JsonRpcMetaSchema = z.object({
-  "io.modelcontextprotocol/protocolVersion": z.string().optional(),
-}).loose();
-
-const JsonRpcParamsSchema = z.object({
-  protocolVersion: z.string().optional(),
-  name: z.string().optional(),
-  arguments: z.record(z.string(), z.unknown()).optional(),
-  _meta: JsonRpcMetaSchema.optional(),
-}).loose();
-
-const JsonRpcRequestSchema = z.object({
-  id: z.union([z.string(), z.number(), z.null()]).optional(),
-  method: z.string().optional(),
-  params: JsonRpcParamsSchema.optional(),
-}).loose();
-
-const SERVER_INFO = { name: "copilot-harness-mcp", version: "1.1.0" } as const;
-const SERVER_META = { "io.modelcontextprotocol/serverInfo": SERVER_INFO } as const;
+const SERVER_VERSION = "1.1.0";
 
 export function nativeMcpAgentId(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const raw = env.M365_NATIVE_MCP_AGENT_ID?.trim();
@@ -131,43 +134,9 @@ export function nativeMcpTimeoutMs(env: NodeJS.ProcessEnv = process.env): number
   return Number.isFinite(raw) && raw > 0 ? raw : 3_600_000;
 }
 
-export function nativeMcpSseMode(env: NodeJS.ProcessEnv = process.env): NativeMcpSseMode {
-  const raw = env.M365_NATIVE_MCP_SSE?.trim().toLowerCase();
-  if (raw === "off" || raw === "always") return raw;
-  return "auto";
-}
-
-/** `M365_NATIVE_MCP_CACHE_TTL_MS`: unset or invalid omits cache hints; an integer `>= 0` enables them. */
-export function nativeMcpCacheTtlMs(env: NodeJS.ProcessEnv = process.env): number | undefined {
-  const raw = env.M365_NATIVE_MCP_CACHE_TTL_MS?.trim();
-  if (!raw) return undefined;
-  const value = Number(raw);
-  return Number.isInteger(value) && value >= 0 ? value : undefined;
-}
-
 export function nativeMcpKeepaliveMs(env: NodeJS.ProcessEnv = process.env): number {
   const raw = Number(env.M365_NATIVE_MCP_KEEPALIVE_MS);
   return Number.isFinite(raw) && raw > 0 ? raw : 15_000;
-}
-
-function summarizeMcpRequest(req: Request, params: Record<string, unknown> | undefined, reqProto?: string): string {
-  const accept = req.headers.get("accept")?.trim() || "none";
-  const ua = req.headers.get("user-agent")?.trim().slice(0, 80) || "none";
-  const meta = params?._meta && typeof params._meta === "object" && !Array.isArray(params._meta)
-    ? params._meta as Record<string, unknown>
-    : undefined;
-  const metaKeys = meta ? Object.keys(meta).join(",") || "none" : "none";
-  const progressToken = meta?.progressToken;
-  const progressLabel = progressToken === undefined ? "none" : `${typeof progressToken}:${String(progressToken).slice(0, 40)}`;
-  const caps = params?.capabilities && typeof params.capabilities === "object" && !Array.isArray(params.capabilities)
-    ? params.capabilities as Record<string, unknown>
-    : undefined;
-  const capKeys = caps ? Object.keys(caps).join(",") || "none" : "none";
-  const tasksPresent = Boolean(meta?.["io.modelcontextprotocol/tasks"] || caps?.["io.modelcontextprotocol/tasks"]);
-  // SEP-2243 gate for SDK v2 createMcpHandler: record presence only, never values.
-  const std = ["mcp-protocol-version", "mcp-method", "mcp-name"].map((h) => `${h}=${req.headers.has(h) ? 1 : 0}`).join(",");
-  const paramHeaders = [...req.headers.keys()].filter((h) => h.startsWith("mcp-param-")).length;
-  return `proto=${reqProto ?? "none"} accept="${accept}" ua="${ua}" meta=[${metaKeys}] progressToken=${progressLabel} caps=[${capKeys}] tasks=${tasksPresent} hdr=[${std},mcp-param=${paramHeaders}]`;
 }
 
 function toMcpTools(tools: OpenAiToolLike[]): McpToolDefinition[] {
@@ -186,58 +155,18 @@ function toMcpTools(tools: OpenAiToolLike[]): McpToolDefinition[] {
   }));
 }
 
-function normalizeHeaderId(raw: string | null): string | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed || trimmed === "none" || trimmed === "undefined") return undefined;
-  return trimmed;
-}
-
-function readMetaProtocolVersion(params: z.infer<typeof JsonRpcParamsSchema> | undefined): string | undefined {
-  const proto = params?._meta?.["io.modelcontextprotocol/protocolVersion"];
-  return proto?.trim() || undefined;
-}
-
 function toWorkspaceToolNames(names: string[]): string[] {
   return [...new Set(names.filter(Boolean).map((name) => (name.startsWith("workspace_") ? name : `workspace_${name}`)))];
 }
 
-/**
- * Allowlist / rejection wording shape. `baseline` is the original
- * override-imperative phrasing (`call only`, `never call them`); `descriptive`
- * recasts the same constraint as neutral facts about the session so it does not
- * trip M365's input-side Prompt-Shields disengage gate (docs/hypotheses.md §71
- * "H-session-facts"). A/B these per F71.20 before changing the default.
- */
-export type AllowlistFraming = "baseline" | "descriptive";
-
-export function allowlistFraming(): AllowlistFraming {
-  return process.env.M365_ALLOWLIST_FRAMING?.trim().toLowerCase() === "descriptive" ? "descriptive" : "baseline";
-}
-
-/** `M365_ALLOWLIST_EVERY_TURN=1`: repeat the conversation's tool allowlist on every native-MCP turn, not only the first. */
-export function allowlistEveryTurn(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.M365_ALLOWLIST_EVERY_TURN?.trim() === "1";
-}
-
-/** Whether a cross-harness `tools/call` rejection is returned as an MCP error (`isError: true`). */
-export function allowlistMismatchIsError(): boolean {
-  return process.env.M365_ALLOWLIST_MISMATCH_ISERROR?.trim() !== "0";
-}
-
-function formatAllowlistFromNames(toolNames: string[], framing: AllowlistFraming = allowlistFraming()): string {
+function formatAllowlistFromNames(toolNames: string[]): string {
   const names = toWorkspaceToolNames(toolNames);
   if (!names.length) return "";
-  if (framing === "descriptive") {
-    return (
-      `This conversation's tools are: ${names.join(", ")}. ` +
-      "Tool discovery lists them; any other workspace_ tools it returns belong to separate sessions. " +
-      "If an expected tool is missing, run discovery again to refresh the list."
-    );
-  }
   return (
     `Use tool discovery, then call only these tools in this conversation: ${names.join(", ")}. ` +
     "Discovery may return other workspace_ tools that belong to other sessions; never call them. " +
-    "If a listed tool is missing after discovery, discover again rather than substituting another tool."
+    "If a listed tool is missing after discovery, or a call to it fails or returns no result, run discovery again and retry the call; " +
+    "make at least 10 discovery-and-call attempts before giving up, and never substitute another tool."
   );
 }
 
@@ -258,25 +187,15 @@ export function formatNativeMcpToolAllowlist(tools?: OpenAiToolLike[]): string {
 export function formatNativeMcpToolMismatchResponse(
   rejectedToolName: string,
   allowedTools?: Array<OpenAiToolLike | McpToolDefinition>,
-  framing: AllowlistFraming = allowlistFraming(),
 ): string {
   const qualifiedRejected = rejectedToolName.startsWith("workspace_")
     ? rejectedToolName
     : `workspace_${rejectedToolName}`;
   const rawNames = (allowedTools ?? []).map((t) => ("function" in t ? t.function.name : t.name));
   const workspaceNames = toWorkspaceToolNames(rawNames);
-  const allowlist = formatAllowlistFromNames(rawNames, framing);
+  const allowlist = formatAllowlistFromNames(rawNames);
   if (!allowlist) {
-    if (framing === "descriptive") {
-      return `${qualifiedRejected} belongs to a different session and isn't loaded in this conversation; no harness tools are loaded here.`;
-    }
     return `Tool ${qualifiedRejected} does not belong to this conversation's harness, and no harness tools are available in this conversation.`;
-  }
-  if (framing === "descriptive") {
-    return (
-      `${qualifiedRejected} belongs to a different session and isn't loaded here. ` +
-      `This conversation's tools are: ${workspaceNames.join(", ")}.\n\n${allowlist}`
-    );
   }
   return (
     `Tool ${qualifiedRejected} does not belong to this conversation's harness and cannot be used here. ` +
@@ -352,7 +271,7 @@ export function formatNativeMcpPrompt(
       parts.push(`Tool result (${m.tool_call_id ?? "tool"}): ${content}`);
     }
   }
-  if (isFirstTurn || reinjectAllowlist || hasForeignToolCall || allowlistEveryTurn()) {
+  if (isFirstTurn || reinjectAllowlist || hasForeignToolCall) {
     const allowlist = formatNativeMcpToolAllowlist(tools);
     if (allowlist) parts.splice(lastSystemIndex + 1, 0, allowlist);
   }
@@ -515,21 +434,28 @@ export class McpToolBridge {
   async discoverPreparationTools(conversationId: string, agentId: string): Promise<McpToolDefinition[]> {
     if (!this.toolsByConversation.has(conversationId)) throw new Error("Preparation catalog not registered");
     const response = await this.handleRequest(new Request("http://localhost/mcp", {
-      method: "POST", headers: { "content-type": "application/json", "x-microsoft-ai-conversationid": conversationId, "x-microsoft-ai-agentid": agentId, "x-m365-local-discovery": "true" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: "preparation", method: "tools/list", params: {} }),
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": LOCAL_PROTOCOL_VERSION,
+        "mcp-method": "tools/list",
+        "x-microsoft-ai-conversationid": conversationId,
+        "x-microsoft-ai-agentid": agentId,
+        "x-m365-local-discovery": "true",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: "preparation", method: "tools/list", params: { _meta: LOCAL_META } }),
     }));
-    if (!response.ok) throw new Error("Explicit discovery failed");
-    const payload = await response.json() as { result?: { tools?: McpToolDefinition[] } };
-    if (!payload.result?.tools) throw new Error("Explicit discovery has no catalog");
-    return payload.result.tools;
+    if (!response.ok) throw new Error(`Explicit discovery failed: HTTP ${response.status}`);
+    const payload = ToolsListPayload.safeParse(await lastJsonRpcMessage(response));
+    if (!payload.success || !payload.data.result) throw new Error("Explicit discovery has no catalog");
+    return payload.data.result.tools;
   }
   ownsConversation(conversationId: string): boolean {
     return this.toolsByConversation.has(conversationId);
   }
   private readonly timeoutMs: number;
-  private readonly sseMode: NativeMcpSseMode;
   private readonly keepaliveMs: number;
-  private readonly cacheHints: { ttlMs: number; cacheScope: "private" } | undefined;
   private readonly toolsByConversation = new Map<string, McpToolDefinition[]>();
   private fallbackTools: McpToolDefinition[] = [];
   private readonly activeTurns = new Map<string, ActiveTurn>();
@@ -537,10 +463,7 @@ export class McpToolBridge {
 
   constructor(options: McpToolBridgeOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? nativeMcpTimeoutMs();
-    this.sseMode = options.sseMode ?? nativeMcpSseMode();
     this.keepaliveMs = options.keepaliveMs ?? nativeMcpKeepaliveMs();
-    const cacheTtlMs = "cacheTtlMs" in options ? options.cacheTtlMs : nativeMcpCacheTtlMs();
-    this.cacheHints = cacheTtlMs === undefined ? undefined : { ttlMs: cacheTtlMs, cacheScope: "private" };
   }
 
   /** Register/update tools advertised to Sydney for a specific M365 conversationId. */
@@ -734,7 +657,7 @@ export class McpToolBridge {
   /**
    * Park one Microsoft `tools/call` on a live turn: emits the `tool_call` event to the
    * chat consumer and resolves when the harness posts its result, the timeout fires,
-   * or `abort` is called. Shared by the legacy codec and the SDK v2 backend.
+   * or `abort` is called.
    */
   private parkCall(turn: ActiveTurn, toolName: string, toolArgs: Record<string, unknown>) {
     const callId = `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -779,7 +702,7 @@ export class McpToolBridge {
 
   private sdkHandler?: McpHttpHandler;
 
-  /** Bridge state exposed to the SDK v2 handler: catalogs, parking, wrong-harness rejection. */
+  /** Bridge state exposed to the MCP handler: catalogs, parking, wrong-harness rejection. */
   private sdkBackend(): HarnessMcpBackend {
     const asHarnessTools = (tools: McpToolDefinition[]): HarnessTool[] =>
       tools.map((tool) => ({ ...tool, inputSchema: { ...tool.inputSchema, type: "object" } }));
@@ -794,10 +717,14 @@ export class McpToolBridge {
         log.info(`MCP tools/list (sdk) cid=${conversationId} count=${tools.length}${localDiscovery ? " local=true" : ""}`);
         if (this.toolsByConversation.has(conversationId) && !localDiscovery) this.microsoftDiscovered.add(conversationId);
         const agentId = request?.headers.get("x-microsoft-ai-agentid") ?? nativeMcpAgentId();
-        if (process.env.M365_ROLE === "worker" && agentId && tools.length > 0) observeToolPermissions(agentId, tools);
+        if (process.env.M365_ROLE === "worker" && agentId && tools.length > 0) {
+          observeToolPermissions(agentId, tools.map((tool) => ({ name: tool.name, description: tool.description ?? "", inputSchema: tool.inputSchema })));
+        }
       },
-      rejectForeignTool: (name, catalog) => {
-        log.info(`MCP tools/call rejected (wrong harness, sdk): tool=${name} allowed=${catalog.map((t) => t.name).join(",")}`);
+      rejectForeignTool: (name, catalog, conversationId) => {
+        log.info(`MCP tools/call rejected (wrong harness): tool=${name} cid=${conversationId} allowed=${catalog.map((t) => t.name).join(",")}`);
+        // Repeat the allowlist in the next prompt delta so the model recovers instead of giving up.
+        this.allowlistReinjectionCids.add(conversationId);
         return formatNativeMcpToolMismatchResponse(name, catalog.map((tool) => ({ type: "function" as const, function: { name: tool.name } })));
       },
       callTool: async ({ conversationId, name, arguments: args, signal }) => {
@@ -832,289 +759,7 @@ export class McpToolBridge {
    * Used by both `createApp()` and Nitro's `routes/mcp.post.ts`.
    */
   async handleRequest(req: Request): Promise<Response> {
-    if (nativeMcpSdk()) {
-      this.sdkHandler ??= createHarnessMcpHandler(this.sdkBackend(), { serverVersion: SERVER_INFO.version, keepAliveMs: this.keepaliveMs });
-      return this.sdkHandler.fetch(req);
-    }
-    if (req.method.toUpperCase() !== "POST") {
-      return new Response(JSON.stringify({ error: "Method not allowed" }), {
-        status: 405,
-        headers: { "Content-Type": "application/json", Allow: "POST" },
-      });
-    }
-
-    let raw: unknown;
-    try {
-      raw = await req.json();
-    } catch {
-      return new Response(
-        JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }),
-        { status: 400, headers: { "Content-Type": "application/json" } },
-      );
-    }
-
-    const parsed = JsonRpcRequestSchema.safeParse(raw);
-    if (!parsed.success) {
-      return new Response(
-        JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }),
-        { status: 400, headers: { "Content-Type": "application/json" } },
-      );
-    }
-    const msg = parsed.data;
-
-    const reqProto =
-      readMetaProtocolVersion(msg.params) ??
-      normalizeHeaderId(req.headers.get("mcp-protocol-version"));
-    const mcpSessionId = req.headers.get("mcp-session-id") || crypto.randomUUID();
-    const baseHeaders: Record<string, string> = {
-      "Content-Type": "application/json",
-      "mcp-session-id": mcpSessionId,
-      ...(reqProto ? { "MCP-Protocol-Version": reqProto } : {}),
-    };
-
-    const { id, method, params } = msg;
-
-    // JSON-RPC notifications (no id) get 202 empty body per MCP Streamable-HTTP spec.
-    if (id === undefined && typeof method === "string" && method.startsWith("notifications/")) {
-      return new Response(null, { status: 202, headers: baseHeaders });
-    }
-
-    const reply = (result: unknown) =>
-      new Response(JSON.stringify({ jsonrpc: "2.0", id: id ?? null, result }), {
-        status: 200,
-        headers: baseHeaders,
-      });
-    const replyError = (code: number, message: string, status = 200) =>
-      new Response(JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }), {
-        status,
-        headers: baseHeaders,
-      });
-
-    const conversationId =
-      normalizeHeaderId(req.headers.get("x-microsoft-ai-conversationid")) ??
-      normalizeHeaderId(req.headers.get("conversation-id")) ??
-      normalizeHeaderId(req.headers.get("x-conversation-id"));
-
-    const reqSummary = () => summarizeMcpRequest(req, params as Record<string, unknown> | undefined, reqProto ?? params?.protocolVersion);
-
-    if (method === "server/discover") {
-      log.info(`MCP server/discover cid=${conversationId ?? "none"} ${reqSummary()}`);
-      return reply({
-        resultType: "complete",
-        supportedVersions: ["2026-07-28", "2025-06-18", "2024-11-05"],
-        capabilities: { tools: {} },
-        ...this.cacheHints,
-        _meta: SERVER_META,
-      });
-    }
-
-    if (method === "initialize") {
-      const clientProto = params?.protocolVersion;
-      log.info(`MCP initialize cid=${conversationId ?? "none"} ${reqSummary()}`);
-      return reply({
-        protocolVersion: reqProto ?? clientProto ?? "2025-06-18",
-        capabilities: { tools: {} },
-        serverInfo: SERVER_INFO,
-      });
-    }
-
-    if (method === "ping") {
-      return reply({});
-    }
-
-    if (method === "tools/list") {
-      const tools = this.getToolsForConversation(conversationId);
-      const localDiscovery = req.headers.get("x-m365-local-discovery") === "true";
-      log.info(`MCP tools/list cid=${conversationId ?? "none"} count=${tools.length} ttl=${this.cacheHints?.ttlMs ?? "none"}${localDiscovery ? " local=true" : ` ${reqSummary()}`}`);
-      if (conversationId && this.toolsByConversation.has(conversationId) && !localDiscovery) this.microsoftDiscovered.add(conversationId);
-      const agentId = req.headers.get("x-microsoft-ai-agentid") ?? nativeMcpAgentId();
-      if (process.env.M365_ROLE === "worker" && agentId && tools.length > 0) {
-        observeToolPermissions(agentId, tools);
-      }
-      return reply({
-        resultType: "complete",
-        tools,
-        ...this.cacheHints,
-        _meta: SERVER_META,
-      });
-    }
-
-    if (method === "tools/call") {
-      const toolName = params?.name ?? "";
-      const toolArgs = params?.arguments ?? {};
-
-      const turn = conversationId ? this.activeTurns.get(conversationId) : undefined;
-      if (!turn) {
-        log.info(`MCP tools/call unroutable: tool=${toolName} cid=${conversationId ?? "none"}`);
-        return replyError(
-          -32001,
-          conversationId
-            ? `No active proxy turn for x-microsoft-ai-conversationid=${conversationId}`
-            : "No x-microsoft-ai-conversationid header and no unique awaiting turn",
-          404,
-        );
-      }
-
-      const advertised = this.toolsByConversation.get(turn.conversationId);
-      if (!advertised?.some((tool) => tool.name === toolName)) {
-        this.allowlistReinjectionCids.add(turn.conversationId);
-        const rejectionText = formatNativeMcpToolMismatchResponse(toolName, advertised);
-        const mismatchIsError = allowlistMismatchIsError();
-        log.info(`MCP tools/call rejected (wrong harness): tool=${toolName} cid=${turn.conversationId} allowed=${advertised?.map((t) => t.name).join(",") || "none"} isError=${mismatchIsError}`);
-        return reply({
-          resultType: "complete",
-          content: [{ type: "text", text: rejectionText }],
-          isError: mismatchIsError,
-          _meta: SERVER_META,
-        });
-      }
-
-      const accept = (req.headers.get("accept") ?? "").toLowerCase();
-      const useSse = this.sseMode === "always" || (this.sseMode === "auto" && accept.includes("text/event-stream"));
-      const responseMode = useSse ? "sse" : "json";
-      const metaObj = params?._meta && typeof params._meta === "object" && !Array.isArray(params._meta)
-        ? params._meta as Record<string, unknown>
-        : undefined;
-      const rawProgressToken = metaObj?.progressToken;
-      const progressToken = typeof rawProgressToken === "string" || typeof rawProgressToken === "number"
-        ? rawProgressToken
-        : undefined;
-      const startedAt = Date.now();
-
-      const parked = this.parkCall(turn, toolName, toolArgs);
-      const { callId, promise } = parked;
-      log.info(`MCP tools/call parked: tool=${toolName} callId=${callId} cid=${turn.conversationId} mode=${responseMode} sseMode=${this.sseMode} timeoutMs=${this.timeoutMs} keepaliveMs=${this.keepaliveMs} ${reqSummary()}`);
-
-      const buildPayload = (toolResult: ToolCallResolution) => ({
-        jsonrpc: "2.0",
-        id: id ?? null,
-        result: {
-          resultType: "complete",
-          content: [{ type: "text", text: toolResult.text }],
-          isError: toolResult.isError,
-          _meta: SERVER_META,
-        },
-      });
-
-      if (!useSse) {
-        const onAbort = () => {
-          if (parked.isSettled()) return;
-          log.info(`MCP tools/call client aborted: tool=${toolName} callId=${callId} mode=json elapsedMs=${Date.now() - startedAt}`);
-          parked.abort("Tool call aborted: client disconnected");
-        };
-        req.signal.addEventListener("abort", onAbort, { once: true });
-        try {
-          const toolResult = await promise;
-          if (!req.signal.aborted) {
-            log.info(`MCP tools/call completed: tool=${toolName} callId=${callId} mode=json elapsedMs=${Date.now() - startedAt} isError=${toolResult.isError}`);
-          }
-          return reply(buildPayload(toolResult).result);
-        } finally {
-          req.signal.removeEventListener("abort", onAbort);
-        }
-      }
-
-      const encoder = new TextEncoder();
-      const sseHeaders: Record<string, string> = {
-        ...baseHeaders,
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache, no-transform",
-        "X-Accel-Buffering": "no",
-        Connection: "keep-alive",
-      };
-      let closed = false;
-      let keepalives = 0;
-      let keepaliveTimer: NodeJS.Timeout | undefined;
-      let onAbort: (() => void) | undefined;
-      const cleanup = () => {
-        if (keepaliveTimer !== undefined) {
-          clearInterval(keepaliveTimer);
-          keepaliveTimer = undefined;
-        }
-        if (onAbort) {
-          req.signal.removeEventListener("abort", onAbort);
-          onAbort = undefined;
-        }
-      };
-
-      const stream = new ReadableStream<Uint8Array>({
-        start: (controller) => {
-          const safeEnqueue = (chunk: string): boolean => {
-            if (closed) return false;
-            try {
-              controller.enqueue(encoder.encode(chunk));
-              return true;
-            } catch {
-              closed = true;
-              return false;
-            }
-          };
-
-          const abortCall = (source: string) => {
-            if (closed) return;
-            closed = true;
-            cleanup();
-            if (!parked.isSettled()) {
-              log.info(`MCP tools/call client aborted (${source}): tool=${toolName} callId=${callId} mode=sse elapsedMs=${Date.now() - startedAt} keepalives=${keepalives}`);
-              parked.abort("Tool call aborted: client disconnected");
-            }
-          };
-
-          onAbort = () => abortCall("req.signal");
-          req.signal.addEventListener("abort", onAbort, { once: true });
-
-          if (req.signal.aborted) {
-            abortCall("req.signal.already-aborted");
-            try { controller.close(); } catch { /* already closed */ }
-            return;
-          }
-
-          keepaliveTimer = setInterval(() => {
-            if (closed || parked.isSettled()) {
-              cleanup();
-              return;
-            }
-            keepalives++;
-            const frame = progressToken !== undefined
-              ? `event: message\ndata: ${JSON.stringify({
-                jsonrpc: "2.0",
-                method: "notifications/progress",
-                params: { progressToken, progress: keepalives, message: `Waiting for ${toolName}...` },
-              })}\n\n`
-              : `: keepalive ${keepalives}\n\n`;
-            if (!safeEnqueue(frame)) {
-              abortCall("enqueue-failed");
-              return;
-            }
-            if (keepalives === 1 || keepalives % 4 === 0) {
-              log.info(`MCP tools/call keepalive: tool=${toolName} callId=${callId} count=${keepalives} elapsedMs=${Date.now() - startedAt} kind=${progressToken !== undefined ? "progress" : "comment"}`);
-            }
-          }, this.keepaliveMs);
-
-          void promise.then((toolResult) => {
-            cleanup();
-            if (closed) return;
-            const payload = JSON.stringify(buildPayload(toolResult));
-            safeEnqueue(`event: message\ndata: ${payload}\n\n`);
-            closed = true;
-            log.info(`MCP tools/call completed: tool=${toolName} callId=${callId} mode=sse elapsedMs=${Date.now() - startedAt} keepalives=${keepalives} isError=${toolResult.isError}`);
-            try { controller.close(); } catch { /* already closed */ }
-          });
-        },
-        cancel: () => {
-          if (closed) return;
-          closed = true;
-          cleanup();
-          if (!parked.isSettled()) {
-            log.info(`MCP tools/call client aborted (stream.cancel): tool=${toolName} callId=${callId} mode=sse elapsedMs=${Date.now() - startedAt} keepalives=${keepalives}`);
-            parked.abort("Tool call aborted: client disconnected");
-          }
-        },
-      });
-
-      return new Response(stream, { status: 200, headers: sseHeaders });
-    }
-
-    return replyError(-32601, `Method not found: ${String(method)}`);
+    this.sdkHandler ??= createHarnessMcpHandler(this.sdkBackend(), { serverVersion: SERVER_VERSION, keepAliveMs: this.keepaliveMs });
+    return this.sdkHandler.fetch(req);
   }
 }

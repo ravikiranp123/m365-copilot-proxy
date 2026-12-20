@@ -143,10 +143,16 @@ describe("createApp shared-key ingress", () => {
     }));
     expect(api.status).toBe(400);
     const response = await app.fetch(new Request("http://localhost/shared-key/mcp", {
-      method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json,text/event-stream", "mcp-protocol-version": "2026-07-28", "mcp-method": "server/discover" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { name: "Microsoft 365 Copilot", version: "1.0.0" },
+        "io.modelcontextprotocol/clientCapabilities": {},
+      } } }),
     }));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
+    expect(await response.text()).toContain("supportedVersions");
     expect((await app.fetch(new Request("http://localhost/v1/models"))).status).toBe(401);
   });
   it.each(["/mcp", "/wrong/mcp", "/shared-key%2fmcp", "/shared-key/mcp/extra"])(

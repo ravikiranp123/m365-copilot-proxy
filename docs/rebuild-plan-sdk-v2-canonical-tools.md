@@ -1,6 +1,7 @@
 # Rebuild plan: MCP layer on the official TypeScript SDK v2
 
-Status: plan, not implemented. Written 2026-12-20. Scope is the MCP wire layer only.
+Status: phases 1–3 implemented 2026-12-20; the SDK handler is the only `/mcp` path and
+the switches in §2 are deleted. Scope is the MCP wire layer only.
 Ownership/routing stays as specified in `multi-profile-reliability-plan.md`. Tool
 catalogs stay per conversation and per harness: no shared or mapped catalog.
 

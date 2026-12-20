@@ -150,6 +150,43 @@ const servedBy: number[] = [];
 const { handleChatCompletion, SessionPool, ChatCompletionRequest } = await import("./index.js");
 const { ProseSupervisor } = await import("./prose-supervisor.js");
 
+/** A Microsoft 365 Copilot-shaped `POST /mcp` (headers and `_meta` as seen in live callbacks). */
+function microsoftMcp(cid: string, method: string, params: Record<string, unknown>): Request {
+  return new Request("http://localhost/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json,text/event-stream",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": method,
+      ...(typeof params.name === "string" ? { "mcp-name": params.name } : {}),
+      "x-microsoft-ai-conversationid": cid,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": { name: "Microsoft 365 Copilot", version: "1.0.0" },
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    }),
+  });
+}
+
+/** `result` of the last JSON-RPC message in an MCP response (JSON or SSE framing). */
+async function mcpResult(response: Response): Promise<{ isError?: boolean; content: Array<{ text: string }> }> {
+  const body = await response.text();
+  const json = response.headers.get("content-type")?.includes("text/event-stream")
+    ? body.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).at(-1)
+    : body;
+  return JSON.parse(json ?? "{}").result;
+}
+
 it("opens native MCP SSE before a tool call and streams the parked turn after its result", async () => {
   vi.stubEnv("M365_NATIVE_MCP_AGENT_ID", "test-native-agent");
   const gate = Promise.withResolvers<void>();
@@ -170,10 +207,7 @@ it("opens native MCP SSE before a tool call and streams the parked turn after it
     const decoder = new TextDecoder();
     expect(decoder.decode((await reader.read()).value)).toContain('"role":"assistant"');
     const cid = `conv-${scripted.ids}`;
-    const parked = bridge.handleRequest(new Request("http://localhost/mcp", {
-      method: "POST", headers: { "x-microsoft-ai-conversationid": cid },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file" } }),
-    }));
+    const parked = bridge.handleRequest(microsoftMcp(cid, "tools/call", { name: "read_file", arguments: {} }));
     let first = "";
     for (;;) {
       const next = await reader.read();
@@ -186,7 +220,7 @@ it("opens native MCP SSE before a tool call and streams the parked turn after it
     expect(call.function.name).toBe("read_file");
 
     const resumed = await send([user, { role: "assistant", tool_calls: [call] }, { role: "tool", tool_call_id: call.id, content: "42" }]);
-    expect((await (await parked).json()).result.content[0].text).toBe("42");
+    expect((await mcpResult(await parked)).content[0].text).toBe("42");
     gate.resolve();
     const second = await resumed.text();
     expect(second).toContain('"reasoning_content":"Checking the result"');
@@ -3959,26 +3993,12 @@ describe("native MCP per-conversation tool allowlist instruction", () => {
       return stream() as unknown as CopilotStream;
     });
 
-    const mismatchRes = await bridge.handleRequest(new Request("http://localhost/mcp", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-microsoft-ai-conversationid": cid,
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "terminal", arguments: { command: "pwd" } },
-      }),
-    }));
+    const mismatchRes = await bridge.handleRequest(microsoftMcp(cid, "tools/call", { name: "terminal", arguments: { command: "pwd" } }));
     expect(mismatchRes.status).toBe(200);
-    const mismatchJson = (await mismatchRes.json()) as {
-      result: { isError: boolean; content: Array<{ text: string }> };
-    };
-    expect(mismatchJson.result.isError).toBe(true);
-    expect(mismatchJson.result.content[0].text).toContain("workspace_terminal");
-    expect(mismatchJson.result.content[0].text).toContain("workspace_read, workspace_bash, workspace_edit");
+    const mismatch = await mcpResult(mismatchRes);
+    expect(mismatch.isError).toBe(true);
+    expect(mismatch.content[0].text).toContain("workspace_terminal");
+    expect(mismatch.content[0].text).toContain("workspace_read, workspace_bash, workspace_edit");
 
     bridge.cancelTurn(cid);
     await ended.promise;

@@ -1,6 +1,9 @@
 # MCP TypeScript SDK v2 as the Copilot Harness MCP codec — evaluation notes
 
-Status: proposal, not implemented. Written 2026-12-20.
+Status: implemented 2026-12-20. `/mcp` is served only by `mcp-server/handler.ts` (SDK v2);
+the hand-rolled codec and the `M365_NATIVE_MCP_CACHE_TTL_MS`, `M365_NATIVE_MCP_SSE`,
+`M365_ALLOWLIST_*` and `M365_MCP_SDK` switches were removed. The notes below are the
+original evaluation.
 
 ## Why consider it
 
