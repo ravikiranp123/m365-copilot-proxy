@@ -8,7 +8,7 @@
 //   node scripts/da-app/streamhub-multiturn-probe.mjs --arm=<name>
 
 import crypto from "node:crypto";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -28,6 +28,10 @@ const WebSocket = wsMod.default ?? wsMod.WebSocket;
 
 const RS = "\x1E";
 const DEV_AGENT_ID = "T_07fe4f66-be92-eb58-39fe-2068c4662939.sentinelMcpDevAgent";
+// --harness: probe the live Copilot Harness agent (ato profile) instead of the retired sentinel agent.
+const HARNESS_AGENT_ID = "T_eaf7f8e8-e5a1-d046-5581-b06c4a59ff5e.copilotHarnessAgent";
+const HARNESS_P0 = "Use your tool search to discover the workspace tools, then call the workspace bash tool to run `date +%s` and print its exact output. Do not guess.";
+const HARNESS_P1 = "Call the workspace bash tool again to run `date +%s` and print its exact output. Do not reuse the previous result; if the tool is unavailable say so exactly.";
 const SENTINEL_LOG = join(process.cwd(), "scripts", "sentinel-hits.log");
 
 const VARIANTS = [
@@ -699,6 +703,22 @@ const ARMS = {
 };
 
 const args = parseArgs();
+// Ablations of s6-midgard-full (the StreamHub arm that kept tools on T1 with --harness, 2026-12-20).
+{
+  const s6 = ARMS["s6-midgard-full"];
+  const s1 = ARMS["s1-astra"];
+  ARMS["a1-s1+variants"] = { ...s1, variants: s6.variants };
+  ARMS["a2-s1+options"] = { ...s1, optionsSets: s6.optionsSets };
+  ARMS["a3-s1+variants+options"] = { ...s1, variants: s6.variants, optionsSets: s6.optionsSets };
+  ARMS["a4-s1+flags"] = { ...s1, conversationIdInQuery: false, routingKey: "oid", skillFlags: true, deepResearchType: true, messageExperienceType: "Default" };
+  // --vslice=a-b: s1 + base VARIANTS + s6's extra variants [a,b) (bisection).
+  if (args.vslice) {
+    const [a, b] = args.vslice.split("-").map(Number);
+    const extra = s6.variants.split(",").slice(VARIANTS.split(",").length);
+    ARMS[`v-${args.vslice}`] = { ...s1, variants: [VARIANTS, ...extra.slice(a, b)].join(",") };
+    console.error(`[probe] vslice extras: ${extra.slice(a, b).join(",")}`);
+  }
+}
 const armName = args.arm || "s1-astra";
 const arm = ARMS[armName];
 if (!arm) {
@@ -710,7 +730,13 @@ const token = await getToken();
 const claims = decodeJwt(token);
 const cfg = {
   ...arm,
-  agentId: args.agent || DEV_AGENT_ID,
+  // --opus48: Claude_Opus on the included scenario (= Opus 4.8). Explicit flags win.
+  tone: args.tone || (args.opus48 ? "Claude_Opus" : arm.tone),
+  scenario: args.scenario || (args.opus48 ? "OfficeWebIncludedCopilot" : arm.scenario),
+  licenseType: args.license || (args.opus48 ? "Starter" : arm.licenseType),
+  // --xvariants=a,b: append to the arm's variants (or the base VARIANTS).
+  ...(args.xvariants ? { variants: `${arm.variants || VARIANTS},${args.xvariants}` } : {}),
+  agentId: args.agent || (args.harness ? HARNESS_AGENT_ID : DEV_AGENT_ID),
   agentVersion: args.version || "1.0.0",
   teamsAppId: args.teamsAppId,
   token,
@@ -719,9 +745,21 @@ const cfg = {
   conversationId: crypto.randomUUID(),
 };
 
+// --wrongtool: each turn names one specific tool; the bridge log (tool=… cid=<probe cid>) shows which one was actually called.
+if (args.wrongtool) {
+  args.p0 ??= "Use ONLY the workspace read tool (not bash, not grep) to read /etc/hosts lines 1-3 and print them exactly.";
+  args.p1 ??= "Now use ONLY the workspace grep tool (not bash, not read) to search /etc/hosts for 'localhost' and print the matches exactly.";
+}
+// --turns=3: add a third same-conversation turn (isStart=false, subscribe like turn 1).
+if (Number(args.turns) === 3) {
+  args.p2 ??= args.harness ? "Call the workspace bash tool a third time to run `date +%s` and print its exact output. If unavailable say so exactly." : "Call the tool again and print its exact value.";
+  cfg.isStartOfSession = [...cfg.isStartOfSession.slice(0, 2), false];
+  cfg.subscribeMode = [...cfg.subscribeMode.slice(0, 2), cfg.subscribeMode[1]];
+}
 const prompts = [
-  args.p0 || "Call get_magic_sentinel tool right now and print its exact value. Do not guess.",
-  args.p1 || "Now call get_magic_sentinel tool a second time and print its exact value. Do not reuse the previous result; invoke the tool again.",
+  args.p0 || (args.harness ? HARNESS_P0 : "Call get_magic_sentinel tool right now and print its exact value. Do not guess."),
+  args.p1 || (args.harness ? HARNESS_P1 : "Now call get_magic_sentinel tool a second time and print its exact value. Do not reuse the previous result; invoke the tool again."),
+  ...(args.p2 ? [args.p2] : []),
 ];
 
 console.log(`[probe] arm=${armName} transport=${cfg.transport} tone=${cfg.tone} cid=${cfg.conversationId}`);
@@ -733,6 +771,12 @@ for (let i = 0; i < prompts.length; i++) {
     await awaitTurnBudget({ cfg: { ...budgetConfig(), enabled: true }, logged: LOG_PATH });
   }
   recordTurn();
+  // Persist the turn so the proxy's awaitTurnBudget (and later probe runs) see it:
+  // turn-budget.ts scans debug*.log under ~/.config/opencode-m365 for `[session] Chat turn`.
+  try {
+    appendFileSync(join(process.env.HOME, ".config/opencode-m365/debug-probe.log"),
+      `[${new Date().toISOString()}] [INFO] [probe] [session] Chat turn (probe arm=${armName} cid=${cfg.conversationId} turn=${i})\n`);
+  } catch {}
   const rid = crypto.randomUUID();
   const { url, headers } = buildUrlAndHeaders(cfg, i, rid);
   const sock = cfg.reuseSocket && sharedSock ? sharedSock : await openStreamHubSocket(url, headers);

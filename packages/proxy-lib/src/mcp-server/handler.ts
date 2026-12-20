@@ -23,7 +23,7 @@ export interface HarnessMcpBackend {
   /** Deliver an advertised call to the harness; resolves with its result. Must honor `signal`. */
   callTool(call: { conversationId: string; name: string; arguments: unknown; signal: AbortSignal }): Promise<HarnessToolResult>;
   /** Text for a call to a tool outside the conversation's catalog (returned with `isError: true`). */
-  rejectForeignTool(name: string, catalog: HarnessTool[], conversationId: string): string;
+  rejectForeignTool(name: string, catalog: HarnessTool[], conversationId: string): HarnessToolResult;
   /** Optional side effects of a `tools/list` (discovery bookkeeping, permission observation). */
   observeList?(conversationId: string, request: Request | undefined): void;
 }
@@ -69,7 +69,8 @@ export function createHarnessMcpHandler(backend: HarnessMcpBackend, options: Har
         return { content: [{ type: "text", text: "No active proxy turn for this conversation." }], isError: true };
       }
       if (!catalog.some((tool) => tool.name === name)) {
-        return { content: [{ type: "text", text: backend.rejectForeignTool(name, catalog, conversationId) }], isError: true };
+        const rejection = backend.rejectForeignTool(name, catalog, conversationId);
+        return { content: rejection.content, isError: rejection.isError };
       }
       const result = await backend.callTool({ conversationId, name, arguments: args ?? {}, signal: ctx.mcpReq.signal });
       return { content: result.content, isError: result.isError };

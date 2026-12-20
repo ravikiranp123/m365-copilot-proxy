@@ -199,3 +199,58 @@ To determine whether any StreamHub client wire change restores `RemoteMCPServer`
   - `s11-continue-reuse`: persistent WS + subscribe once on T0 + `conversationAction: "Continue"` on T1 — T0 PASS, T1 FAIL.
   - `s12-plugin-with-gpt`: `enablePluginsWithGpt: true, plugins: []` — T0 PASS, T1 FAIL.
 - **Why the `!managed` StreamHub workaround in `handler.ts` didn't cover `managed` threads:** `handler.ts` rotates `session.newConversation()` on `turnCount > 0` only when `!managed`, whereas multi-profile gateway workers receive `managedThread` (`managed=true`, pinned to one upstream `conversationId`) and also enforce `M365_TRANSPORT="streamhub"` in `packages/proxy/lib/managed-runtime.ts:110`. On `config/profiles.json`, `ato` explicitly sets `M365_TRANSPORT: "chathub"` + `M365_NATIVE_MCP_AGENT_ID`, while `scripts/profiles.ts:550` defaults other workers to `M365_TRANSPORT ||= "streamhub"`.
+
+
+## 2026-12-20 — Copilot-chat tool cap, FluxV4 variants, Opus 4.8 re-test
+
+**Per-turn tool-call cap (Copilot chat → McpToolBridge).** In ato `debug.log`, conversation `f8f8005f-c1c0-4814-90b0-01e40ceeabaa`, turns 0, 1 and 2 each logged exactly **20** `tools/call parked` events. The 21st call in each turn never reached the proxy, and the client reported "completed without producing a correlated result". The cut-off was the same with fast and slow calls, so it is a count cap on the M365 side, not a timeout. Calls the client rejects for malformed arguments are not counted.
+
+**Probe additions (`scripts/da-app/streamhub-multiturn-probe.mjs`):** `--harness` (Copilot Harness agent + `date +%s` prompts), `--opus48` (`Claude_Opus` + `OfficeWebIncludedCopilot`/`Starter`), `--tone/--scenario/--license`, `--xvariants=a,b`, `--vslice=a-b` (s1 + slice of s6's extra variants), ablation arms `a1-s1+variants`, `a2-s1+options`, `a3-s1+variants+options`, `a4-s1+flags`, and `--wrongtool` (name-one-tool prompts). The signal is `mcp-http-tool-executor` in a turn's `contentOrigins`.
+
+**Gpt_63_Astra_Reasoning (included scenario), StreamHub T1:** s6-midgard-full kept tools 4/4 and s1-astra 0/4. Ablations: the variants list alone was enough, while optionsSets and the routing/skill flags were not. Single variants that each kept tools: `feature.enableFluxV4`, `feature.enableFluxV4Auto`, `feature.fluxv3orleans` (1 run each). `session.ts` now appends `M365_STREAMHUB_EXTRA_VARIANTS` (default `feature.enableFluxV4`) via `streamHubVariants()`.
+
+**Claude_Opus included (self-identified as Opus 4.8):** StreamHub T1 lost tools in base 0/3, FluxV4 0/3 and all-three 0/3 runs; Chathub kept them 2/2. **FluxV4 does not fix Opus 4.8.** Wrong-tool test: on StreamHub T1, Opus **claimed** it had used grep and reported "no content/no matches" with no tool executed, in 6/6 runs across base, FluxV4 and all-three. On Chathub, real calls were made and the failure was reported honestly (2/2). Opus stays on Chathub.
+
+**Opus 4.8 included, StreamHub ablation/bisection (T0/T1 tool executed, 1 run each unless repeated):**
+
+| Arm | Variant | T0/T1 |
+|---|---|---|
+| s6-full |  | [True, False] |
+| s6-full |  | [True, False] |
+| a1-s1+variants |  | [True, False] |
+| a2-s1+options |  | [True, False] |
+| a3-s1+variants+options |  | [True, False] |
+| a4-s1+flags |  | [True, False] |
+| v-0-1 | streamhub11 | [True, False] |
+| v-1-2 | feature.enablestreamhubstop | [True, False] |
+| v-2-3 | feature.TextBasedSubscription | [True, False] |
+| v-3-4 | feature.UseChatStream | [True, False] |
+| v-4-5 | feature.enablesubscribe | [True, False] |
+| v-5-6 | feature.ForcePubSubStream | [True, False] |
+| v-6-7 | feature.EnablePubSub | [True, False] |
+| v-7-8 | feature.EnableAuthErrorMessage | [True, False] |
+| v-8-9 | feature.EnableCIQDesktopDisplay | [True, False] |
+| v-9-10 | feature.enableescapehatchfluxv4 | [True, False] |
+| v-10-11 | feature.EnableFluxV4CopilotActivityNotifications | [True, False] |
+| v-11-12 | feature.EnableTurnStateResolver | [True, False] |
+| v-12-13 | feature.IsStoringUserMessageAtTurnBeginEnabled | [True, False] |
+| v-13-14 | feature.IsReconnectReplayEnabled | [True, False] |
+| v-14-15 | feature.enableFluxV4Auto | [True, False] |
+| v-15-16 | feature.enableFluxV4DeepWork | [True, False] |
+| v-16-17 | feature.includeExternal | [True, False] |
+| v-17-18 | feature.EnableCotReasoningIdRehydrationKey | [True, False] |
+| v-18-19 | feature.enableFluxV4 | [True, False] |
+| v-19-20 | feature.fluxv3orleans | [True, False] |
+| v-20-21 | feature.EnableHelixForWork | [True, False] |
+| v-21-22 | feature.forcepubsubrelaxed | [True, False] |
+
+
+**Astra conditions (clarification).** Every Astra result above used the tone `Gpt_63_Astra_Reasoning` with `OfficeWebIncludedCopilot`/`Starter`, `temporaryChat=true`, and the Copilot Harness agent. StreamHub arms were sent over StreamHub and `chathub-ctrl` over Chathub. Re-check: included + FluxV4 kept tools on T1 2/2 runs, included base 0/1. On the included scenario the model does not disclose its identity on either transport, so the backing model is unknown and may be a GPT-5-family fallback. On `OfficeWebPaidCopilot`/`Premium`, Astra returns "This model requires AI credits" (ato has `allowCredits: false`), so paid Astra cannot be tested on this account. The FluxV4 effect is therefore shown only for included-scenario Astra, not for Opus 4.8 (0/28 arms).
+
+
+**Turn budget (F58 bucket: ~100 turns, refill ~1.6/min, ~1 h hold).** Every probe run is a fresh conversation with 2 M365 turns. Today's StreamHub/Chathub probes sent 216 turns over 108 fresh conversations, mostly between 16:00 and 17:40Z (76/62/53/31 turns per 30 min). The probe called `awaitTurnBudget` but never logged a `[session] Chat turn` line, so its turns were invisible to the proxy and to later probe runs. Logs alone put the bucket at ~100. Replaying logs plus probes puts the low point at ~36 (17:40Z), above the 20-turn reserve, and no `PerUserThrottled` occurred. Fix: the probe now appends `Chat turn` lines to `~/.config/opencode-m365/debug-probe.log`, which `turn-budget.ts` scans, and today's 216 probe turns were backfilled.
+
+**Implication for the turn-1 workarounds.** Under F58 the bucket charges per turn, mid-thread or fresh, so rotating to a new conversation per user turn (Option B) costs the same 1 turn as continuing. Tool calls inside a turn are MCP callbacks, not M365 turns, so the 20-call cap per Copilot turn does not draw on the bucket. The open risk is the separate fresh-thread signal (F13/F40: ~190 fresh threads in a day once coincided with `PerUserThrottled`). Option B adds one fresh thread per user turn, so a long session approaches that, while the per-turn cost is unchanged. Refresh arms on Opus 4.8 (partial before the kernel died): s1 and s2-start-true (isStartOfSession=true on T1) still lost tools on T1. `throttling` reported only the per-conversation 600-message cap, with no `metering` on the included scenario.
+
+
+**Measured, not estimated (2026-12-20, `scripts/throttle-streamhub.mjs`, testuser10006).** Setup: StreamHub, `Claude_Opus` on `OfficeWebIncludedCopilot`/`Starter` (Opus 4.8), agent-less, a fresh conversation per turn, sequential with no client gating, ~5.6 s per turn (~10.6 turns/min). Result: **118 OK turns, then `PerUserThrottled`** on #119 at 18:54:56Z, 11.1 min after the first turn at 18:43:52Z. The F58 model (C=100, r=1.6/min) predicts depletion at 100/(10.6-1.6) ~ 11.1 min, i.e. ~118 turns; it matched to within one turn. Solving 118 = C + 1.6 x 11.07 gives C ~ 100. The probe records the recovery time (one turn every 3 min, up to 120 min) in `2026-12-20T18-43-52-610Z.jsonl`. The raw data is in that file; the turns are also logged as `Chat turn` lines in testuser10006/debug.log. Caveat: one run, one rate, so C and r can't be separated, but the onset is consistent with the F58 fit.

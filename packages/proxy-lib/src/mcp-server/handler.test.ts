@@ -44,7 +44,7 @@ function backend(overrides: Partial<HarnessMcpBackend> = {}): HarnessMcpBackend 
       const path = args && typeof args === "object" && "path" in args ? String(args.path) : "?";
       return { content: [{ type: "text", text: `read ${path}` }] };
     },
-    rejectForeignTool: (name) => `Tool workspace_${name} does not belong to this conversation's harness.`,
+    rejectForeignTool: (name) => ({ content: [{ type: "text", text: `Tool workspace_${name} does not belong to this conversation's harness.` }], isError: true }),
     ...overrides,
   };
 }

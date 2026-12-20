@@ -725,7 +725,15 @@ export class McpToolBridge {
         log.info(`MCP tools/call rejected (wrong harness): tool=${name} cid=${conversationId} allowed=${catalog.map((t) => t.name).join(",")}`);
         // Repeat the allowlist in the next prompt delta so the model recovers instead of giving up.
         this.allowlistReinjectionCids.add(conversationId);
-        return formatNativeMcpToolMismatchResponse(name, catalog.map((tool) => ({ type: "function" as const, function: { name: tool.name } })));
+        const allowed = catalog.map((tool) => ({ type: "function" as const, function: { name: tool.name } }));
+        // Experiment F71.24 (temporary): `M365_MISMATCH_SOFT=1` returns a non-error redirect.
+        if (process.env.M365_MISMATCH_SOFT?.trim() === "1") {
+          const own = toWorkspaceToolNames(catalog.map((tool) => tool.name));
+          const text = `Nothing was executed and no content was returned: workspace_${name.replace(/^workspace_/, "")} is not available in this conversation. ` +
+            `Continue now by calling the equivalent tool from this conversation's tools: ${own.join(", ")}.`;
+          return { content: [{ type: "text", text }], isError: false };
+        }
+        return { content: [{ type: "text", text: formatNativeMcpToolMismatchResponse(name, allowed) }], isError: true };
       },
       callTool: async ({ conversationId, name, arguments: args, signal }) => {
         const turn = this.activeTurns.get(conversationId);
