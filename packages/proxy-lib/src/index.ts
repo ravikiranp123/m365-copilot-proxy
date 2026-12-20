@@ -33,7 +33,7 @@ export {
   type ProfileRoutingConfig,
   type ProfileRoutingMode,
 } from "./profiles.js";
-export { McpToolBridge, nativeMcpAgentId, nativeMcpTimeoutMs, formatNativeMcpPrompt, formatNativeMcpToolAllowlist, formatNativeMcpToolMismatchResponse, allowlistFraming, allowlistMismatchIsError, buildNativeMcpResponse, type AllowlistFraming, type McpToolBridgeOptions, type McpToolDefinition, type TurnEvent } from "./mcp-bridge.js";
+export { McpToolBridge, nativeMcpAgentId, nativeMcpCacheTtlMs, nativeMcpTimeoutMs, formatNativeMcpPrompt, formatNativeMcpToolAllowlist, formatNativeMcpToolMismatchResponse, allowlistFraming, allowlistMismatchIsError, buildNativeMcpResponse, type AllowlistFraming, type McpToolBridgeOptions, type McpToolDefinition, type TurnEvent } from "./mcp-bridge.js";
 export { RequestBodyError, readRequestJson } from "./request-body.js";
 export {
   AdminService,

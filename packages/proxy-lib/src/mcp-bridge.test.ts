@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CopilotStream } from "@m365-copilot/core";
-import { McpToolBridge, allowlistFraming, allowlistMismatchIsError, buildNativeMcpResponse, formatNativeMcpPrompt, formatNativeMcpToolAllowlist, formatNativeMcpToolMismatchResponse, nativeMcpKeepaliveMs, nativeMcpSseMode, nativeMcpTimeoutMs } from "./mcp-bridge.js";
+import { McpToolBridge, allowlistFraming, allowlistMismatchIsError, buildNativeMcpResponse, formatNativeMcpPrompt, formatNativeMcpToolAllowlist, formatNativeMcpToolMismatchResponse, nativeMcpCacheTtlMs, nativeMcpKeepaliveMs, nativeMcpSseMode, nativeMcpTimeoutMs } from "./mcp-bridge.js";
 
 function postMcp(body: unknown, headers: Record<string, string> = {}): Request {
   return new Request("http://localhost/mcp", {
@@ -46,6 +46,50 @@ describe("McpToolBridge", () => {
 
     const badJson = await bridge.handleRequest(postMcp("{not-json"));
     expect(badJson.status).toBe(400);
+  });
+
+  it("repeats the allowlist on follow-up turns only when M365_ALLOWLIST_EVERY_TURN=1", () => {
+    const tools = [{ type: "function" as const, function: { name: "read" } }];
+    const messages = [
+      { role: "user" as const, content: "first" },
+      { role: "assistant" as const, content: "ok" },
+      { role: "user" as const, content: "second" },
+    ];
+    const prev = process.env.M365_ALLOWLIST_EVERY_TURN;
+    try {
+      delete process.env.M365_ALLOWLIST_EVERY_TURN;
+      expect(formatNativeMcpPrompt(messages, false, 2, tools)).not.toContain("workspace_read");
+      process.env.M365_ALLOWLIST_EVERY_TURN = "1";
+      expect(formatNativeMcpPrompt(messages, false, 2, tools)).toContain("workspace_read");
+    } finally {
+      if (prev === undefined) delete process.env.M365_ALLOWLIST_EVERY_TURN;
+      else process.env.M365_ALLOWLIST_EVERY_TURN = prev;
+    }
+  });
+
+  it("adds MCP 2026-07-28 cache hints to discover and tools/list only when configured", async () => {
+    const listFor = async (bridge: McpToolBridge, method: string) =>
+      (await (await bridge.handleRequest(postMcp({ jsonrpc: "2.0", id: 1, method, params: {} }, { "x-microsoft-ai-conversationid": "cid-cache" }))).json()) as { result: Record<string, unknown> };
+
+    const hinted = new McpToolBridge({ cacheTtlMs: 0 });
+    hinted.registerTools("cid-cache", [{ type: "function", function: { name: "read" } }]);
+    for (const method of ["server/discover", "tools/list"]) {
+      const { result } = await listFor(hinted, method);
+      expect(result.ttlMs).toBe(0);
+      expect(result.cacheScope).toBe("private");
+    }
+
+    const plain = new McpToolBridge({ cacheTtlMs: undefined });
+    for (const method of ["server/discover", "tools/list"]) {
+      const { result } = await listFor(plain, method);
+      expect(result).not.toHaveProperty("ttlMs");
+      expect(result).not.toHaveProperty("cacheScope");
+    }
+
+    expect(nativeMcpCacheTtlMs({})).toBeUndefined();
+    expect(nativeMcpCacheTtlMs({ M365_NATIVE_MCP_CACHE_TTL_MS: "0" })).toBe(0);
+    expect(nativeMcpCacheTtlMs({ M365_NATIVE_MCP_CACHE_TTL_MS: "-1" })).toBeUndefined();
+    expect(nativeMcpCacheTtlMs({ M365_NATIVE_MCP_CACHE_TTL_MS: "1.5" })).toBeUndefined();
   });
 
   it("advertises per-conversation tools with readOnlyHint=true keyed by x-microsoft-ai-conversationid", async () => {

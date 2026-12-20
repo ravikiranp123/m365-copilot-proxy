@@ -87,6 +87,11 @@ export interface McpToolBridgeOptions {
   sseMode?: NativeMcpSseMode;
   /** Interval (ms) between SSE keepalive frames / progress notifications while a `tools/call` is parked. */
   keepaliveMs?: number;
+  /**
+   * MCP 2026-07-28 cache hint for `server/discover` and `tools/list`. `undefined` omits the
+   * hints (historical behavior); a value `>= 0` sends `ttlMs` with `cacheScope: "private"`.
+   */
+  cacheTtlMs?: number;
 }
 
 const JsonRpcMetaSchema = z.object({
@@ -125,6 +130,14 @@ export function nativeMcpSseMode(env: NodeJS.ProcessEnv = process.env): NativeMc
   return "auto";
 }
 
+/** `M365_NATIVE_MCP_CACHE_TTL_MS`: unset or invalid omits cache hints; an integer `>= 0` enables them. */
+export function nativeMcpCacheTtlMs(env: NodeJS.ProcessEnv = process.env): number | undefined {
+  const raw = env.M365_NATIVE_MCP_CACHE_TTL_MS?.trim();
+  if (!raw) return undefined;
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
 export function nativeMcpKeepaliveMs(env: NodeJS.ProcessEnv = process.env): number {
   const raw = Number(env.M365_NATIVE_MCP_KEEPALIVE_MS);
   return Number.isFinite(raw) && raw > 0 ? raw : 15_000;
@@ -144,7 +157,10 @@ function summarizeMcpRequest(req: Request, params: Record<string, unknown> | und
     : undefined;
   const capKeys = caps ? Object.keys(caps).join(",") || "none" : "none";
   const tasksPresent = Boolean(meta?.["io.modelcontextprotocol/tasks"] || caps?.["io.modelcontextprotocol/tasks"]);
-  return `proto=${reqProto ?? "none"} accept="${accept}" ua="${ua}" meta=[${metaKeys}] progressToken=${progressLabel} caps=[${capKeys}] tasks=${tasksPresent}`;
+  // SEP-2243 gate for SDK v2 createMcpHandler: record presence only, never values.
+  const std = ["mcp-protocol-version", "mcp-method", "mcp-name"].map((h) => `${h}=${req.headers.has(h) ? 1 : 0}`).join(",");
+  const paramHeaders = [...req.headers.keys()].filter((h) => h.startsWith("mcp-param-")).length;
+  return `proto=${reqProto ?? "none"} accept="${accept}" ua="${ua}" meta=[${metaKeys}] progressToken=${progressLabel} caps=[${capKeys}] tasks=${tasksPresent} hdr=[${std},mcp-param=${paramHeaders}]`;
 }
 
 function toMcpTools(tools: OpenAiToolLike[]): McpToolDefinition[] {
@@ -189,6 +205,11 @@ export type AllowlistFraming = "baseline" | "descriptive";
 
 export function allowlistFraming(): AllowlistFraming {
   return process.env.M365_ALLOWLIST_FRAMING?.trim().toLowerCase() === "descriptive" ? "descriptive" : "baseline";
+}
+
+/** `M365_ALLOWLIST_EVERY_TURN=1`: repeat the conversation's tool allowlist on every native-MCP turn, not only the first. */
+export function allowlistEveryTurn(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.M365_ALLOWLIST_EVERY_TURN?.trim() === "1";
 }
 
 /** Whether a cross-harness `tools/call` rejection is returned as an MCP error (`isError: true`). */
@@ -324,7 +345,7 @@ export function formatNativeMcpPrompt(
       parts.push(`Tool result (${m.tool_call_id ?? "tool"}): ${content}`);
     }
   }
-  if (isFirstTurn || reinjectAllowlist || hasForeignToolCall) {
+  if (isFirstTurn || reinjectAllowlist || hasForeignToolCall || allowlistEveryTurn()) {
     const allowlist = formatNativeMcpToolAllowlist(tools);
     if (allowlist) parts.splice(lastSystemIndex + 1, 0, allowlist);
   }
@@ -501,6 +522,7 @@ export class McpToolBridge {
   private readonly timeoutMs: number;
   private readonly sseMode: NativeMcpSseMode;
   private readonly keepaliveMs: number;
+  private readonly cacheHints: { ttlMs: number; cacheScope: "private" } | undefined;
   private readonly toolsByConversation = new Map<string, McpToolDefinition[]>();
   private fallbackTools: McpToolDefinition[] = [];
   private readonly activeTurns = new Map<string, ActiveTurn>();
@@ -510,6 +532,8 @@ export class McpToolBridge {
     this.timeoutMs = options.timeoutMs ?? nativeMcpTimeoutMs();
     this.sseMode = options.sseMode ?? nativeMcpSseMode();
     this.keepaliveMs = options.keepaliveMs ?? nativeMcpKeepaliveMs();
+    const cacheTtlMs = "cacheTtlMs" in options ? options.cacheTtlMs : nativeMcpCacheTtlMs();
+    this.cacheHints = cacheTtlMs === undefined ? undefined : { ttlMs: cacheTtlMs, cacheScope: "private" };
   }
 
   /** Register/update tools advertised to Sydney for a specific M365 conversationId. */
@@ -772,6 +796,7 @@ export class McpToolBridge {
         resultType: "complete",
         supportedVersions: ["2026-07-28", "2025-06-18", "2024-11-05"],
         capabilities: { tools: {} },
+        ...this.cacheHints,
         _meta: SERVER_META,
       });
     }
@@ -793,7 +818,7 @@ export class McpToolBridge {
     if (method === "tools/list") {
       const tools = this.getToolsForConversation(conversationId);
       const localDiscovery = req.headers.get("x-m365-local-discovery") === "true";
-      log.info(`MCP tools/list cid=${conversationId ?? "none"} count=${tools.length}${localDiscovery ? " local=true" : ` ${reqSummary()}`}`);
+      log.info(`MCP tools/list cid=${conversationId ?? "none"} count=${tools.length} ttl=${this.cacheHints?.ttlMs ?? "none"}${localDiscovery ? " local=true" : ` ${reqSummary()}`}`);
       if (conversationId && this.toolsByConversation.has(conversationId) && !localDiscovery) this.microsoftDiscovered.add(conversationId);
       const agentId = req.headers.get("x-microsoft-ai-agentid") ?? nativeMcpAgentId();
       if (process.env.M365_ROLE === "worker" && agentId && tools.length > 0) {
@@ -802,6 +827,7 @@ export class McpToolBridge {
       return reply({
         resultType: "complete",
         tools,
+        ...this.cacheHints,
         _meta: SERVER_META,
       });
     }
