@@ -59,7 +59,7 @@ const wamAuth = createWamAuth({
   accountFile: join(CONFIG_DIR, "wam-account.json"),
 });
 
-function useWam(): boolean {
+export function useWam(): boolean {
   return process.env.M365_AUTH_MODE === "wam";
 }
 
@@ -152,7 +152,7 @@ const LOGIN_DEBUG_DIR = join(CONFIG_DIR, "login-debug");
 // AND present as a *returning familiar device* — which is exactly what Entra ID's risk
 // engine scores as low-risk. A fresh ephemeral context (the old behaviour) looked like a
 // brand-new unfamiliar device on every single login. Override with M365_BROWSER_PROFILE.
-const BROWSER_PROFILE_DIR = resolveFile("M365_BROWSER_PROFILE", "browser-profile");
+export const BROWSER_PROFILE_DIR = resolveFile("M365_BROWSER_PROFILE", "browser-profile");
 
 // A coherent, non-headless-looking UA that MATCHES the platform we actually run on
 // (Linux). The default headless Chromium advertises `HeadlessChrome/<v>` in both
@@ -168,7 +168,7 @@ const LOGIN_USER_AGENT =
   process.env.M365_LOGIN_UA ??
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
 
-interface Credentials {
+export interface Credentials {
   email: string;
   password: string;
   mfaSecret: string;
@@ -233,7 +233,7 @@ function warnIfClientCertificateUnused(): void {
  * through a local proxy that makes each TLS connection itself and presents the
  * certificate when one of `CLIENT_CERT_ORIGINS` asks for it.
  */
-async function launchLoginContext(chromium: any, headless: boolean): Promise<any> {
+export async function launchLoginContext(chromium: any, headless: boolean): Promise<any> {
   const clientCertificates = loginClientCertificates();
   if (clientCertificates) {
     log.info(`Client certificate: offered to ${clientCertificates.map((c) => c.origin).join(", ")}`);
@@ -340,7 +340,7 @@ async function clickTextIfVisibleSoon(page: any, text: string, timeout: number):
  * With one present AAD shows its credential picker, where "Use my password"
  * leads back to the password + TOTP route.
  */
-async function addEmptyAuthenticator(context: any, page: any): Promise<void> {
+export async function addEmptyAuthenticator(context: any, page: any): Promise<void> {
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable");
   await cdp.send("WebAuthn.addVirtualAuthenticator", {
@@ -394,7 +394,7 @@ async function clickAccountTileIfPresent(page: any, email: string): Promise<bool
  * redirects straight through with the auth code. We only fill a step when its field
  * actually shows, so both the cold (fresh-profile) and warm (SSO) paths work.
  */
-async function driveAzureLogin(page: any, creds: Credentials): Promise<void> {
+export async function driveAzureLogin(page: any, creds: Credentials): Promise<void> {
   const { TOTP } = await import("otpauth");
 
   await capture(page, "step0-landing");
@@ -457,7 +457,7 @@ async function driveAzureLogin(page: any, creds: Credentials): Promise<void> {
   }
 }
 
-function useSeleniumBrowser(): boolean {
+export function useSeleniumBrowser(): boolean {
   return (process.env.M365_BROWSER_PROVIDER ?? "playwright").toLowerCase() === "selenium";
 }
 

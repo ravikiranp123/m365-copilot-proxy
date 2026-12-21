@@ -3,12 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const getToken = vi.hoisted(() => vi.fn<() => Promise<string>>());
 const enabledBackends = vi.hoisted(() => vi.fn(() => ["chat"]));
 const trackRuntimeConversations = vi.hoisted(() => vi.fn(async () => 0));
+const validateNativeModels = vi.hoisted(() => vi.fn(() => {}));
+const isNativeMcpEnabled = vi.hoisted(() => vi.fn(() => false));
 
 vi.mock("@m365-copilot/core", () => ({
   getToken,
   enabledBackends,
   trackRuntimeConversations,
+  validateNativeModels,
 }));
+vi.mock("@m365-copilot/proxy-lib", () => ({ isNativeMcpEnabled }));
 
 describe("proxy startup auth plugin", () => {
   beforeEach(() => {

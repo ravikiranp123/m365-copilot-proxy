@@ -47,6 +47,7 @@ const fake = vi.hoisted(() => {
 vi.mock("ws", () => ({ default: fake.FakeWs }));
 
 import { CopilotSession } from "./session.js";
+import { resetNativeModelsCache } from "./native-models.js";
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const TOKEN = `${b64({ alg: "none" })}.${b64({ aud: "https://substrate.office.com/sydney", iss: "test", oid: "oid-1", tid: "tid-1", exp: 9999999999 })}.sig`;
@@ -446,5 +447,65 @@ describe("thinking levels (§73)", () => {
   it("sends none without an effort, or for a tone without levels", async () => {
     expect(await request("gpt-6.3-astra")).not.toHaveProperty("thinkingLevel");
     expect(await request("gpt-6.2-astra", "max")).not.toHaveProperty("thinkingLevel");
+  });
+});
+
+describe("native MCP StreamHub variants (F71.24/F71.25)", () => {
+  // Native transport comes from M365_TRANSPORT; the shipped config's `streamhub`
+  // overlay supplies the per-model variants, so no test config file is needed.
+  beforeAll(() => {
+    process.env.M365_TRANSPORT = "streamhub";
+    resetNativeModelsCache();
+  });
+  afterAll(() => {
+    delete process.env.M365_TRANSPORT;
+    resetNativeModelsCache();
+  });
+  afterEach(() => { fake.state.sockets.length = 0; });
+
+  async function nativeTurn(session: CopilotSession, model: string) {
+    fake.state.script = [restate("m1"), part({ w: "ok" }), end];
+    const stream = await session.chat(TOKEN, "hi", model);
+    for await (const _ of stream) { /* drain */ }
+    const ws = fake.state.sockets[fake.state.sockets.length - 1];
+    const req = ws.sent.find((f: any) => f.item?.type === "chat_request").item.chatStreamRequest;
+    return { variants: new URL(ws.url).searchParams.get("variants") ?? "", req };
+  }
+
+  it("appends the model variant and keeps the agent on StreamHub with nativeMcp", async () => {
+    const { variants, req } = await nativeTurn(new CopilotSession({ agentId: "T_x.agent", nativeMcp: true }), "gpt-6.1-sol");
+    expect(variants.split(",")).toContain("feature.enableFluxV4");
+    expect(req.threadLevelGptId).toEqual({ id: "T_x.agent", source: "MOS3" });
+  });
+
+  it("adds no model variant and drops the agent without nativeMcp", async () => {
+    const { variants, req } = await nativeTurn(new CopilotSession({ agentId: "T_x.agent" }), "gpt-6.1-sol");
+    expect(variants.split(",")).not.toContain("feature.enableFluxV4");
+    expect(req.threadLevelGptId).toEqual({});
+  });
+
+  it("appends no variant for a model without a row, even with nativeMcp", async () => {
+    const { variants } = await nativeTurn(new CopilotSession({ agentId: "T_x.agent", nativeMcp: true }), "claude-opus-4.8");
+    expect(variants).not.toContain("feature.enableFluxV4");
+  });
+
+  it("declares the plugin-trigger message types so M365 initiates MCP discovery (H-NATIVE-6)", async () => {
+    const { req } = await nativeTurn(new CopilotSession({ agentId: "T_x.agent", nativeMcp: true }), "claude-opus-4.8");
+    // Declare-to-receive: without TriggerPlugin/HintInvocation the server never
+    // sends the plugin-trigger frames, so server/discover → tools/list never fires.
+    expect(req.allowedMessageTypes).toContain("TriggerPlugin");
+    expect(req.allowedMessageTypes).toContain("HintInvocation");
+    expect(req.allowedMessageTypes).toContain("TriggerConfirmation");
+  });
+
+  it("does not declare the trigger types on a plain agent-less StreamHub turn", async () => {
+    const { req } = await nativeTurn(new CopilotSession(), "gpt-6.1-sol");
+    expect(req.allowedMessageTypes).not.toContain("TriggerPlugin");
+  });
+
+  it("omits plugins and the deep-research override on the native gpts entry", async () => {
+    const { req } = await nativeTurn(new CopilotSession({ agentId: "T_x.agent", nativeMcp: true }), "claude-opus-4.8");
+    expect(req).not.toHaveProperty("plugins");
+    expect(req.gpts).toEqual([{ id: "T_x.agent", source: "MOS3", version: "1.0.0", clientOverrides: { capabilities: [] } }]);
   });
 });

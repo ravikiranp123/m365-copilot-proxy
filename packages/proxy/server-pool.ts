@@ -1,4 +1,4 @@
-import { SessionPool } from "@m365-copilot/proxy-lib";
+import { createNativeMcpHandler, SessionPool } from "@m365-copilot/proxy-lib";
 
 /**
  * Process-wide session pool shared by every request.
@@ -8,3 +8,10 @@ import { SessionPool } from "@m365-copilot/proxy-lib";
  * (it created one pool per app instance).
  */
 export const pool = new SessionPool();
+
+/**
+ * The MCP callback handler for Microsoft's `/mcp` and `/<key>/mcp` posts, sharing
+ * the pool's bridge. Null when the native path is off (M365_NATIVE_MCP_AGENT_ID
+ * unset), in which case the routes answer 404.
+ */
+export const mcpHandler = pool.mcpBridge ? createNativeMcpHandler(pool.mcpBridge) : null;

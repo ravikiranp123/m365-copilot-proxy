@@ -12,6 +12,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { checkMcpAccessForPath } from "./mcp-access.js";
 
 let fileKey: { path: string; key: string | undefined } | null = null;
 
@@ -71,7 +72,8 @@ export type AccessDecision =
   | { kind: "allow" }
   | { kind: "deny"; status: 401 | 403; message: string };
 
-function sameKey(given: string, expected: string): boolean {
+/** Constant-time compare of a given key against the expected one. */
+export function sameKey(given: string, expected: string): boolean {
   const a = Buffer.from(given);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
@@ -89,6 +91,8 @@ export function checkAccess(
       message: `Origin ${req.origin} is not allowed. Set M365_CORS_ORIGIN to allow browser clients.`,
     };
   }
+  const mcp = checkMcpAccessForPath(req.pathname, proxyKey);
+  if (mcp) return mcp;
   if (!proxyKey || req.method === "OPTIONS" || req.pathname === "/health") return { kind: "allow" };
   const bearer = /^Bearer\s+(.+)$/i.exec(req.authorization ?? "")?.[1]?.trim();
   const given = bearer ?? req.apiKey?.trim();

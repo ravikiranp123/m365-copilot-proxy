@@ -1,5 +1,12 @@
 import WebSocket from "ws";
 import { envFlag } from "./env-flags.js";
+import {
+  declaresTriggerTypes,
+  nativeTurnRouting,
+  streamHubGpts,
+  streamHubPlugins,
+  streamHubThreadLevelGptId,
+} from "./native-request.js";
 import type { ImageAnnotation } from "./image-input.js";
 import type { FileAnnotation } from "./file-upload.js";
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -18,7 +25,6 @@ import {
 import {
   decodeJwt,
   getToneForModel,
-  getTurnRouting,
   thinkingLevelFor,
   toneUsesWebSearch,
   workIqEnabled,
@@ -475,6 +481,12 @@ export interface CopilotSessionOptions {
   temporaryChat?: boolean;
   /** Enable native custom-action support (H-NATIVE-6/7). Off = unchanged behaviour. */
   nativeActions?: NativeActionConfig;
+  /**
+   * Native MCP tool-calling mode: the declarative agent rides on StreamHub (not
+   * dropped) and the turn carries the model's per-model StreamHub variants. Off =
+   * unchanged behaviour.
+   */
+  nativeMcp?: boolean;
 }
 
 /**
@@ -541,6 +553,10 @@ export function buildStreamHubParams(o: {
   temporaryChat: boolean;
   scenario: string;
   licenseType: string;
+  /** Per-model native-MCP variants appended to the base StreamHub set. */
+  extraVariants?: string[];
+  /** The declarative agent id for the native-MCP path; routes the turn as an agent. */
+  mcpAgentId?: string;
 }): URLSearchParams {
   const params = new URLSearchParams({
     chatsessionid: o.requestId,
@@ -550,13 +566,20 @@ export function buildStreamHubParams(o: {
   });
   if (o.temporaryChat) params.set("disableMemory", "1");
   params.set("access_token", o.token);
-  params.set("variants", STREAMHUB_VARIANTS);
+  params.set("variants", o.extraVariants?.length ? `${STREAMHUB_VARIANTS},${o.extraVariants.join(",")}` : STREAMHUB_VARIANTS);
   params.set("source", "officeweb");
   params.set("product", "Office");
   params.set("agentHost", "Bizchat.FullScreen");
   params.set("licenseType", o.licenseType);
   params.set("isEdu", "false");
-  params.set("agent", "work");
+  // Native MCP rides as a declarative agent (web-GUI `agent=Agent` + `gptId`);
+  // every other turn stays on the plain `work` route, byte-for-byte as before.
+  if (o.mcpAgentId) {
+    params.set("agent", "Agent");
+    params.set("gptId", `${o.mcpAgentId}@MOS3`);
+  } else {
+    params.set("agent", "work");
+  }
   params.set("scenario", o.scenario);
   return params;
 }
@@ -583,6 +606,7 @@ export class CopilotSession {
   private _turnCount = 0;
   private agentId?: string;
   private nativeActions?: NativeActionConfig;
+  private nativeMcp: boolean;
   private temporaryChat: boolean;
 
   constructor(options?: CopilotSessionOptions) {
@@ -590,6 +614,7 @@ export class CopilotSession {
     this.conversationId = options?.conversationId ?? crypto.randomUUID();
     this.agentId = options?.agentId;
     this.nativeActions = options?.nativeActions;
+    this.nativeMcp = options?.nativeMcp ?? false;
     this.temporaryChat = options?.temporaryChat ?? true;
     log.info(`New session: sid=${this.sessionId}, cid=${this.conversationId}, agent=${this.agentId ?? "none"}, nativeActions=${!!this.nativeActions}, temporaryChat=${this.temporaryChat}`);
   }
@@ -626,10 +651,11 @@ export class CopilotSession {
     // See getScenarioForModel / docs §5.
     const tone = getToneForModel(model);
     const thinkingLevel = thinkingLevelFor(tone, opts?.reasoningEffort);
-    const { transport, scenario, licenseType } = getTurnRouting(model);
+    // Native MCP shapes routing and the StreamHub request (native-request.ts);
+    // agent-less turns are unchanged.
+    const { nativeMcpAgent, transport, scenario, licenseType, extraVariants } = nativeTurnRouting(model, this.agentId, this.nativeMcp);
     const streamHub = transport === "streamhub";
     log.info(`Routing: tone=${tone}${thinkingLevel ? `, thinkingLevel=${thinkingLevel}` : ""}, scenario=${scenario}, licenseType=${licenseType}, transport=${transport}`);
-
     const params = streamHub
       ? buildStreamHubParams({
           requestId,
@@ -639,6 +665,8 @@ export class CopilotSession {
           temporaryChat: this.temporaryChat,
           scenario,
           licenseType,
+          extraVariants,
+          mcpAgentId: nativeMcpAgent ? this.agentId : undefined,
         })
       : new URLSearchParams({
           chatsessionid: requestId,
@@ -660,11 +688,13 @@ export class CopilotSession {
     const wsUrl = streamHub
       ? buildStreamHubUrl(claims.oid, claims.tid, params)
       : buildCopilotWebSocketUrl(claims.oid, claims.tid, params);
-    const agentId = streamHub ? undefined : this.agentId;
+    // StreamHub normally carries no declarative agent; native MCP is the one
+    // exception, where the agent must ride on StreamHub for tools to bind.
+    const agentId = streamHub && !nativeMcpAgent ? undefined : this.agentId;
     const sessionId = this.sessionId;
     const conversationId = this.conversationId;
     const nativeActions = streamHub ? undefined : this.nativeActions;
-    if (streamHub && (this.agentId || this.nativeActions)) {
+    if (streamHub && !nativeMcpAgent && (this.agentId || this.nativeActions)) {
       log.info("StreamHub carries no declarative agent or native actions: sending this turn agent-less");
     }
 
@@ -1071,7 +1101,8 @@ export class CopilotSession {
                 ...(wantImages ? ["GenerateGraphicArt"] : []),
                 // Native custom-action vocabulary (H-NATIVE-6): the server only
                 // SENDS these trigger frames if the client says it can handle them.
-                ...(nativeActions ? ACTION_ALLOWED_MESSAGE_TYPES : []),
+                // Declare-to-receive (native actions or native MCP): native-request.ts.
+                ...(declaresTriggerTypes(!!nativeActions, nativeMcpAgent) ? ACTION_ALLOWED_MESSAGE_TYPES : []),
               ],
               sliceIds: [] as string[],
               threadLevelGptId: agentId
@@ -1219,17 +1250,17 @@ export class CopilotSession {
           extraExtensionParameters: {},
           allowedMessageTypes: args.allowedMessageTypes,
           sliceIds: [] as string[],
-          threadLevelGptId: {},
+          // The agent attachment (threadLevelGptId / gpts) and plugins shape come
+          // from native-request.ts; agent-less turns are unchanged.
+          threadLevelGptId: streamHubThreadLevelGptId(agentId),
           conversationId,
           requestId,
           traceId: requestId,
           isStartOfSession: isFirst,
           clientInfo,
           message: { ...message, locale: "en-us", clientInfo },
-          // The built-in BizChat entry is what the web client's Work IQ switch adds:
-          // with it M365 searches the user's work files on its own (§64 F182).
-          ...(workIqEnabled() ? { gpts: [{ id: "bizchat-as-gpt-scenario", source: "BuiltInAgents" }] } : {}),
-          plugins: args.plugins ?? [],
+          ...streamHubGpts(agentId, workIqEnabled()),
+          ...streamHubPlugins(nativeMcpAgent, args.plugins),
           tone,
           ...(thinkingLevel ? { thinkingLevel } : {}),
           disconnectBehavior: "continue",

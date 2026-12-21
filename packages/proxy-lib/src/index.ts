@@ -3,6 +3,8 @@ import { ChatCompletionRequest } from "./schemas.js";
 import { SessionPool, handleChatCompletion } from "./handler.js";
 import { ImageGenerationRequest, handleImageGeneration } from "./images.js";
 import { checkAccess, corsHeaders, corsPolicy } from "./access.js";
+import { classifyMcpPath } from "./mcp-access.js";
+import { createNativeMcpHandler } from "./mcp-server/handler.js";
 import { RequestBodyError, readRequestText } from "./request-body.js";
 import { ResponsesRequest, codexCatalog, handleResponses, isCodexClient } from "./responses.js";
 import { MessagesRequest, anthropicError, countTokens, handleMessages } from "./messages.js";
@@ -23,6 +25,10 @@ export {
   stripGatewayToolTipsFromMessages,
 } from "./harness.js";
 export { checkAccess, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy } from "./access.js";
+
+// Native MCP, bridge, callback handler and keyed-/mcp access: one barrel so this
+// upstream index carries a single native export line (merge-friendly).
+export * from "./native/index.js";
 
 // Re-export tool utilities from core
 export {
@@ -150,6 +156,7 @@ export interface FetchApp {
  */
 export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
   const pool = new SessionPool(sessionOptions);
+  const mcpHandler = pool.mcpBridge ? createNativeMcpHandler(pool.mcpBridge) : null;
 
   async function fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
@@ -179,6 +186,13 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
 
     if (method === "GET" && pathname === "/health") {
       return withCors(json(200, HEALTH_PAYLOAD));
+    }
+
+    // The MCP callback endpoint Microsoft's orchestrator posts to. access.ts has
+    // already authenticated the path; here it is served when the native path is on.
+    if (method === "POST" && classifyMcpPath(pathname).kind !== "none") {
+      if (!mcpHandler) return withCors(json(404, { error: { message: "Native MCP is not enabled", type: "invalid_request_error" } }));
+      return withCors(await mcpHandler.fetch(req));
     }
 
     if (method === "GET" && pathname === "/v1/models") {

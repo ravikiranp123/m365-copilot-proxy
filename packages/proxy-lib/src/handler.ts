@@ -79,6 +79,8 @@ import { toolTurnNarration } from "./narration.js";
 import { chatImageDir, renderImagesMarkdown, withoutInlineImages } from "./chat-images.js";
 import { maxTurnParts, planFullPrompt, planText, turnChunkBytes } from "./replay.js";
 import { estimateTokens, reportsUsage } from "./usage.js";
+import { McpToolBridge } from "./mcp-bridge.js";
+import { tryNativeTurn, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
 import {
   cleanHarnessMessages,
   harnessPromptMode,
@@ -249,6 +251,9 @@ interface ConversationState {
   runtime: boolean;
   /** Requests running in it now: the pool doesn't drop it for idleness meanwhile. */
   activeRequests: number;
+  /** The native MCP turn held open across HTTP requests, when one is in flight
+   *  (M365_NATIVE_MCP_AGENT_ID). Null on the prompt-emulated path. */
+  nativeTurn?: NativeTurn | null;
 }
 
 /** What a client echoes back of a reply in its next request: the tool-call ids
@@ -349,8 +354,15 @@ export class SessionPool {
    *  kept, and when that was last seen. */
   private unkeptOpenings = new Map<string, { chars: number; at: number }>();
 
+  /** Shared across every native-MCP conversation: Microsoft's /mcp callbacks are
+   *  routed to the parked call by upstream conversation id. Null when the native
+   *  path is off (M365_NATIVE_MCP_AGENT_ID unset). */
+  readonly mcpBridge: McpToolBridge | null;
+
   constructor(sessionOptions: ModelSessionOptions = {}) {
-    this.sessionOptions = sessionOptions;
+    const agentId = sessionOptions.nativeMcpAgentId ?? nativeMcpAgentId();
+    this.sessionOptions = agentId ? { ...sessionOptions, nativeMcpAgentId: agentId } : sessionOptions;
+    this.mcpBridge = agentId ? new McpToolBridge() : null;
   }
 
   /** The longest turn M365 has been seen not to keep for `model` (§46 F125).
@@ -483,6 +495,7 @@ export class SessionPool {
         if (s.activeRequests > 0 || now - s.lastAccessedAt <= (s.runtime ? runtimeTtl : ttl)) {
           live.push(s);
         } else {
+          this.mcpBridge?.forget(s.session.conversationId);
           s.session.close?.();
         }
       }
@@ -524,6 +537,7 @@ export class SessionPool {
       const next = bucket.filter((s) => s !== state);
       if (next.length) this.conversations.set(key, next);
       else this.conversations.delete(key);
+      this.mcpBridge?.forget(state.session.conversationId);
       state.session.close?.();
     }
   }
@@ -1217,10 +1231,20 @@ export async function handleChatCompletion(
     // The conversation was being served by another model (e.g. Opus 5.5 before
     // the fallback): continue in a fresh M365 conversation with the full history.
     log.info(`Conversation switches model ${conv.servedModel} → ${model}: fresh conversation, full history`);
+    // Drop the bridge's state for the old cid; the new conversation gets a fresh one (F5).
+    conv.nativeTurn?.cancel("the conversation switched model");
+    pool.mcpBridge?.forget(session.conversationId);
     session.newConversation();
     conv.sentMessageCount = 0;
     conv.lastReply = null;
+    conv.nativeTurn = null;
   }
+
+  // Native MCP path (M365_NATIVE_MCP_AGENT_ID): one hook, everything in native-mcp.ts.
+  // tryNativeTurn returns null SYNCHRONOUSLY for a non-native request, so this does
+  // not suspend here (which would disturb a concurrent same-opener's pool state).
+  const native = tryNativeTurn({ bridge: pool.mcpBridge, chat, hasTools: !!hasTools, conv, body, model, responseModel: request.model, signal: opts.signal, streamErrors: opts.streamErrors, userAgent: opts.userAgent });
+  if (native) return await native;
 
   // A follow-up that M365 can't have context for: the reply to the last request
   // streamed before the proxy saw M365 had lost the history (replayNext), or the

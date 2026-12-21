@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkAccess, configuredProxyKey, corsHeaders, corsPolicy, type AccessRequest } from "./access.js";
+import { classifyMcpPath } from "./mcp-access.js";
 
 const req = (over: Partial<AccessRequest> = {}): AccessRequest => ({
   method: "POST",
@@ -69,6 +70,63 @@ describe("checkAccess", () => {
   });
   it("checks the Origin before the key", () => {
     const d = checkAccess(req({ origin: "https://evil.example", authorization: "Bearer k" }), corsPolicy(undefined), "k");
+    expect(d).toMatchObject({ kind: "deny", status: 403 });
+  });
+});
+
+describe("classifyMcpPath", () => {
+  it("names the bare and keyed shapes", () => {
+    expect(classifyMcpPath("/mcp")).toEqual({ kind: "bare" });
+    expect(classifyMcpPath("/s3cret/mcp")).toEqual({ kind: "keyed", key: "s3cret" });
+  });
+  it("is none for a non-mcp path", () => {
+    expect(classifyMcpPath("/v1/chat/completions")).toEqual({ kind: "none" });
+    expect(classifyMcpPath("/health")).toEqual({ kind: "none" });
+    expect(classifyMcpPath("/mcpanalytics")).toEqual({ kind: "none" });
+  });
+  it("rejects alias shapes as invalid", () => {
+    for (const p of [
+      "/mcp/",
+      "/mcp/tools",
+      "/a/b/mcp",
+      "//mcp",
+      "/key/mcp/",
+      "/key%2Fmcp",
+      "/key%2fmcp",
+      "/key%5Cmcp",
+    ]) {
+      expect(classifyMcpPath(p).kind).toBe("invalid");
+    }
+  });
+});
+
+describe("checkAccess for /mcp", () => {
+  const mcp = (pathname: string): AccessRequest => req({ pathname });
+  it("opens bare /mcp only when no key is configured", () => {
+    expect(checkAccess(mcp("/mcp"), corsPolicy(undefined), undefined)).toEqual({ kind: "allow" });
+    expect(checkAccess(mcp("/mcp"), corsPolicy(undefined), "s3cret")).toMatchObject({ kind: "deny", status: 401 });
+  });
+  it("never lets a header key open bare /mcp", () => {
+    const d = checkAccess(req({ pathname: "/mcp", authorization: "Bearer s3cret", apiKey: "s3cret" }), corsPolicy(undefined), "s3cret");
+    expect(d).toMatchObject({ kind: "deny", status: 401 });
+  });
+  it("opens the keyed path on an exact url-encoded match", () => {
+    expect(checkAccess(mcp("/s3cret/mcp"), corsPolicy(undefined), "s3cret")).toEqual({ kind: "allow" });
+    const enc = encodeURIComponent("a b/c");
+    expect(checkAccess(mcp(`/${enc}/mcp`), corsPolicy(undefined), "a b/c")).toEqual({ kind: "allow" });
+  });
+  it("refuses a wrong key, including one of equal length, and a keyed path with no key configured", () => {
+    expect(checkAccess(mcp("/wrongXX/mcp"), corsPolicy(undefined), "s3cret")).toMatchObject({ status: 401 });
+    expect(checkAccess(mcp("/abcdef/mcp"), corsPolicy(undefined), "s3cret")).toMatchObject({ status: 401 });
+    expect(checkAccess(mcp("/s3cret/mcp"), corsPolicy(undefined), undefined)).toMatchObject({ status: 401 });
+  });
+  it("refuses alias shapes with 401", () => {
+    for (const p of ["/s3cret%2Fmcp", "/mcp/tools", "/a/b/mcp"]) {
+      expect(checkAccess(mcp(p), corsPolicy(undefined), "s3cret")).toMatchObject({ kind: "deny", status: 401 });
+    }
+  });
+  it("checks the Origin before the mcp key", () => {
+    const d = checkAccess(req({ pathname: "/mcp", origin: "https://evil.example" }), corsPolicy(undefined), undefined);
     expect(d).toMatchObject({ kind: "deny", status: 403 });
   });
 });

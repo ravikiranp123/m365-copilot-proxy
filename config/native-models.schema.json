@@ -1,0 +1,34 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/m365-copilot-proxy/config/native-models.schema.json",
+  "title": "Native MCP per-model settings",
+  "description": "Per-transport overlays for the native MCP tool-calling path (M365_NATIVE_MCP_AGENT_ID). The shipped config/native-models.json holds the defaults; an optional user file (M365_NATIVE_MODELS_FILE, else ~/.config/opencode-m365/native-models.json) is deep-merged per transport/model over them. These overlays set only streamHubVariants and continuationHint — transport comes from M365_TRANSPORT and scenario/licenseType from the upstream per-model routing (M365_SCENARIO / M365_LICENSE_TYPE still override). Only the native path reads this; agent-less routing is unchanged.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "streamhub": { "$ref": "#/definitions/overlay" },
+    "chathub": { "$ref": "#/definitions/overlay" }
+  },
+  "definitions": {
+    "overlay": {
+      "type": "object",
+      "description": "Keyed by base model id (route and -substrate suffixes are stripped before lookup).",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "streamHubVariants": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Extra StreamHub variants appended for this model on the native path (e.g. feature.enableFluxV4)."
+          },
+          "continuationHint": {
+            "type": "boolean",
+            "description": "Whether a turn >= 1 gets a one-sentence hint that the conversation's tools can be called again directly."
+          }
+        }
+      }
+    }
+  }
+}
