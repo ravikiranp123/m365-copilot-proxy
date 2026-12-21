@@ -1,0 +1,263 @@
+// In-process multi-profile routing (M365_PROFILES=1).
+//
+// A profile is a set of files under `~/.config/opencode-m365/profiles/<name>/`
+// (account-scope.ts). This registry decides which profile serves each
+// conversation and runs the existing handler inside that profile's account
+// scope. Off (M365_PROFILES unset) nothing here is constructed and the proxy is
+// the single-account proxy it has always been.
+//
+// Two JSON files, both in the config dir (or beside M365_PROFILES_FILE):
+//   profiles.json       { default, profiles: { <name>: { enabled, nativeMcpAgentId? } } }
+//   conversations.json  { <conversationKey>: <profileName> }
+// The conversation map is sticky: it is written on every assignment and move
+// and read at startup, so a conversation keeps its profile across restarts.
+// profiles.json is reloaded when its mtime changes, so `pnpm profiles …` edits
+// take effect without a restart.
+
+import { existsSync, readFileSync, writeFileSync, renameSync, statSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import {
+  CONFIG_DIR,
+  envFlag,
+  profileAccount,
+  runInAccount,
+  type AccountScope,
+  type EnvLike,
+} from "@m365-copilot/core";
+
+/** One profile's settings in profiles.json. */
+export interface ProfileEntry {
+  enabled: boolean;
+  /** This profile's own native-MCP agent id, when it has installed a harness. */
+  nativeMcpAgentId?: string;
+}
+
+/** profiles.json on disk. */
+export interface ProfilesConfig {
+  default: string;
+  profiles: Record<string, ProfileEntry>;
+}
+
+const DEFAULT_PROFILE = "default";
+
+/** Whether the profile layer is on. */
+export function profilesEnabled(env: EnvLike = process.env): boolean {
+  return envFlag("M365_PROFILES", false, env);
+}
+
+/** Path to profiles.json: M365_PROFILES_FILE, else <config>/profiles.json. */
+export function profilesFile(env: EnvLike = process.env): string {
+  return env.M365_PROFILES_FILE || join(CONFIG_DIR, "profiles.json");
+}
+
+function conversationsFile(profilesPath: string): string {
+  return join(dirname(profilesPath), "conversations.json");
+}
+
+/** Read profiles.json; a normalised empty config when it is absent or unreadable. */
+export function loadProfilesConfig(path: string): ProfilesConfig {
+  const empty: ProfilesConfig = { default: DEFAULT_PROFILE, profiles: {} };
+  if (!existsSync(path)) return empty;
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf-8")) as Partial<ProfilesConfig>;
+    const profiles: Record<string, ProfileEntry> = {};
+    for (const [name, entry] of Object.entries(raw.profiles ?? {})) {
+      profiles[name] = {
+        enabled: (entry as ProfileEntry)?.enabled !== false,
+        nativeMcpAgentId: (entry as ProfileEntry)?.nativeMcpAgentId?.trim() || undefined,
+      };
+    }
+    return { default: typeof raw.default === "string" && raw.default ? raw.default : DEFAULT_PROFILE, profiles };
+  } catch {
+    return empty;
+  }
+}
+
+/** Write profiles.json atomically, private. */
+export function saveProfilesConfig(path: string, config: ProfilesConfig): void {
+  writeJsonPrivate(path, config);
+}
+
+function writeJsonPrivate(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const tmp = `${path}.tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+/** Where a routed request lands. */
+export interface RoutedProfile {
+  /** The profile name serving this request. */
+  name: string;
+  /** The model id with any `<profile>/` prefix stripped. */
+  model: string;
+  /** The account scope to run the handler inside. */
+  scope: AccountScope;
+}
+
+export class ProfileRegistry {
+  private readonly path: string;
+  private readonly convPath: string;
+  private config: ProfilesConfig = { default: DEFAULT_PROFILE, profiles: {} };
+  private conversations = new Map<string, string>();
+  private mtimeMs = -1;
+
+  constructor(opts: { profilesFile?: string } = {}) {
+    this.path = opts.profilesFile ?? profilesFile();
+    this.convPath = conversationsFile(this.path);
+    this.reloadProfiles();
+    this.loadConversations();
+  }
+
+  /** The default profile name. */
+  get defaultProfile(): string {
+    return this.config.default;
+  }
+
+  /** Profiles as listed, each with its enabled flag. */
+  listProfiles(): Array<{ name: string; enabled: boolean }> {
+    return Object.entries(this.config.profiles).map(([name, e]) => ({ name, enabled: e.enabled }));
+  }
+
+  /** The conversation keys pinned to `name`. */
+  conversationsFor(name: string): string[] {
+    return [...this.conversations.entries()].filter(([, p]) => p === name).map(([k]) => k);
+  }
+
+  /** Whether `name` is a known, enabled profile. An unlisted name is treated as
+   *  enabled (so an existing `profiles/<name>/` dir works before it is added). */
+  isEnabled(name: string): boolean {
+    const entry = this.config.profiles[name];
+    return entry ? entry.enabled : true;
+  }
+
+  /** Enabled profile names in listing order; the default first when it qualifies. */
+  enabledProfiles(): string[] {
+    const listed = Object.entries(this.config.profiles)
+      .filter(([, e]) => e.enabled)
+      .map(([name]) => name);
+    if (listed.length === 0) return [this.defaultProfile];
+    return listed.includes(this.defaultProfile)
+      ? [this.defaultProfile, ...listed.filter((n) => n !== this.defaultProfile)]
+      : listed;
+  }
+
+  private scopeFor(name: string): AccountScope {
+    return profileAccount(name, { nativeMcpAgentId: this.config.profiles[name]?.nativeMcpAgentId });
+  }
+
+  /**
+   * Resolve the profile for `(conversationKey, model)`:
+   *   1. an explicit `<profile>/<model>` prefix wins and pins the conversation;
+   *   2. a `pick` (move-on-exhaustion) chooses among the enabled profiles and
+   *      re-pins, overriding any existing pin — that is what a move is;
+   *   3. else the conversation's pinned profile;
+   *   4. else assign the default (or the first enabled profile) and record it.
+   */
+  resolve(
+    conversationKey: string | undefined,
+    model: string,
+    pick?: (candidates: string[]) => string | undefined,
+  ): RoutedProfile {
+    this.reloadIfChanged();
+
+    const slash = model.indexOf("/");
+    if (slash > 0) {
+      // Model ids never contain "/", so a prefix is always a profile override.
+      const name = model.slice(0, slash);
+      const bare = model.slice(slash + 1);
+      if (conversationKey) this.pin(conversationKey, name);
+      return { name, model: bare, scope: this.scopeFor(name) };
+    }
+
+    const candidates = this.enabledProfiles();
+    if (pick) {
+      const moved = pick(candidates);
+      if (moved) {
+        if (conversationKey) this.pin(conversationKey, moved);
+        return { name: moved, model, scope: this.scopeFor(moved) };
+      }
+    } else if (conversationKey) {
+      const pinned = this.conversations.get(conversationKey);
+      if (pinned) return { name: pinned, model, scope: this.scopeFor(pinned) };
+    }
+
+    const name = (this.isEnabled(this.defaultProfile) ? this.defaultProfile : candidates[0]) ?? this.defaultProfile;
+    if (conversationKey) this.pin(conversationKey, name);
+    return { name, model, scope: this.scopeFor(name) };
+  }
+
+  /** Pin `conversationKey` to `name` and persist (used on assignment and on move). */
+  pin(conversationKey: string, name: string): void {
+    if (this.conversations.get(conversationKey) === name) return;
+    this.conversations.set(conversationKey, name);
+    this.saveConversations();
+  }
+
+  /** The profile currently pinned to `conversationKey`, if any. */
+  pinnedProfile(conversationKey: string): string | undefined {
+    return this.conversations.get(conversationKey);
+  }
+
+  private reloadIfChanged(): void {
+    let mtime = -1;
+    try {
+      mtime = statSync(this.path).mtimeMs;
+    } catch {
+      mtime = -1;
+    }
+    if (mtime !== this.mtimeMs) this.reloadProfiles();
+  }
+
+  private reloadProfiles(): void {
+    this.config = loadProfilesConfig(this.path);
+    try {
+      this.mtimeMs = statSync(this.path).mtimeMs;
+    } catch {
+      this.mtimeMs = -1;
+    }
+  }
+
+  private loadConversations(): void {
+    if (!existsSync(this.convPath)) return;
+    try {
+      const raw = JSON.parse(readFileSync(this.convPath, "utf-8")) as Record<string, string>;
+      this.conversations = new Map(Object.entries(raw).filter(([, v]) => typeof v === "string"));
+    } catch {
+      // A corrupt map is not fatal: start empty, it is rebuilt from assignments.
+    }
+  }
+
+  private saveConversations(): void {
+    writeJsonPrivate(this.convPath, Object.fromEntries(this.conversations));
+  }
+}
+
+/** The process registry when M365_PROFILES is on, else null. Cached per process. */
+let cached: ProfileRegistry | null | undefined;
+export function profileRegistryFromEnv(env: EnvLike = process.env): ProfileRegistry | null {
+  if (cached === undefined) cached = profilesEnabled(env) ? new ProfileRegistry() : null;
+  return cached;
+}
+
+/** For tests: drop the cached process registry. */
+export function resetProfileRegistry(): void {
+  cached = undefined;
+}
+
+/**
+ * Run `fn` inside the account scope of the profile that serves `(conversationKey,
+ * body.model)`, stripping any `<profile>/` prefix from `body.model` first. With no
+ * registry (profiles off) it is a transparent pass-through — today's behaviour.
+ */
+export function withProfile<T>(
+  registry: ProfileRegistry | null,
+  conversationKey: string | undefined,
+  body: { model: string },
+  fn: () => T,
+): T {
+  if (!registry) return fn();
+  const routed = registry.resolve(conversationKey, body.model);
+  if (routed.model !== body.model) body.model = routed.model;
+  return runInAccount(routed.scope, fn);
+}

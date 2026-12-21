@@ -9,6 +9,7 @@ import { RequestBodyError, readRequestText } from "./request-body.js";
 import { ResponsesRequest, codexCatalog, handleResponses, isCodexClient } from "./responses.js";
 import { MessagesRequest, anthropicError, countTokens, handleMessages } from "./messages.js";
 import { clientSessionIdentity, type IdentityBody } from "./client-identity.js";
+import { profileRegistryFromEnv, withProfile } from "./profile-registry.js";
 
 export { SessionPool, handleChatCompletion } from "./handler.js";
 export { RequestBodyError, readRequestJson } from "./request-body.js";
@@ -29,6 +30,9 @@ export { checkAccess, corsHeaders, corsPolicy, type AccessDecision, type AccessR
 // Native MCP, bridge, callback handler and keyed-/mcp access: one barrel so this
 // upstream index carries a single native export line (merge-friendly).
 export * from "./native/index.js";
+
+// In-process multi-profile routing: one barrel line (merge-friendly).
+export * from "./profiles/index.js";
 
 // Re-export tool utilities from core
 export {
@@ -157,6 +161,7 @@ export interface FetchApp {
 export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
   const pool = new SessionPool(sessionOptions);
   const mcpHandler = pool.mcpBridge ? createNativeMcpHandler(pool.mcpBridge) : null;
+  const profiles = profileRegistryFromEnv();
 
   async function fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
@@ -213,7 +218,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
         );
       }
       const id = clientSessionIdentity(req.headers, body as IdentityBody);
-      return withCors(await handleResponses(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.source }));
+      return withCors(await withProfile(profiles, id.key, body, () => handleResponses(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.source })));
     }
 
     if (method === "POST" && (pathname === "/v1/messages" || pathname === "/v1/messages/count_tokens")) {
@@ -226,7 +231,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
       if (pathname === "/v1/messages/count_tokens") return withCors(json(200, { input_tokens: countTokens(body) }));
       // The Messages body carries no prompt_cache_key; a header is the only id here (metadata.user_id is read inside).
       const id = clientSessionIdentity(req.headers);
-      return withCors(await handleMessages(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined }));
+      return withCors(await withProfile(profiles, id.key, body, () => handleMessages(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined })));
     }
 
     if (method === "POST" && pathname === "/v1/chat/completions") {
@@ -240,12 +245,12 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
       }
       // req.signal aborts when the client disconnects → cancels the M365 turn.
       const id = clientSessionIdentity(req.headers, body as IdentityBody);
-      return withCors(await handleChatCompletion(body, pool, {
+      return withCors(await withProfile(profiles, id.key, body, () => handleChatCompletion(body, pool, {
         signal: req.signal,
         userAgent: req.headers.get("user-agent"),
         sessionKey: id.key,
         sessionKeySource: id.source,
-      }));
+      })));
     }
 
     if (method === "POST" && pathname === "/v1/images/generations") {

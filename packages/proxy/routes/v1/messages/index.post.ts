@@ -1,6 +1,6 @@
-import { MessagesRequest, RequestBodyError, anthropicError, clientSessionIdentity, handleMessages, readRequestJson } from "@m365-copilot/proxy-lib";
+import { MessagesRequest, RequestBodyError, anthropicError, clientSessionIdentity, handleMessages, readRequestJson, withProfile } from "@m365-copilot/proxy-lib";
 import { clientAbortSignal } from "../../../client-abort";
-import { pool } from "../../../server-pool";
+import { pool, profiles } from "../../../server-pool";
 
 // The Anthropic Messages API, for Claude Code (ANTHROPIC_BASE_URL) without copilot-api in between.
 export default defineEventHandler(async (event) => {
@@ -16,5 +16,5 @@ export default defineEventHandler(async (event) => {
   }
   // The Messages body has no prompt_cache_key; a header is the only id here (metadata.user_id is read inside).
   const id = clientSessionIdentity(req.headers);
-  return handleMessages(body, pool, { signal: clientAbortSignal(event.node), userAgent: req.headers["user-agent"], sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined });
+  return withProfile(profiles, id.key, body, () => handleMessages(body, pool, { signal: clientAbortSignal(event.node), userAgent: req.headers["user-agent"], sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined }));
 });

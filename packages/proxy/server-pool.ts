@@ -1,4 +1,4 @@
-import { createNativeMcpHandler, SessionPool } from "@m365-copilot/proxy-lib";
+import { createNativeMcpHandler, profileRegistryFromEnv, SessionPool } from "@m365-copilot/proxy-lib";
 
 /**
  * Process-wide session pool shared by every request.
@@ -15,3 +15,9 @@ export const pool = new SessionPool();
  * unset), in which case the routes answer 404.
  */
 export const mcpHandler = pool.mcpBridge ? createNativeMcpHandler(pool.mcpBridge) : null;
+
+/**
+ * The process profile registry, shared by every route. Null when M365_PROFILES is
+ * off, in which case `withProfile` is a transparent pass-through.
+ */
+export const profiles = profileRegistryFromEnv();

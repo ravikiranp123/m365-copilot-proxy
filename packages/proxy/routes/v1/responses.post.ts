@@ -1,6 +1,6 @@
-import { RequestBodyError, ResponsesRequest, clientSessionIdentity, handleResponses, readRequestJson } from "@m365-copilot/proxy-lib";
+import { RequestBodyError, ResponsesRequest, clientSessionIdentity, handleResponses, readRequestJson, withProfile } from "@m365-copilot/proxy-lib";
 import { clientAbortSignal } from "../../client-abort";
-import { pool } from "../../server-pool";
+import { pool, profiles } from "../../server-pool";
 
 // The OpenAI Responses API, for Codex (wire_api = "responses") without copilot-api in between.
 export default defineEventHandler(async (event) => {
@@ -16,5 +16,5 @@ export default defineEventHandler(async (event) => {
     );
   }
   const id = clientSessionIdentity(req.headers, body);
-  return handleResponses(body, pool, { signal: clientAbortSignal(event.node), userAgent: req.headers["user-agent"], sessionKey: id.key, sessionKeySource: id.source });
+  return withProfile(profiles, id.key, body, () => handleResponses(body, pool, { signal: clientAbortSignal(event.node), userAgent: req.headers["user-agent"], sessionKey: id.key, sessionKeySource: id.source }));
 });
