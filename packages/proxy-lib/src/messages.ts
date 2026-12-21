@@ -217,7 +217,7 @@ export function anthropicError(status: number, message: string): Response {
 }
 
 /** Handle POST /v1/messages: streamed as SSE, or one message. */
-export async function handleMessages(req: MessagesRequest, pool: SessionPool, opts: { signal?: AbortSignal; userAgent?: string | null } = {}): Promise<Response> {
+export async function handleMessages(req: MessagesRequest, pool: SessionPool, opts: { signal?: AbortSignal; userAgent?: string | null; sessionKey?: string; sessionKeySource?: string } = {}): Promise<Response> {
   let chat: ChatBody;
   try {
     chat = messagesToChat(req);
@@ -226,7 +226,9 @@ export async function handleMessages(req: MessagesRequest, pool: SessionPool, op
   }
   // Errors come back as the handler's error chunk, which messagesEvents turns into an `error` event:
   // the text a gateway's client needs instead would read as a finished turn here.
-  const chatRes = await handleChatCompletion(chat, pool, { signal: opts.signal, userAgent: opts.userAgent ?? null, streamErrors: "chunk" });
+  // An explicit session header wins over metadata.user_id (messagesToChat put the
+  // latter in prompt_cache_key); the handler prefers opts.sessionKey over the body.
+  const chatRes = await handleChatCompletion(chat, pool, { signal: opts.signal, userAgent: opts.userAgent ?? null, streamErrors: "chunk", sessionKey: opts.sessionKey, sessionKeySource: opts.sessionKeySource });
   if (!chatRes.ok) {
     const body = await chatRes.json().catch(() => null) as Record<string, any> | null;
     const res = anthropicError(chatRes.status, body?.error?.message ?? `HTTP ${chatRes.status}`);

@@ -1,4 +1,4 @@
-import { RequestBodyError, ResponsesRequest, handleResponses, readRequestJson } from "@m365-copilot/proxy-lib";
+import { RequestBodyError, ResponsesRequest, clientSessionIdentity, handleResponses, readRequestJson } from "@m365-copilot/proxy-lib";
 import { clientAbortSignal } from "../../client-abort";
 import { pool } from "../../server-pool";
 
@@ -15,5 +15,6 @@ export default defineEventHandler(async (event) => {
       { status, headers: { "Content-Type": "application/json", ...(status > 400 && { Connection: "close" }) } },
     );
   }
-  return handleResponses(body, pool, { signal: clientAbortSignal(event.node), userAgent: req.headers["user-agent"] });
+  const id = clientSessionIdentity(req.headers, body);
+  return handleResponses(body, pool, { signal: clientAbortSignal(event.node), userAgent: req.headers["user-agent"], sessionKey: id.key, sessionKeySource: id.source });
 });

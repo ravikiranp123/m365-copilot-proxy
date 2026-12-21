@@ -1,4 +1,4 @@
-import { ChatCompletionRequest, RequestBodyError, handleChatCompletion, readRequestJson } from "@m365-copilot/proxy-lib";
+import { ChatCompletionRequest, RequestBodyError, clientSessionIdentity, handleChatCompletion, readRequestJson } from "@m365-copilot/proxy-lib";
 import { pool } from "../../../server-pool";
 
 export default defineEventHandler(async (event) => {
@@ -32,8 +32,11 @@ export default defineEventHandler(async (event) => {
 
   // handleChatCompletion returns a Web Response (JSON or an SSE ReadableStream
   // when stream:true). Returning it directly lets h3 forward it untouched.
+  const id = clientSessionIdentity(req.headers, body);
   return handleChatCompletion(body, pool, {
     signal: ac.signal,
     userAgent: req.headers["user-agent"],
+    sessionKey: id.key,
+    sessionKeySource: id.source,
   });
 });
