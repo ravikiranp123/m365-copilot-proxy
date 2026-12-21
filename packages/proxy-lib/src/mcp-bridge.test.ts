@@ -8,8 +8,8 @@ const tool = (name: string): NativeTool => ({
 });
 
 describe("nativeMcpTimeoutMs", () => {
-  it("defaults to 60 minutes", () => {
-    expect(nativeMcpTimeoutMs({})).toBe(3_600_000);
+  it("defaults to 3 hours", () => {
+    expect(nativeMcpTimeoutMs({})).toBe(10_800_000);
   });
   it("raises a lower value to 60 minutes with a warning", () => {
     const warn = vi.fn();
@@ -20,7 +20,7 @@ describe("nativeMcpTimeoutMs", () => {
     expect(nativeMcpTimeoutMs({ M365_NATIVE_MCP_TIMEOUT_MS: "7200000" })).toBe(7_200_000);
   });
   it("falls back to the default on an unreadable value", () => {
-    expect(nativeMcpTimeoutMs({ M365_NATIVE_MCP_TIMEOUT_MS: "nope" })).toBe(3_600_000);
+    expect(nativeMcpTimeoutMs({ M365_NATIVE_MCP_TIMEOUT_MS: "nope" })).toBe(10_800_000);
   });
 });
 

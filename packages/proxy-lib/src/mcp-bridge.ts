@@ -45,17 +45,18 @@ export type BridgeEvent =
   | { type: "cancel"; reason: string };
 
 const SIXTY_MIN_MS = 3_600_000;
+const DEFAULT_TIMEOUT_MS = 10_800_000;
 
 /**
- * The parked-call timeout: default 60 min. A value below 60 min is raised to it
+ * The parked-call timeout: default 3 h. A value below 60 min is raised to it
  * with one warning (Microsoft's own call budget is long; a short proxy timeout
  * would fail real tool runs). An unreadable value falls back to the default.
  */
 export function nativeMcpTimeoutMs(env: EnvLike = process.env, warn: (m: string) => void = warnOnStderr): number {
   const raw = env.M365_NATIVE_MCP_TIMEOUT_MS?.trim();
-  if (!raw) return SIXTY_MIN_MS;
+  if (!raw) return DEFAULT_TIMEOUT_MS;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) return SIXTY_MIN_MS;
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_TIMEOUT_MS;
   if (n < SIXTY_MIN_MS) {
     warn(`M365_NATIVE_MCP_TIMEOUT_MS=${raw} is below the 60 minute minimum; using 3600000`);
     return SIXTY_MIN_MS;
