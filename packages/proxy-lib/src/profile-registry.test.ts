@@ -57,6 +57,18 @@ describe("ProfileRegistry routing", () => {
     expect(reg.resolve("conv-2", "claude-opus-4.8").name).toBe("beta");
   });
 
+  it("an unlisted model prefix is a plain model id, not a profile override", () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    const routed = reg.resolve("conv-prefix", "openai/gpt-5");
+    // "openai" is not a listed profile: routed to the default, model untouched,
+    // and the conversation is pinned to the default rather than to "openai".
+    expect(routed.name).toBe("ato");
+    expect(routed.model).toBe("openai/gpt-5");
+    expect(routed.scope.name).toBe("ato");
+    expect(reg.pinnedProfile("conv-prefix")).toBe("ato");
+  });
+
   it("a disabled profile gets no new conversations", () => {
     writeConfig({ default: "ato", profiles: { ato: { enabled: false }, beta: { enabled: true } } });
     const reg = new ProfileRegistry({ profilesFile: profilesPath });

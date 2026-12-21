@@ -166,11 +166,15 @@ export class ProfileRegistry {
 
     const slash = model.indexOf("/");
     if (slash > 0) {
-      // Model ids never contain "/", so a prefix is always a profile override.
+      // Only a prefix naming a profile listed in profiles.json is an override;
+      // anything else (e.g. "openai/gpt-5") is a plain model id, left unchanged —
+      // no pin, no profile dir created.
       const name = model.slice(0, slash);
-      const bare = model.slice(slash + 1);
-      if (conversationKey) this.pin(conversationKey, name);
-      return { name, model: bare, scope: this.scopeFor(name) };
+      if (this.config.profiles[name]) {
+        const bare = model.slice(slash + 1);
+        if (conversationKey) this.pin(conversationKey, name);
+        return { name, model: bare, scope: this.scopeFor(name) };
+      }
     }
 
     const candidates = this.enabledProfiles();
