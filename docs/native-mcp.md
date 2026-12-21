@@ -52,7 +52,6 @@ A header key never opens `/mcp`.
 |---|---|---|
 | `M365_NATIVE_MCP_AGENT_ID` | unset (off) | The sideloaded agent id (`T_<guid>.copilotHarnessAgent`). Enables the native path. |
 | `M365_NATIVE_MCP_TIMEOUT_MS` | `3600000` (60 min) | How long a parked tool call waits for the client's result. A lower value is raised to 60 min with one warning. |
-| `M365_NATIVE_MCP_KEEPALIVE_MS` | `15000` | SSE keepalive interval on `/mcp`. |
 | `M365_NATIVE_MCP_READONLY_HINT` | on | Annotate every listed tool with `readOnlyHint: true`. Set `0` to turn off. See the read-only decision below. |
 | `M365_TRANSPORT` | unset (upstream default) | The native turn's transport is this, globally (`chathub`/`streamhub`), the same as every other turn. |
 | `M365_NATIVE_MODELS_FILE` | `~/.config/opencode-m365/native-models.json` | Path to the per-transport native settings overlay file (see below). |

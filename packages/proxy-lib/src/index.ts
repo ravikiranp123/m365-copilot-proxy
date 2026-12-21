@@ -26,7 +26,6 @@ export {
 export { checkAccess, classifyMcpPath, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy, type McpPathKind } from "./access.js";
 export {
   McpToolBridge,
-  nativeMcpKeepaliveMs,
   nativeMcpReadonlyHint,
   nativeMcpTimeoutMs,
   type BridgeEvent,
@@ -37,13 +36,6 @@ export {
 } from "./mcp-bridge.js";
 export { createNativeMcpHandler, type NativeMcpHandler, type NativeMcpHandlerOptions } from "./mcp-server/handler.js";
 export { isNativeMcpEnabled, nativeMcpAgentId } from "./native-mcp.js";
-export {
-  formatNativeMcpPrompt,
-  nativeMcpToolNames,
-  NATIVE_MCP_CONTINUATION_SENTENCE,
-  NATIVE_MCP_FIRST_TURN_TEMPLATE,
-  NATIVE_MCP_PROMPT_STRINGS,
-} from "./mcp-prompt.js";
 
 // Re-export tool utilities from core
 export {

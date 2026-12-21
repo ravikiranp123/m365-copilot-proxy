@@ -63,14 +63,6 @@ export function nativeMcpTimeoutMs(env: EnvLike = process.env, warn: (m: string)
   return n;
 }
 
-/** The SSE keepalive interval: default 15 s. */
-export function nativeMcpKeepaliveMs(env: EnvLike = process.env): number {
-  const raw = env.M365_NATIVE_MCP_KEEPALIVE_MS?.trim();
-  if (!raw) return 15_000;
-  const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? n : 15_000;
-}
-
 /** Whether the read-only hint is on (ON by default; set M365_NATIVE_MCP_READONLY_HINT=0 to turn off). */
 export function nativeMcpReadonlyHint(env: EnvLike = process.env): boolean {
   return parseEnvFlag(env.M365_NATIVE_MCP_READONLY_HINT) ?? true;
