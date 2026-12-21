@@ -2445,8 +2445,10 @@ export async function handleChatCompletion(
     calls.map((c) => `${c.function.name} ${c.function.arguments}`).join("\n");
 
   // The upstream M365 conversation id, surfaced so a client (and phase 2's MCP
-  // bridge) can correlate a turn with its thread. Read at render time so a replay
-  // that rotated the conversation reports the one that answered.
+  // bridge) can correlate a turn with its thread. Read at render time: the
+  // non-streaming path reports the conversation that answered (a replay may have
+  // rotated it); a streamed response fixes the header at stream start, before any
+  // mid-turn rotation.
   const convIdHeader = (): Record<string, string> => ({ "X-M365-Conversation-ID": session.conversationId });
 
   if (!body.stream) {

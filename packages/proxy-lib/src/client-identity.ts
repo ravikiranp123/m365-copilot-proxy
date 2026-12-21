@@ -56,10 +56,8 @@ function cap(value: string, source: SessionKeySource): ClientSessionIdentity {
 /**
  * The session key and where it came from: a session-affinity header (first
  * non-empty in SESSION_HEADER_ORDER), else the body's prompt_cache_key, else
- * user. A lone x-client-request-id is a per-request id, so it is ignored (it is
- * a session id only when it echoes one of the headers above, which already won).
- * Trimmed and length-capped. With M365_CLIENT_SESSION_HEADERS off, headers are
- * skipped and only the body is read.
+ * user. Trimmed and length-capped. With M365_CLIENT_SESSION_HEADERS off, headers
+ * are skipped and only the body is read.
  */
 export function clientSessionIdentity(
   headers: HeadersLike,

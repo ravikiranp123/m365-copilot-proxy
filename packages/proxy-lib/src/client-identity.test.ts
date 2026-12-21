@@ -29,18 +29,6 @@ describe("clientSessionIdentity precedence", () => {
   });
 });
 
-describe("x-client-request-id", () => {
-  it("is ignored on its own (a per-request id, not a session id)", () => {
-    const id = clientSessionIdentity(new Headers({ "x-client-request-id": "req-123" }), { prompt_cache_key: "p" }, ON);
-    expect(id).toEqual({ key: "p", source: "body:prompt_cache_key" });
-  });
-
-  it("is used when it echoes a session-affinity header (that header already wins)", () => {
-    const headers = new Headers({ "x-session-affinity": "sid", "x-client-request-id": "sid" });
-    expect(clientSessionIdentity(headers, undefined, ON)).toEqual({ key: "sid", source: "header:x-session-affinity" });
-  });
-});
-
 describe("whitespace and empty values", () => {
   it("trims a header value", () => {
     expect(clientSessionKey(new Headers({ "x-session-affinity": "  sid  " }), undefined, ON)).toBe("sid");

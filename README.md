@@ -356,18 +356,21 @@ and on startup deletes what a stopped proxy left; `M365_SAVE_HISTORY=1` keeps th
 The proxy keeps each client session on its own M365 conversation. By default it
 identifies a session from the request headers an OpenAI-compatible client sends
 for session affinity, checked first non-empty in this order: `x-session-affinity`,
-`session_id`, `session-id`, `x-session-id`, `x-conversation-id` (and
-`x-client-request-id` only when it equals one of those — on its own it is a
-per-request id, not a session id). A header wins over the request body; with no
-header set, the body's `prompt_cache_key`, then `user`, is used, as before.
+`session_id`, `session-id`, `x-session-id`, `x-conversation-id`. A header wins
+over the request body; with no header set, the body's `prompt_cache_key`, then
+`user`, is used, as before.
 pi sends these headers when its provider `compat` has `"sendSessionAffinityHeaders":
 true` (the pi configs this repo writes set it); Claude Code's session id still
 comes from `metadata.user_id`. Without any of these, a session is keyed only by
-its opening message and tool names, so two sessions that open with the same prompt
-share one M365 conversation. Set `M365_CLIENT_SESSION_HEADERS=0` to ignore the
+its opening message and tool names, and sessions that share that fingerprint are
+told apart only by which earlier reply each new turn continues — so two sessions
+that open with the same prompt can be mis-joined onto one M365 conversation until
+their histories diverge. Set `M365_CLIENT_SESSION_HEADERS=0` to ignore the
 headers and key on the body alone — use it when a gateway in front of the proxy
-forwards one shared header value for every user. Each response carries the upstream
-conversation id as `X-M365-Conversation-ID`.
+forwards one shared header value for every user. Each `/v1/chat/completions`
+response (not `/v1/responses` or `/v1/messages`) carries the M365 conversation id
+as `X-M365-Conversation-ID`; on a streamed response it is fixed when the stream
+starts, so a mid-turn conversation rotation is not reflected.
 
 ### 5a. Use with Claude Code or Codex
 
@@ -1079,7 +1082,7 @@ three on unless turned off), and three that other sections describe:
 | `M365_NO_EARLY_STOP` | Set to `1` to let a tool turn run to its end after the model starts writing its own `<tool_response>`. By default the proxy stops the turn once that invented tail passes `M365_EARLY_STOP_AFTER` chars (the invented part is cut either way), which saves minutes when the model invents the rest of the session (#65) |
 | `M365_EARLY_STOP_AFTER` | How many chars of a model-written `<tool_response>` tail a tool turn may run before the proxy stops it (default `2000`; `0` stops at the tag). M365 keeps a short tail in the conversation and the model seems to follow it: stopping at the tag cost Sonnet 4.6 10% more turns in real pi, the default none measurable ([hypotheses §35](docs/hypotheses.md)) |
 | `M365_STREAM_ERROR_MODE` | How a streaming request that fails after its HTTP 200 is reported: `chunk` (an OpenAI-style `error` chunk) or `text` (the reason as the assistant's message, with `finish_reason: "stop"`). Unset, Claude Code and Codex user-agents get `text` and every other client gets `chunk`. Through copilot-api, an error chunk made Claude Code retry the turn ten times, each retry opening fresh M365 conversations ([docs/claude-code-codex.md](docs/claude-code-codex.md)). |
-| `M365_CLIENT_SESSION_HEADERS` | On by default. The proxy reads the client's session-affinity headers — `x-session-affinity`, `session_id`, `session-id`, `x-session-id`, `x-conversation-id` (and `x-client-request-id` only when it equals one of those) — as the conversation identity, ahead of the body's `prompt_cache_key` / `user`. See [Conversation identity](#conversation-identity). Set to `0` to ignore the headers and key on the body alone, for a gateway that forwards one shared header value for every user. |
+| `M365_CLIENT_SESSION_HEADERS` | On by default. The proxy reads the client's session-affinity headers — `x-session-affinity`, `session_id`, `session-id`, `x-session-id`, `x-conversation-id` — as the conversation identity, ahead of the body's `prompt_cache_key` / `user`. See [Conversation identity](#conversation-identity). Set to `0` to ignore the headers and key on the body alone, for a gateway that forwards one shared header value for every user. |
 | `HOST` / `NITRO_HOST` | Address the standalone `m365-proxy` binds. Default `127.0.0.1`; `0.0.0.0` listens on every interface. Anyone who reaches the port spends your M365 account, so pair that with `M365_PROXY_KEY`. |
 | `M365_PROXY_KEY` / `M365_PROXY_KEY_FILE` | When set, every request except `GET /health` must send the key as `Authorization: Bearer <key>` or `x-api-key: <key>` (401 otherwise). pi and openclaw send their configured `apiKey` that way. The NixOS module's `apiKeyFile` sets the file variant. |
 | `M365_CORS_ORIGIN` | Comma-separated browser origins allowed to call the proxy, or `*` for any. Unset, no CORS headers are sent and any request with an `Origin` header gets a 403, which stops web pages (including DNS-rebinding ones) from driving your account. CLI clients send no `Origin` and are unaffected. |
