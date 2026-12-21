@@ -499,6 +499,76 @@ describe("native MCP steering (queued interjections)", () => {
     expect(state.heldInterjections).toEqual([]);
   });
 
+  // Rule c: the turn ENDS while an interjection is still queued → a sub-turn opens
+  // for the interjection plus the finished answer as context, streamed on the same
+  // SSE as one continuous response; no bare-interjection turn is ever sent.
+  it("opens a sub-turn for the interjection when the turn ends, on the same SSE", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const held = await openHeld(bridge); // first turn parked on call_held, gated
+    // When the first turn is continued with a tool result and then ENDS, release
+    // opens a sub-turn; point runNative at the sub-turn's stream.
+    const subStream = (async function* () { yield "On the orchestration message: I checked it."; })() as unknown as CopilotStream;
+    (subStream as any).result = { value: "Success" };
+    const subRun = vi.fn(async (_t: string) => subStream);
+    (held.state.session as any).runNative = subRun;
+    // Keep rule d (timeout) from firing: release here is rule c (turn end).
+    const old = process.env.M365_NATIVE_STEER_HOLD_MS;
+    process.env.M365_NATIVE_STEER_HOLD_MS = "999999";
+    try {
+      const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+      const res2P = handleNativeMcpCompletion({ messages: [userMsg("x"), toolResult("call_held", "contents"), userMsg("You have 1 orchestration message.")], tools }, held.state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+      held.release(); // the held turn streams "done" then ends (no further parked call)
+      const chunks = await readSse(await res2P);
+      const content = chunks.map((c) => (c.choices as any)?.[0]?.delta?.content).filter(Boolean).join("");
+      expect(content).toContain("done");          // the held turn's final delta
+      expect(content).toContain("I checked it");  // the sub-turn answering the interjection
+      expect((chunks[chunks.length - 1].choices as any)[0].finish_reason).toBe("stop");
+      // The sub-turn's prompt carried the interjection and the finished answer as context.
+      const subPrompt = subRun.mock.calls[0][0] as string;
+      expect(subPrompt).toContain("You have 1 orchestration message.");
+      expect(subPrompt).toContain("done");
+      expect(held.state.nativeTurn).toBeNull();
+    } finally {
+      if (old === undefined) delete process.env.M365_NATIVE_STEER_HOLD_MS; else process.env.M365_NATIVE_STEER_HOLD_MS = old;
+    }
+  });
+
+  // Rule b: release after the thinking-block threshold (default 3) accumulates
+  // since the interjection was queued.
+  it("releases the interjection after 3 thinking blocks", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const { state } = await openHeld(bridge);
+    const held = state.nativeTurn!;
+    const reasoning = { blocks: 0 };
+    (held as any).reasoning = reasoning; // the counter the turn's onReasoning bumps
+    const resolveSpy = vi.spyOn(held, "resolvePending");
+    const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+    // A high tool-call threshold and hold so only the thinking rule can fire.
+    const oldTC = process.env.M365_NATIVE_STEER_TOOL_CALLS;
+    const oldH = process.env.M365_NATIVE_STEER_HOLD_MS;
+    process.env.M365_NATIVE_STEER_TOOL_CALLS = "99";
+    process.env.M365_NATIVE_STEER_HOLD_MS = "999999";
+    try {
+      // Continuation #1 resolves the held call and queues the interjection
+      // (thinkingAtQueue = 0). Still held.
+      handleNativeMcpCompletion({ messages: [userMsg("x"), toolResult("call_held", "r1"), userMsg("steer by thinking")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+      expect(JSON.stringify(resolveSpy.mock.calls[0][0])).not.toContain("steer by thinking");
+      expect(state.heldInterjections?.length).toBe(1);
+
+      // The model emits 3 CoT blocks on the held turn, then a 2nd continuation runs
+      // the release check: 3 - 0 >= 3 → fold the note in.
+      reasoning.blocks = 3;
+      bridge.parkCall("cid-s", { callId: "call_3", name: "read", arguments: {} });
+      held.pendingCall = { callId: "call_3", name: "read", arguments: {} };
+      handleNativeMcpCompletion({ messages: [userMsg("x"), toolResult("call_3", "r3")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+      expect(JSON.stringify(resolveSpy.mock.calls[resolveSpy.mock.calls.length - 1][0])).toContain("steer by thinking");
+      expect(state.heldInterjections).toEqual([]);
+    } finally {
+      if (oldTC === undefined) delete process.env.M365_NATIVE_STEER_TOOL_CALLS; else process.env.M365_NATIVE_STEER_TOOL_CALLS = oldTC;
+      if (oldH === undefined) delete process.env.M365_NATIVE_STEER_HOLD_MS; else process.env.M365_NATIVE_STEER_HOLD_MS = oldH;
+    }
+  });
+
   // Release after the hold timeout, at a boundary (tool result), not mid-stream.
   it("releases the interjection at the next tool boundary after the hold timeout", async () => {
     const bridge = new McpToolBridge({ timeoutMs: 5000 });
