@@ -410,6 +410,16 @@ declarative agent that calls back to the proxy's `/mcp` endpoint, instead of the
 fenced contract. Setup, env vars, the per-model config and the live findings are in
 **[docs/native-mcp.md](docs/native-mcp.md)**.
 
+### 5d. Multiple accounts in one proxy (optional)
+
+Off by default. With `M365_PROFILES=1` one proxy — one process, one port — serves
+several M365 accounts, routing each conversation to a profile under
+`~/.config/opencode-m365/profiles/<name>/` and keeping the assignment sticky. A
+`<profile>/<model>` prefix pins a conversation by hand; an exhausted premium
+budget moves a conversation to another profile with budget. Manage profiles with
+`pnpm profiles <list|add|rm|enable|disable|default|usage>`. Model, routing and
+CLI are in **[docs/profiles.md](docs/profiles.md)**.
+
 ### 6. Run on NixOS (systemd service)
 
 The proxy is a [Nitro](https://nitro.build/) service. The flake exposes a package
@@ -1120,6 +1130,8 @@ three on unless turned off), and three that other sections describe:
 | `M365_WORK_IQ` | `0` (or `false`/`off`/`no`) sends StreamHub turns as the web client does with its Work IQ switch off: under `OfficeWebPaidCopilot` (unless `M365_SCENARIO` says otherwise) and without the built-in BizChat entry (`bizchat-as-gpt-scenario`). On by default, the client's default too: M365 then searches your work files (OneDrive, SharePoint) on its own and answers from them, other people's documents included, alongside what the harness reads locally. With it off GPT-6.2 Sol and Sonnet 5 used the harness's shell instead (3 of 3 probes). Premium accounts only (the paid scenario serves a non-premium one nothing), and the paid scenario may spend a metered model's allowance (GPT-6.1 Sol's, as above), which isn't measured ([hypotheses §64 F182](docs/hypotheses.md)). |
 | `M365_TRANSPORT` | `streamhub` sends every model over StreamHub, the new web client's WebSocket (`copilot.cloud.microsoft`), under its `officeweb` scenario and without the tool agent; unset, every model uses Chathub. It doesn't apply to `claude-auto`, which is always sent over StreamHub, under the paid scenario. For accounts whose Chathub refuses GPT-6 (`InputTokenLimitExceeded` on any prompt). Under it the scenario no longer picks between models: `claude-sonnet` is Sonnet 5.5 there. A non-premium account needs `M365_SCENARIO=OfficeWebIncludedCopilot` with it: `officeweb` gives it no answer on any model (the proxy returns a 502 `scenario_not_served` that names this setting), and the included scenario serves it no more models than Chathub does. See [StreamHub](#streamhub-the-new-web-clients-transport). |
 | `M365_NATIVE_MCP_AGENT_ID` and the other `M365_NATIVE_MCP_*` / `M365_NATIVE_MODELS_FILE` native tool-calling vars | Documented in [docs/native-mcp.md](docs/native-mcp.md) (off by default). |
+| `M365_PROFILES` | Off by default. `1` turns on the in-process multi-profile layer: one proxy serves several accounts under `~/.config/opencode-m365/profiles/<name>/`, routing each conversation to a profile (sticky), with `<profile>/<model>` prefixes and move-on-exhaustion. Unset, the proxy is single-account. See [docs/profiles.md](docs/profiles.md). |
+| `M365_PROFILES_FILE` / `M365_CONFIG_DIR` | Override where the registry reads `profiles.json` (default `<config>/profiles.json`) and the config dir profiles nest under (default `~/.config/opencode-m365`). See [docs/profiles.md](docs/profiles.md). |
 | `M365_BACKENDS` | Comma list of the backends whose models `/v1/models` lists and requests may name: `chat`, `cowork`, `code` (default: all three). Cowork and Code run on Copilot's agent runtime and **charge every turn to your Copilot credits**; `M365_BACKENDS=chat` keeps a proxy off them, and a request naming one that isn't listed then gets a 400. Chat requests are always served. See [Backends](#backends-chat-cowork-and-code). |
 | `M365_DEFAULT_BACKEND` | Where a model ID without a `(backend)` goes when that backend is in `M365_BACKENDS` and serves the model (default `chat`). `cowork` moves `claude-sonnet-5.5` and the other runtime models there; every other ID stays on Chat. |
 | `M365_AETHER_ENDPOINT` | The agent runtime's endpoint for `cowork` and `code`. Unset, the proxy asks the runtime's routing service once per process. |
