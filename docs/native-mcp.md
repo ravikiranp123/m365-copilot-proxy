@@ -51,7 +51,7 @@ A header key never opens `/mcp`.
 | Variable | Default | Meaning |
 |---|---|---|
 | `M365_NATIVE_MCP_AGENT_ID` | unset (off) | The sideloaded agent id (`T_<guid>.copilotHarnessAgent`). Enables the native path. |
-| `M365_NATIVE_MCP_TIMEOUT_MS` | `3600000` (60 min) | How long a parked tool call waits for the client's result. A lower value is raised to 60 min with one warning. |
+| `M365_NATIVE_MCP_TIMEOUT_MS` | `10800000` (3 h) | How long a parked tool call waits for the client's result. A lower value is raised to 60 min with one warning. |
 | `M365_NATIVE_MCP_KEEPALIVE_MS` | `15000` | SSE comment-frame keepalive interval while a `tools/call` is parked, so a long-held call doesn't idle out on Microsoft's side with no bytes on the wire. `0` disables it. |
 | `M365_NATIVE_MCP_READONLY_HINT` | on | Annotate every listed tool with `readOnlyHint: true`. Set `0` to turn off. See the read-only decision below. |
 | `M365_NATIVE_STEER_TOOL_CALLS` | `2` | Queued-message steering: completed tool calls on the held turn to wait for before releasing a queued interjection at a boundary. |
