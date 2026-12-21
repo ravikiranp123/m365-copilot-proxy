@@ -6,6 +6,7 @@
  */
 
 import { CopilotSession } from "./session.js";
+import { currentAccount } from "./account-scope.js";
 import { createLogger } from "./log.js";
 import type { CopilotStream } from "./copilot.js";
 
@@ -55,7 +56,10 @@ export class NativeRunner {
   }
 
   async run(text: string, model: string, signal?: AbortSignal, turn: NativeRunTurnOptions = {}): Promise<CopilotStream> {
-    const agentId = this.host.nativeMcpAgentId;
+    // The profile serving this turn attaches its own native agent, falling back
+    // to the env/pool default the host was built with (so profiles off is
+    // unchanged).
+    const agentId = currentAccount().nativeMcpAgentId ?? this.host.nativeMcpAgentId;
     if (!agentId) throw new Error("runNative called without a native MCP agent id");
     const token = await this.host.resolveToken();
     if (!this.session) {
