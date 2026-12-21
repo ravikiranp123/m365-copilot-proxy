@@ -197,6 +197,8 @@ export interface NativeConvState {
   session: {
     readonly conversationId: string;
     readonly turnCount?: number;
+    /** Native turns run since the current conversation opened; 0 = this turn opens it. */
+    readonly nativeTurnCount?: number;
     runNative?(text: string, model: string, signal?: AbortSignal, turn?: { reasoningEffort?: string; onReasoning?: (d: string) => void }): Promise<CopilotStream>;
   };
   nativeTurn?: NativeTurn | null;
@@ -281,7 +283,11 @@ export async function handleNativeMcpCompletion(
     const tools = toNativeTools(body.tools);
     bridge.registerTools(cid, tools);
     bridge.startTurn(cid);
-    const firstTurn = conv.sentMessageCount === 0 && (conv.session.turnCount ?? 0) === 0;
+    // The conversation's first native turn: no messages sent yet AND the session
+    // has run no native turn in this conversation (nativeTurnCount, which
+    // newConversation resets — so it survives a reconnect that leaves
+    // sentMessageCount stale).
+    const firstTurn = conv.sentMessageCount === 0 && (conv.session.nativeTurnCount ?? 0) === 0;
     // A fresh turn in an existing conversation sends only the new messages; a new
     // or restarted conversation replays the whole history (F4).
     const toSend = firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount);

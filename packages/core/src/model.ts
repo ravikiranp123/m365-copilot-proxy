@@ -97,6 +97,14 @@ export class ModelSession implements TurnSession {
   private temporaryChat: boolean;
   private copilotSession: CopilotSession | null = null;
   private cachedAgentId: string | null | undefined = undefined;
+  /** The sideloaded native-MCP agent id and its session; set when the native
+   *  path is enabled (nativeMcpAgentId). */
+  private nativeMcpAgentId?: string;
+  private nativeSession: CopilotSession | null = null;
+  /** Native turns run in this session since the current conversation opened;
+   *  the native path reads it so a fresh turn's "first turn" check doesn't rely
+   *  on the pool's sentMessageCount alone. Reset on newConversation. */
+  private _nativeTurnCount = 0;
 
   /** Stable IDs reused across CopilotSession reconnections. */
   readonly sessionId: string = crypto.randomUUID();
@@ -111,11 +119,9 @@ export class ModelSession implements TurnSession {
    */
   newConversation(): void {
     this._conversationId = crypto.randomUUID();
+    this._nativeTurnCount = 0;
     this.reset();
   }
-
-  private nativeMcpAgentId?: string;
-  private nativeSession: CopilotSession | null = null;
 
   constructor(options: ModelSessionOptions = {}) {
     this.resolveToken = options.getToken ?? getToken;
@@ -128,6 +134,12 @@ export class ModelSession implements TurnSession {
   /** Whether this session can run the native MCP path. */
   get nativeMcp(): boolean {
     return !!this.nativeMcpAgentId;
+  }
+
+  /** Native turns started in the current conversation (reset on newConversation).
+   *  0 means the next native turn opens the conversation. */
+  get nativeTurnCount(): number {
+    return this._nativeTurnCount;
   }
 
   /**
@@ -153,6 +165,7 @@ export class ModelSession implements TurnSession {
         temporaryChat: this.temporaryChat,
       });
     }
+    this._nativeTurnCount++;
     log.info(`runNative: model=${model}, agent=${this.nativeMcpAgentId}, turn=${this.nativeSession.turnCount}, cid=${this.conversationId}`);
     return this.nativeSession.chat(token, text, model, signal, {
       onReasoning: turn.onReasoning,

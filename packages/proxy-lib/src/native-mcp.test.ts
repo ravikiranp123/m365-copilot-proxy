@@ -320,7 +320,7 @@ describe("handleNativeMcpCompletion", () => {
     const bridge = new McpToolBridge({ timeoutMs: 1000 });
     const run = vi.fn(async (_text: string) => fakeStream(["ok"]));
     const state: NativeConvState = {
-      session: { conversationId: "cid-1", turnCount: 1, runNative: run },
+      session: { conversationId: "cid-1", turnCount: 1, nativeTurnCount: 1, runNative: run },
       sentMessageCount: 2, nativeTurn: null, activeRequests: 0, lastReply: "earlier",
     };
     const msgs = [
