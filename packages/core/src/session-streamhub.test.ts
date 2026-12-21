@@ -448,3 +448,35 @@ describe("thinking levels (§73)", () => {
     expect(await request("gpt-6.2-astra", "max")).not.toHaveProperty("thinkingLevel");
   });
 });
+
+describe("native MCP StreamHub variants (F71.24/F71.25)", () => {
+  beforeAll(() => { process.env.M365_TRANSPORT = "streamhub"; });
+  afterAll(() => { delete process.env.M365_TRANSPORT; });
+  afterEach(() => { fake.state.sockets.length = 0; });
+
+  async function nativeTurn(session: CopilotSession, model: string) {
+    fake.state.script = [restate("m1"), part({ w: "ok" }), end];
+    const stream = await session.chat(TOKEN, "hi", model);
+    for await (const _ of stream) { /* drain */ }
+    const ws = fake.state.sockets[fake.state.sockets.length - 1];
+    const req = ws.sent.find((f: any) => f.item?.type === "chat_request").item.chatStreamRequest;
+    return { variants: new URL(ws.url).searchParams.get("variants") ?? "", req };
+  }
+
+  it("appends the model variant and keeps the agent on StreamHub with nativeMcp", async () => {
+    const { variants, req } = await nativeTurn(new CopilotSession({ agentId: "T_x.agent", nativeMcp: true }), "gpt-6.1-sol");
+    expect(variants.split(",")).toContain("feature.enableFluxV4");
+    expect(req.threadLevelGptId).toEqual({ id: "T_x.agent", source: "MOS3" });
+  });
+
+  it("adds no model variant and drops the agent without nativeMcp", async () => {
+    const { variants, req } = await nativeTurn(new CopilotSession({ agentId: "T_x.agent" }), "gpt-6.1-sol");
+    expect(variants.split(",")).not.toContain("feature.enableFluxV4");
+    expect(req.threadLevelGptId).toEqual({});
+  });
+
+  it("appends no variant for a model without a row, even with nativeMcp", async () => {
+    const { variants } = await nativeTurn(new CopilotSession({ agentId: "T_x.agent", nativeMcp: true }), "claude-opus-4.8");
+    expect(variants).not.toContain("feature.enableFluxV4");
+  });
+});
