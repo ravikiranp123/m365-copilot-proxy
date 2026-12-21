@@ -431,12 +431,12 @@ Steps:
 
    ```sh
    M365_PROXY_KEY_FILE=~/.config/opencode-m365/harness/proxy.key \
-   pnpm harness:install dev \
-     --origin https://your-tunnel.example.com \
-     --env-file ~/.config/opencode-m365/harness/dev.env
+   pnpm harness:install dev --origin https://your-tunnel.example.com
    ```
 
-   This writes `scripts/da-app/out/copilot-harness-dev.zip`, prints the upload steps and waits.
+   This writes `scripts/da-app/out/copilot-harness-dev.zip`, prints the upload steps and waits
+   for the agent id (`--agent-env <path>` changes where it is saved; default
+   `~/.config/opencode-m365/harness/dev.env`).
 3. Upload the ZIP: Microsoft 365 admin center → Agents → All agents → Registry → Add agent →
    Choose file → Publish and Deploy to "Just me".
 4. Open the agent ("Copilot Harness Dev") in Copilot, copy its full id

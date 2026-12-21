@@ -1,19 +1,22 @@
 #!/usr/bin/env node
 // Install flow for the Copilot Harness declarative agent.
 //
-//   pnpm harness:install <dev|prod> --origin <https url> --env-file <path> [--name <display name>]
+//   pnpm harness:install <dev|prod> --origin <https url> [--agent-env <path>] [--name <display name>]
 //
 // It builds the ZIP (scripts/da-app/build-copilot-harness.mjs), prints the
 // admin-center upload steps, then prompts for the full agent id Microsoft's
 // registry assigns (T_<guid>.copilotHarnessAgent, read from the agent's detail
 // page in Copilot), validates its shape, and writes M365_NATIVE_MCP_AGENT_ID to
-// the env file named by --env-file.
+// the env file named by --agent-env (default ~/.config/opencode-m365/harness/<env>.env).
+// Not --env-file: Node 24 reads that flag anywhere in argv, even after the script
+// path, and exits with "node: <path>: not found" before this script runs.
 //
 // Out of scope for now (decided live, plan step 9.2): the priming turn and 7b
 // tool-permissions browser automation. Until measured, tool permissions are
 // granted by hand in Settings → Data controls (see docs/native-mcp.md).
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -32,8 +35,8 @@ export function isValidAgentId(value) {
 export function uploadSteps(zipRel) {
   return [
     "Upload the package in the Microsoft 365 admin center:",
-    "  1. Microsoft 365 admin center → Settings → Integrated apps → (or Copilot → Agents)",
-    "  2. Agents → All agents → Registry → Add agent → Choose file",
+    "  1. Open https://admin.microsoft.com (older layouts: Settings → Integrated apps → Upload custom apps)",
+    "  2. Agents → All agents → Registry → Add agent",
     `  3. Choose file: ${zipRel}`,
     "  4. Publish, then Deploy to \"Just me\"",
     "  5. Open the deployed agent in Copilot and copy its full id (T_<guid>.copilotHarnessAgent)",
@@ -68,7 +71,7 @@ function parseArgs(argv) {
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--origin") args.origin = argv[++i];
-    else if (a === "--env-file") args.envFile = argv[++i];
+    else if (a === "--agent-env") args.envFile = argv[++i];
     else if (a === "--name") args.name = argv[++i];
     else if (a === "--app-id") args.appId = argv[++i];
     else if (a === "--new-app-id") args.newAppId = true;
@@ -86,7 +89,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.env !== "dev" && args.env !== "prod") { console.error("[install] the first argument must be dev or prod"); process.exit(1); }
   if (!args.origin) { console.error("[install] pass --origin <https url>"); process.exit(1); }
-  if (!args.envFile) { console.error("[install] pass --env-file <path> for M365_NATIVE_MCP_AGENT_ID"); process.exit(1); }
+  args.envFile ??= join(homedir(), ".config", "opencode-m365", "harness", `${args.env}.env`);
 
   // Build the ZIP.
   const buildArgs = ["scripts/da-app/build-copilot-harness.mjs", args.env, "--origin", args.origin];
@@ -110,7 +113,7 @@ async function main() {
   if (!agentId) { console.error("[install] no valid agent id entered; nothing written."); process.exit(1); }
 
   writeAgentIdToEnvFile(args.envFile, agentId);
-  console.log(`[install] wrote M365_NATIVE_MCP_AGENT_ID to ${relative(REPO, args.envFile)}`);
+  console.log(`[install] wrote M365_NATIVE_MCP_AGENT_ID to ${args.envFile}`);
   console.log("[install] grant tool permissions by hand in Settings → Data controls until the live step measures the layout (docs/native-mcp.md).");
 }
 

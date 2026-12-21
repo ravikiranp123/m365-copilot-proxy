@@ -84,7 +84,7 @@ HTTPS origin (tunnel or reverse proxy) that forwards to the proxy's port; Micros
 # Build + install the dev harness (dev origin on :4241):
 pnpm harness:install dev \
   --origin https://copilot-harness-dev.example.com \
-  --env-file ~/.config/opencode-m365/harness/dev.env
+  --agent-env ~/.config/opencode-m365/harness/dev.env   # optional; this is the default
 ```
 
 `harness:install`:
@@ -96,7 +96,9 @@ pnpm harness:install dev \
    "Just me".
 3. Prompts for the full agent id Microsoft assigns (`T_<guid>.copilotHarnessAgent`,
    read from the agent's detail page in Copilot), validates its shape, and writes
-   `M365_NATIVE_MCP_AGENT_ID` to the `--env-file`. The proxy does not read that file;
+   `M365_NATIVE_MCP_AGENT_ID` to the `--agent-env` file (default
+   `~/.config/opencode-m365/harness/<env>.env`; not `--env-file`, which Node itself grabs from
+   argv). The proxy does not read that file;
    export it before starting (`set -a; . dev.env; set +a`).
 
 ### App id lifecycle
