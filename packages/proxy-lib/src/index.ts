@@ -35,6 +35,13 @@ export {
   type ToolCallResult,
 } from "./mcp-bridge.js";
 export { createNativeMcpHandler, type NativeMcpHandler, type NativeMcpHandlerOptions } from "./mcp-server/handler.js";
+export {
+  formatNativeMcpPrompt,
+  nativeMcpToolNames,
+  NATIVE_MCP_CONTINUATION_SENTENCE,
+  NATIVE_MCP_FIRST_TURN_TEMPLATE,
+  NATIVE_MCP_PROMPT_STRINGS,
+} from "./mcp-prompt.js";
 
 // Re-export tool utilities from core
 export {
