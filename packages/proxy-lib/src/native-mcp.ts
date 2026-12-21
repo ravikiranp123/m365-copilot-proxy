@@ -20,6 +20,7 @@ import { type CopilotStream, type Message, getTransport, ModelSession } from "@m
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
 import { formatNativeMcpPrompt } from "./mcp-prompt.js";
 import { streamErrorsAsText, streamErrorText } from "./harness.js";
+import { joinInterjections, shouldReleaseOpenTurn, type SteerState } from "./native-steer.js";
 import type { NativeTool } from "./mcp-bridge.js";
 
 /** The configured native agent id, or undefined when the path is off. */
@@ -80,16 +81,25 @@ export class NativeTurn {
   pendingCall: ParkedToolCall | null = null;
   /** Aborts the upstream M365 turn: the signal passed to runNative. */
   readonly abort: AbortController;
+  /** Parked calls the client has resolved so far this turn (steering rule a). */
+  toolCallsCompleted = 0;
 
   constructor(
     private readonly stream: CopilotStream,
     private readonly bridge: McpToolBridge,
     private readonly cid: string,
     abort: AbortController,
+    /** Live CoT-block counter the turn's onReasoning increments (steering rule b). */
+    private readonly reasoning: { blocks: number } = { blocks: 0 },
   ) {
     this.abort = abort;
     void this.consumeStream();
     void this.consumeBridge();
+  }
+
+  /** Chain-of-thought blocks M365 has emitted this turn (steering rule b). */
+  get thinkingBlocks(): number {
+    return this.reasoning.blocks;
   }
 
   private push(event: TurnEvent): void {
@@ -130,6 +140,7 @@ export class NativeTurn {
     if (!this.pendingCall) return false;
     const ok = this.bridge.resolveToolResult(this.cid, this.pendingCall.callId, content, isError);
     this.pendingCall = null;
+    if (ok) this.toolCallsCompleted++;
     return ok;
   }
 
@@ -210,6 +221,11 @@ export interface NativeConvState {
   /** replyKey of the last reply (the tool-call id on a tool_calls turn, else the
    *  trimmed text), so SessionPool.resolve matches this conversation's follow-up. */
   lastReply: string | null;
+  /** Steering: queued interjection messages held on the open turn, released only
+   *  at a boundary (native-steer.ts). Undefined/empty when none are queued. */
+  heldInterjections?: Message[];
+  /** The snapshot taken when the first interjection was queued; null when none. */
+  steer?: SteerState | null;
 }
 
 export interface NativeMcpRequest {
@@ -235,6 +251,32 @@ export interface NativeMcpOptions {
 const EMPTY_RESPONSE_MESSAGE =
   "M365 Copilot returned an empty response — likely a content filter, an invalid agent/session, or a transient upstream error.";
 const EMPTY_RESPONSE_TYPE = "upstream_empty_response";
+
+/**
+ * Find the held call's tool result anywhere in a request's messages (not only a
+ * strict trailing-tool run), so a trailing `user` interjection after it does not
+ * hide the continuation. Returns the result message and its index.
+ */
+export function findHeldToolResult(messages: Message[], callId: string): { index: number; message: Message } | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "tool" && messages[i].tool_call_id === callId) return { index: i, message: messages[i] };
+  }
+  return undefined;
+}
+
+/** The trailing `user` interjection messages after a given index. */
+export function trailingUserInterjections(messages: Message[], afterIndex: number): Message[] {
+  return messages.slice(afterIndex + 1).filter((m) => m.role === "user");
+}
+
+/** Fold a released interjection into a tool result's content: the model reads the
+ *  tool's real result, then the user's steering note, in one continuation. */
+export function appendInterjection(content: unknown, interjections: Message[]): unknown {
+  const note = joinInterjections(interjections);
+  if (!note) return content;
+  const steer = { type: "text", text: `The user sent this message while the tool was running; take it into account:\n${note}` };
+  return Array.isArray(content) ? [...content, steer] : [{ type: "text", text: String(content ?? "") }, steer];
+}
 
 /** The MCP content for a `role: tool` message the client returned. */
 function toolResultContent(message: Message): unknown {
@@ -300,20 +342,39 @@ export async function handleNativeMcpCompletion(
 ): Promise<Response> {
   const { bridge, model, responseModel, signal } = opts;
   const cid = conv.session.conversationId;
-  const trailing = trailingToolResults(body.messages);
 
-  // A continuation only when the held turn is still open and its parked call's id
-  // is in this request's trailing tool results. A trailing result that names no
-  // held call is a fresh turn (F6), not a mis-resolution of the last one.
+  // A continuation when the held turn is still open and its parked call's id
+  // appears as a tool result ANYWHERE in this request's messages — even when a
+  // `user` interjection trails it (steering). A request that names no held call
+  // is a fresh turn (F6), not a mis-resolution of the last one.
   const held = conv.nativeTurn ?? null;
-  const match = held && !held.isFinished && held.pendingCall
-    ? trailing.find((m) => m.tool_call_id === held.pendingCall!.callId)
+  const toolMatch = held && !held.isFinished && held.pendingCall
+    ? findHeldToolResult(body.messages, held.pendingCall.callId)
     : undefined;
 
   let turn: NativeTurn;
-  if (held && match) {
-    // Continuation: hand the client's tool result back to the held turn.
-    held.resolvePending(toolResultContent(match));
+  if (held && toolMatch) {
+    // Queue any trailing `user` interjection(s) after the tool result; they are
+    // held and released only at a boundary (never sent as a bare turn).
+    const interjections = trailingUserInterjections(body.messages, toolMatch.index);
+    if (interjections.length > 0) {
+      conv.heldInterjections = [...(conv.heldInterjections ?? []), ...interjections];
+      conv.steer ??= { queuedAt: Date.now(), toolCallsAtQueue: held.toolCallsCompleted, thinkingAtQueue: held.thinkingBlocks };
+    }
+    // Continuation: hand the client's tool result back to the held turn. When a
+    // queued interjection is due for release, fold it into this tool result
+    // (delivered at the tool-call boundary; rules a/b/d). Otherwise keep holding.
+    // This tool result is itself a completion, so count it toward rule (a).
+    let content = toolResultContent(toolMatch.message);
+    if ((conv.heldInterjections?.length ?? 0) > 0 && conv.steer) {
+      const counters = { toolCallsCompleted: held.toolCallsCompleted + 1, thinkingBlocks: held.thinkingBlocks };
+      if (shouldReleaseOpenTurn(conv.steer, counters, Date.now())) {
+        content = appendInterjection(content, conv.heldInterjections!);
+        conv.heldInterjections = [];
+        conv.steer = null;
+      }
+    }
+    held.resolvePending(content);
     conv.sentMessageCount = body.messages.length;
     turn = held;
   } else {
@@ -337,13 +398,18 @@ export async function handleNativeMcpCompletion(
     const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
+    // Count CoT blocks for the thinking-block release rule (steering rule b).
+    const reasoning = { blocks: 0 };
     let stream: CopilotStream;
     try {
-      stream = await conv.session.runNative(prompt, model, upstreamSignal, { reasoningEffort: body.reasoning_effort });
+      stream = await conv.session.runNative(prompt, model, upstreamSignal, {
+        reasoningEffort: body.reasoning_effort,
+        onReasoning: () => { reasoning.blocks++; },
+      });
     } catch (err) {
       return jsonError(502, err instanceof Error ? err.message : String(err));
     }
-    turn = new NativeTurn(stream, bridge, cid, abort);
+    turn = new NativeTurn(stream, bridge, cid, abort, reasoning);
     conv.nativeTurn = turn;
     conv.sentMessageCount = body.messages.length;
   }
@@ -378,6 +444,13 @@ function openAiToolCall(call: ParkedToolCall): { id: string; type: "function"; f
  *  request: the tool-call id on a tool_calls turn, else the trimmed text. */
 function noteReply(conv: NativeConvState, reply: { callId: string } | { text: string }): void {
   conv.lastReply = "callId" in reply ? reply.callId : reply.text.trim();
+}
+
+/** The native turn is over: drop it and any held steering state. */
+function endNativeTurn(conv: NativeConvState): void {
+  conv.nativeTurn = null;
+  conv.heldInterjections = [];
+  conv.steer = null;
 }
 
 function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: string, errorsAsText: boolean, done: () => void): Response {
@@ -418,17 +491,17 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
               send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
             }
             noteReply(conv, { text });
-            conv.nativeTurn = null;
+            endNativeTurn(conv);
             break;
           case "cancel":
             send({ ...base, choices: [{ index: 0, delta: { content: `\n\n(${outcome.reason})` }, finish_reason: "stop" }] });
             noteReply(conv, { text });
-            conv.nativeTurn = null;
+            endNativeTurn(conv);
             break;
           case "error":
             send({ ...base, choices: [{ index: 0, delta: { content: `\n\n(${outcome.message})` }, finish_reason: "stop" }] });
             noteReply(conv, { text });
-            conv.nativeTurn = null;
+            endNativeTurn(conv);
             break;
         }
         controller.enqueue(enc.encode("data: [DONE]\n\n"));
@@ -456,7 +529,7 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
       });
     }
     noteReply(conv, { text });
-    conv.nativeTurn = null;
+    endNativeTurn(conv);
     // No text and no tool call: an empty upstream reply, surfaced as the prompt
     // path's 502 (nothing is committed yet on the non-stream path).
     if (outcome.kind === "done" && text === "") {

@@ -413,3 +413,109 @@ describe("handleNativeMcpCompletion", () => {
     expect(state.nativeTurn).toBeNull();
   });
 });
+
+describe("native MCP steering (queued interjections)", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  // Open a held native turn parked on one tool call. The stream stays open until
+  // `release()` lets it yield its final answer. Returns the live state.
+  async function openHeld(bridge: McpToolBridge, callId = "call_held") {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const stream = (async function* () { yield "working "; await gate; yield "done"; })() as unknown as CopilotStream;
+    (stream as any).result = { value: "Success" };
+    const run = vi.fn(async (_t: string) => stream);
+    const state: NativeConvState = {
+      session: { conversationId: "cid-s", turnCount: 0, nativeTurnCount: 0, runNative: run },
+      sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
+    };
+    const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+    const res1 = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "read the file" }], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    bridge.parkCall("cid-s", { callId, name: "read", arguments: {} });
+    await readSse(res1);
+    expect(state.nativeTurn!.pendingCall?.callId).toBe(callId);
+    return { state, release, run, tools };
+  }
+
+  const toolResult = (callId: string, content: string): Message => ({ role: "tool", tool_call_id: callId, content });
+  const userMsg = (text: string): Message => ({ role: "user", content: text });
+
+  // Test 1: a trailing [toolResult, user] is a continuation — resolvePending runs,
+  // the user is queued in heldInterjections, the turn is NOT cancelled.
+  it("recognises a continuation when a user interjection trails the tool result, and queues it", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const { state, release } = await openHeld(bridge);
+    const parked2 = bridge.parkCall("cid-s", { callId: "ignored", name: "read", arguments: {} });
+    void parked2;
+    const held = state.nativeTurn!;
+
+    const res2 = handleNativeMcpCompletion({
+      messages: [userMsg("read the file"), { role: "assistant", content: "", tool_calls: [{ id: "call_held", function: { name: "read", arguments: "{}" } }] }, toolResult("call_held", "contents"), userMsg("You have 1 orchestration message.")],
+      tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }],
+    }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    // The held turn continued (same object), the interjection was captured, nothing cancelled.
+    expect(state.nativeTurn).toBe(held);
+    expect(state.heldInterjections?.map((m) => m.content)).toEqual(["You have 1 orchestration message."]);
+    expect(held.isFinished).toBe(false);
+    release();
+    await readSse(await res2);
+  });
+
+  // Test 2: a trailing all-tool continuation (no user) is unchanged — no steering.
+  it("leaves an all-tool continuation unchanged (no interjection queued)", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const { state, release } = await openHeld(bridge);
+    const res2 = handleNativeMcpCompletion({
+      messages: [userMsg("read the file"), { role: "assistant", content: "", tool_calls: [{ id: "call_held", function: { name: "read", arguments: "{}" } }] }, toolResult("call_held", "contents")],
+      tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }],
+    }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    expect(state.heldInterjections ?? []).toEqual([]);
+    expect(state.steer ?? null).toBeNull();
+    release();
+    await readSse(await res2);
+  });
+
+  // Release after 2 tool calls: a held interjection is folded into the tool result
+  // once 2 calls have completed on the held turn since it was queued (default).
+  it("releases the interjection into the tool result after 2 completed tool calls", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const { state } = await openHeld(bridge); // held turn parked on call_held, 0 completed
+    const held = state.nativeTurn!;
+    const resolveSpy = vi.spyOn(held, "resolvePending");
+    const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+
+    // Continuation #1 resolves call_held (→ 1 completed), queues "steer me" with a
+    // snapshot of toolCallsAtQueue=0. 1-0 < 2, so the note is NOT folded in yet.
+    handleNativeMcpCompletion({ messages: [userMsg("x"), toolResult("call_held", "r1"), userMsg("steer me")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    expect(JSON.stringify(resolveSpy.mock.calls[0][0])).not.toContain("steer me");
+    expect(state.heldInterjections?.length).toBe(1);
+
+    // The held turn parks a second call; continuation #2 resolves it (→ 2 completed).
+    // 2-0 >= 2 → release: the note is folded into this tool result.
+    bridge.parkCall("cid-s", { callId: "call_2", name: "read", arguments: {} });
+    held.pendingCall = { callId: "call_2", name: "read", arguments: {} };
+    handleNativeMcpCompletion({ messages: [userMsg("x"), toolResult("call_2", "r2")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    expect(JSON.stringify(resolveSpy.mock.calls[resolveSpy.mock.calls.length - 1][0])).toContain("steer me");
+    expect(state.heldInterjections).toEqual([]);
+  });
+
+  // Release after the hold timeout, at a boundary (tool result), not mid-stream.
+  it("releases the interjection at the next tool boundary after the hold timeout", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const { state } = await openHeld(bridge);
+    const held = state.nativeTurn!;
+    const resolveSpy = vi.spyOn(held, "resolvePending");
+    const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+    // Queue the interjection with a tiny hold so the timeout fires immediately.
+    const old = process.env.M365_NATIVE_STEER_HOLD_MS;
+    process.env.M365_NATIVE_STEER_HOLD_MS = "0";
+    try {
+      handleNativeMcpCompletion({ messages: [userMsg("x"), toolResult("call_held", "r1"), userMsg("late note")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+      const content = resolveSpy.mock.calls[0][0];
+      expect(JSON.stringify(content)).toContain("late note");
+      expect(state.heldInterjections).toEqual([]);
+    } finally {
+      if (old === undefined) delete process.env.M365_NATIVE_STEER_HOLD_MS; else process.env.M365_NATIVE_STEER_HOLD_MS = old;
+    }
+  });
+});

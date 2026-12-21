@@ -1243,7 +1243,7 @@ export async function handleChatCompletion(
   // Native MCP path (M365_NATIVE_MCP_AGENT_ID): one hook, everything in native-mcp.ts.
   // tryNativeTurn returns null SYNCHRONOUSLY for a non-native request, so this does
   // not suspend here (which would disturb a concurrent same-opener's pool state).
-  const native = tryNativeTurn({ bridge: pool.mcpBridge, chat, hasTools, conv, body, model, responseModel: request.model, signal: opts.signal, streamErrors: opts.streamErrors, userAgent: opts.userAgent });
+  const native = tryNativeTurn({ bridge: pool.mcpBridge, chat, hasTools: !!hasTools, conv, body, model, responseModel: request.model, signal: opts.signal, streamErrors: opts.streamErrors, userAgent: opts.userAgent });
   if (native) return await native;
 
   // A follow-up that M365 can't have context for: the reply to the last request
