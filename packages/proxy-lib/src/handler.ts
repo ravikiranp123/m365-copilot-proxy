@@ -1242,19 +1242,17 @@ export async function handleChatCompletion(
   // requests never enter, so titles and summaries keep the prompt-emulated path.
   if (pool.mcpBridge && chat && hasTools && session instanceof ModelSession && session.nativeMcp) {
     conv.servedModel = model;
-    conv.activeRequests++;
-    try {
-      return await handleNativeMcpCompletion(body, conv, {
-        bridge: pool.mcpBridge,
-        model,
-        responseModel: request.model,
-        signal: opts.signal,
-        streamErrors: opts.streamErrors,
-        userAgent: opts.userAgent,
-      });
-    } finally {
-      conv.activeRequests--;
-    }
+    // handleNativeMcpCompletion owns activeRequests for the whole streamed
+    // response (held up across the SSE pump, not just until the Response returns),
+    // and keeps conv.lastReply / sentMessageCount for SessionPool.resolve.
+    return await handleNativeMcpCompletion(body, conv, {
+      bridge: pool.mcpBridge,
+      model,
+      responseModel: request.model,
+      signal: opts.signal,
+      streamErrors: opts.streamErrors,
+      userAgent: opts.userAgent,
+    });
   }
 
   // A follow-up that M365 can't have context for: the reply to the last request

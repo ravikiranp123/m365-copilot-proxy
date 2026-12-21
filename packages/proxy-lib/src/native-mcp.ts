@@ -78,12 +78,16 @@ export class NativeTurn {
   private finished = false;
   /** The call the client still owes a result for, if the turn is held. */
   pendingCall: ParkedToolCall | null = null;
+  /** Aborts the upstream M365 turn: the signal passed to runNative. */
+  readonly abort: AbortController;
 
   constructor(
     private readonly stream: CopilotStream,
     private readonly bridge: McpToolBridge,
     private readonly cid: string,
+    abort: AbortController,
   ) {
+    this.abort = abort;
     void this.consumeStream();
     void this.consumeBridge();
   }
@@ -157,9 +161,12 @@ export class NativeTurn {
     return this.finished;
   }
 
-  /** Cancel the held turn (client disconnect). */
+  /** Cancel the held turn (client disconnect or superseding turn): abort the
+   *  upstream M365 turn and reject any parked call. */
   cancel(reason: string): void {
+    if (this.finished) return;
     this.finished = true;
+    this.abort.abort();
     this.bridge.cancelTurn(this.cid, reason);
   }
 }
@@ -183,7 +190,9 @@ export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFir
   return formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransport());
 }
 
-/** The minimum a native turn needs from the surrounding conversation state. */
+/** The minimum a native turn needs from the surrounding conversation state.
+ *  These are the SessionPool `ConversationState` fields the native path reads
+ *  and keeps up to date (so SessionPool.resolve routes follow-ups correctly). */
 export interface NativeConvState {
   session: {
     readonly conversationId: string;
@@ -192,6 +201,13 @@ export interface NativeConvState {
   };
   nativeTurn?: NativeTurn | null;
   sentMessageCount: number;
+  /** Requests in flight: the native path holds this > 0 for the whole streamed
+   *  response, so the pool neither evicts the conversation nor routes a sibling
+   *  session's follow-up to it. */
+  activeRequests: number;
+  /** replyKey of the last reply (the tool-call id on a tool_calls turn, else the
+   *  trimmed text), so SessionPool.resolve matches this conversation's follow-up. */
+  lastReply: string | null;
 }
 
 export interface NativeMcpRequest {
@@ -241,41 +257,62 @@ export async function handleNativeMcpCompletion(
   const cid = conv.session.conversationId;
   const trailing = trailingToolResults(body.messages);
 
-  let turn = conv.nativeTurn ?? null;
-  if (turn && !turn.isFinished && trailing.length > 0 && turn.pendingCall) {
+  // A continuation only when the held turn is still open and its parked call's id
+  // is in this request's trailing tool results. A trailing result that names no
+  // held call is a fresh turn (F6), not a mis-resolution of the last one.
+  const held = conv.nativeTurn ?? null;
+  const match = held && !held.isFinished && held.pendingCall
+    ? trailing.find((m) => m.tool_call_id === held.pendingCall!.callId)
+    : undefined;
+
+  let turn: NativeTurn;
+  if (held && match) {
     // Continuation: hand the client's tool result back to the held turn.
-    const match = trailing.find((m) => m.tool_call_id === turn!.pendingCall!.callId) ?? trailing[trailing.length - 1];
-    turn.resolvePending(toolResultContent(match));
+    held.resolvePending(toolResultContent(match));
+    conv.sentMessageCount = body.messages.length;
+    turn = held;
   } else {
-    // Fresh turn.
+    // Fresh turn. Stop any turn still held for this conversation first, so its
+    // next /mcp call can't reach the new turn's listener (F2).
+    if (held && !held.isFinished) held.cancel("a new turn started before this one finished");
     if (!conv.session.runNative) {
       return jsonError(500, "the session cannot run the native MCP path");
     }
     const tools = toNativeTools(body.tools);
     bridge.registerTools(cid, tools);
     bridge.startTurn(cid);
-    const isFirstTurn = conv.sentMessageCount === 0 && (conv.session.turnCount ?? 0) === 0;
-    const prompt = nativeTurnPrompt(body.messages, tools, isFirstTurn, model);
+    const firstTurn = conv.sentMessageCount === 0 && (conv.session.turnCount ?? 0) === 0;
+    // A fresh turn in an existing conversation sends only the new messages; a new
+    // or restarted conversation replays the whole history (F4).
+    const toSend = firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount);
+    const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model);
+    const abort = new AbortController();
+    const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
     let stream: CopilotStream;
     try {
-      stream = await conv.session.runNative(prompt, model, signal, { reasoningEffort: body.reasoning_effort });
+      stream = await conv.session.runNative(prompt, model, upstreamSignal, { reasoningEffort: body.reasoning_effort });
     } catch (err) {
       return jsonError(502, err instanceof Error ? err.message : String(err));
     }
-    turn = new NativeTurn(stream, bridge, cid);
+    turn = new NativeTurn(stream, bridge, cid, abort);
     conv.nativeTurn = turn;
     conv.sentMessageCount = body.messages.length;
   }
 
   if (signal) {
-    const onAbort = () => turn?.cancel("the client disconnected");
+    const onAbort = () => turn.cancel("the client disconnected");
     signal.addEventListener("abort", onAbort, { once: true });
   }
 
+  // The request is in flight for the whole streamed response, not just until the
+  // Response object returns — hold activeRequests up across the pump (F1).
+  conv.activeRequests++;
+  const done = () => { conv.activeRequests--; };
+
   const errorsAsText = opts.streamErrors ? opts.streamErrors === "text" : streamErrorsAsText(opts.userAgent);
   return body.stream === false
-    ? nativeJsonResponse(turn, conv, responseModel)
-    : nativeSseResponse(turn, conv, responseModel, errorsAsText);
+    ? nativeJsonResponse(turn, conv, responseModel, done)
+    : nativeSseResponse(turn, conv, responseModel, errorsAsText, done);
 }
 
 const enc = new TextEncoder();
@@ -284,7 +321,13 @@ function openAiToolCall(call: ParkedToolCall): { id: string; type: "function"; f
   return { id: call.callId, type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) } };
 }
 
-function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: string, errorsAsText: boolean): Response {
+/** Record the reply so SessionPool.resolve matches this conversation's next
+ *  request: the tool-call id on a tool_calls turn, else the trimmed text. */
+function noteReply(conv: NativeConvState, reply: { callId: string } | { text: string }): void {
+  conv.lastReply = "callId" in reply ? reply.callId : reply.text.trim();
+}
+
+function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: string, errorsAsText: boolean, done: () => void): Response {
   const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
   const created = Math.floor(Date.now() / 1000);
   const base = { id, object: "chat.completion.chunk", created, model };
@@ -292,72 +335,88 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
     async start(controller) {
       const send = (obj: unknown) => controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`));
       send({ ...base, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] });
-      let streamed = 0;
-      const outcome = await turn.pump((delta) => {
-        streamed += delta.length;
-        send({ ...base, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] });
-      });
-      switch (outcome.kind) {
-        case "tool_calls":
-          send({ ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...openAiToolCall(outcome.call) }] }, finish_reason: null }] });
-          send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
-          break;
-        case "done":
-          // A turn that produced no text and no tool call is an empty upstream
-          // reply, like the prompt path's: surface it as the same error after the
-          // committed 200, per streamErrors mode.
-          if (streamed === 0) {
-            if (errorsAsText) {
-              const reason = streamErrorText({ message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE });
-              send({ ...base, choices: [{ index: 0, delta: { content: reason }, finish_reason: null }] });
-              send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
+      let text = "";
+      try {
+        const outcome = await turn.pump((delta) => {
+          text += delta;
+          send({ ...base, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] });
+        });
+        switch (outcome.kind) {
+          case "tool_calls":
+            send({ ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...openAiToolCall(outcome.call) }] }, finish_reason: null }] });
+            send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
+            // The turn stays held for the client's tool result; the next request
+            // continues it, matched by this call id.
+            noteReply(conv, { callId: outcome.call.callId });
+            break;
+          case "done":
+            // A turn that produced no text and no tool call is an empty upstream
+            // reply, like the prompt path's: surface it as the same error after the
+            // committed 200, per streamErrors mode.
+            if (text.length === 0) {
+              if (errorsAsText) {
+                const reason = streamErrorText({ message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE });
+                send({ ...base, choices: [{ index: 0, delta: { content: reason }, finish_reason: null }] });
+                send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
+              } else {
+                send({ ...base, error: { message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE } });
+              }
             } else {
-              send({ ...base, error: { message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE } });
+              send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
             }
-          } else {
-            send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
-          }
-          conv.nativeTurn = null;
-          break;
-        case "cancel":
-          send({ ...base, choices: [{ index: 0, delta: { content: `\n\n(${outcome.reason})` }, finish_reason: "stop" }] });
-          conv.nativeTurn = null;
-          break;
-        case "error":
-          send({ ...base, choices: [{ index: 0, delta: { content: `\n\n(${outcome.message})` }, finish_reason: "stop" }] });
-          conv.nativeTurn = null;
-          break;
+            noteReply(conv, { text });
+            conv.nativeTurn = null;
+            break;
+          case "cancel":
+            send({ ...base, choices: [{ index: 0, delta: { content: `\n\n(${outcome.reason})` }, finish_reason: "stop" }] });
+            noteReply(conv, { text });
+            conv.nativeTurn = null;
+            break;
+          case "error":
+            send({ ...base, choices: [{ index: 0, delta: { content: `\n\n(${outcome.message})` }, finish_reason: "stop" }] });
+            noteReply(conv, { text });
+            conv.nativeTurn = null;
+            break;
+        }
+        controller.enqueue(enc.encode("data: [DONE]\n\n"));
+        controller.close();
+      } finally {
+        done();
       }
-      controller.enqueue(enc.encode("data: [DONE]\n\n"));
-      controller.close();
     },
   });
   return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
 }
 
-async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model: string): Promise<Response> {
-  let text = "";
-  const outcome = await turn.pump((delta) => { text += delta; });
-  const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
-  const created = Math.floor(Date.now() / 1000);
-  const base = { id, object: "chat.completion", created, model };
-  if (outcome.kind === "tool_calls") {
+async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model: string, done: () => void): Promise<Response> {
+  try {
+    let text = "";
+    const outcome = await turn.pump((delta) => { text += delta; });
+    const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
+    const created = Math.floor(Date.now() / 1000);
+    const base = { id, object: "chat.completion", created, model };
+    if (outcome.kind === "tool_calls") {
+      noteReply(conv, { callId: outcome.call.callId });
+      return jsonResponse(200, {
+        ...base,
+        choices: [{ index: 0, message: { role: "assistant", content: text || null, tool_calls: [openAiToolCall(outcome.call)] }, finish_reason: "tool_calls" }],
+      });
+    }
+    noteReply(conv, { text });
+    conv.nativeTurn = null;
+    // No text and no tool call: an empty upstream reply, surfaced as the prompt
+    // path's 502 (nothing is committed yet on the non-stream path).
+    if (outcome.kind === "done" && text === "") {
+      return jsonResponse(502, { error: { message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE } });
+    }
+    const suffix = outcome.kind === "cancel" ? `\n\n(${outcome.reason})` : outcome.kind === "error" ? `\n\n(${outcome.message})` : "";
     return jsonResponse(200, {
       ...base,
-      choices: [{ index: 0, message: { role: "assistant", content: text || null, tool_calls: [openAiToolCall(outcome.call)] }, finish_reason: "tool_calls" }],
+      choices: [{ index: 0, message: { role: "assistant", content: text + suffix }, finish_reason: "stop" }],
     });
+  } finally {
+    done();
   }
-  conv.nativeTurn = null;
-  // No text and no tool call: an empty upstream reply, surfaced as the prompt
-  // path's 502 (nothing is committed yet on the non-stream path).
-  if (outcome.kind === "done" && text === "") {
-    return jsonResponse(502, { error: { message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE } });
-  }
-  const suffix = outcome.kind === "cancel" ? `\n\n(${outcome.reason})` : outcome.kind === "error" ? `\n\n(${outcome.message})` : "";
-  return jsonResponse(200, {
-    ...base,
-    choices: [{ index: 0, message: { role: "assistant", content: text + suffix }, finish_reason: "stop" }],
-  });
 }
 
 function jsonResponse(status: number, body: unknown): Response {

@@ -71,12 +71,14 @@ async function readSse(res: Response): Promise<Record<string, unknown>[]> {
 describe("handleNativeMcpCompletion", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  function conv(stream: CopilotStream): { state: NativeConvState; runNative: ReturnType<typeof vi.fn> } {
+  function conv(stream: CopilotStream, cid = "cid-1"): { state: NativeConvState; runNative: ReturnType<typeof vi.fn> } {
     const runNative = vi.fn(async () => stream);
     const state: NativeConvState = {
-      session: { conversationId: "cid-1", turnCount: 0, runNative },
+      session: { conversationId: cid, turnCount: 0, runNative },
       sentMessageCount: 0,
       nativeTurn: null,
+      activeRequests: 0,
+      lastReply: null,
     };
     return { state, runNative };
   }
@@ -212,5 +214,165 @@ describe("handleNativeMcpCompletion", () => {
     expect(content).toMatch(/empty response/i);
     expect((chunks[chunks.length - 1].choices as any)[0].finish_reason).toBe("stop");
     expect(state.nativeTurn).toBeNull();
+  });
+
+  // F1: pool bookkeeping — activeRequests held across the SSE pump, lastReply set.
+  it("holds activeRequests up across the stream and clears it only when the SSE ends", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const { state } = conv(fakeStream(["Hello", " world"]));
+    const res = await handleNativeMcpCompletion(
+      { messages: [{ role: "user", content: "hi" }], tools: [] },
+      state,
+      { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" },
+    );
+    // The Response has returned but the stream has not been drained: still in flight.
+    expect(state.activeRequests).toBe(1);
+    await readSse(res);
+    expect(state.activeRequests).toBe(0);
+    // A text turn records its trimmed text as lastReply.
+    expect(state.lastReply).toBe("Hello world");
+  });
+
+  it("records the tool-call id as lastReply when the turn holds for a tool call", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const idleStream = (async function* () { yield "working"; await new Promise(() => {}); })() as unknown as CopilotStream;
+    const { state } = conv(idleStream);
+    const res = await handleNativeMcpCompletion(
+      { messages: [{ role: "user", content: "read it" }], tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }] },
+      state,
+      { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" },
+    );
+    bridge.parkCall("cid-1", { callId: "call_zzz", name: "read", arguments: {} });
+    await readSse(res);
+    expect(state.lastReply).toBe("call_zzz");
+    expect(state.activeRequests).toBe(0);
+  });
+
+  // F1 end-to-end: two sessions sharing the same opener each hold their own turn.
+  it("keeps two conversations' bookkeeping independent", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const idle = () => (async function* () { yield "w"; await new Promise(() => {}); })() as unknown as CopilotStream;
+    const a = conv(idle(), "cid-a");
+    const b = conv(idle(), "cid-b");
+    const toolReq = { messages: [{ role: "user" as const, content: "read it" }], tools: [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }] };
+    const resA = await handleNativeMcpCompletion(toolReq, a.state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    const resB = await handleNativeMcpCompletion(toolReq, b.state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    bridge.parkCall("cid-a", { callId: "call_a", name: "read", arguments: {} });
+    bridge.parkCall("cid-b", { callId: "call_b", name: "read", arguments: {} });
+    await Promise.all([readSse(resA), readSse(resB)]);
+    expect(a.state.lastReply).toBe("call_a");
+    expect(b.state.lastReply).toBe("call_b");
+    expect(a.state.nativeTurn!.pendingCall?.callId).toBe("call_a");
+    expect(b.state.nativeTurn!.pendingCall?.callId).toBe("call_b");
+  });
+
+  // F2: a fresh turn cancels the old unfinished turn before starting the new one.
+  it("cancels and aborts the previous held turn when a fresh turn starts", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const idle = (async function* () { yield "a"; await new Promise(() => {}); })() as unknown as CopilotStream;
+    const { state } = conv(idle);
+    const res1 = await handleNativeMcpCompletion(
+      { messages: [{ role: "user", content: "read it" }], tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }] },
+      state,
+      { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" },
+    );
+    bridge.parkCall("cid-1", { callId: "call_old", name: "read", arguments: {} });
+    await readSse(res1);
+    const held = state.nativeTurn!;
+    expect(held.abort.signal.aborted).toBe(false);
+
+    // A new tool request with NO trailing tool result is a fresh turn: it must
+    // cancel + abort the held one.
+    state.session.runNative = vi.fn(async () => fakeStream(["fresh"]));
+    const res2 = await handleNativeMcpCompletion(
+      { messages: [{ role: "user", content: "different" }], tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }] },
+      state,
+      { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" },
+    );
+    expect(held.isFinished).toBe(true);
+    expect(held.abort.signal.aborted).toBe(true);
+    await readSse(res2);
+  });
+
+  // F3: a client abort aborts the upstream turn's signal.
+  it("aborts the upstream turn when the client disconnects", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const idle = (async function* () { yield "a"; await new Promise(() => {}); })() as unknown as CopilotStream;
+    const ac = new AbortController();
+    let passedSignal: AbortSignal | undefined;
+    const state: NativeConvState = {
+      session: { conversationId: "cid-1", turnCount: 0, runNative: async (_t, _m, signal) => { passedSignal = signal; return idle; } },
+      sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
+    };
+    const resP = handleNativeMcpCompletion(
+      { messages: [{ role: "user", content: "read it" }], tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }] },
+      state,
+      { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8", signal: ac.signal },
+    );
+    await resP;
+    expect(passedSignal?.aborted).toBe(false);
+    ac.abort();
+    expect(passedSignal?.aborted).toBe(true);
+  });
+
+  // F4: a fresh turn in an existing conversation sends only the new messages.
+  it("sends only the new messages on a fresh turn in an existing conversation", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const run = vi.fn(async (_text: string) => fakeStream(["ok"]));
+    const state: NativeConvState = {
+      session: { conversationId: "cid-1", turnCount: 1, runNative: run },
+      sentMessageCount: 2, nativeTurn: null, activeRequests: 0, lastReply: "earlier",
+    };
+    const msgs = [
+      { role: "user" as const, content: "one" },
+      { role: "assistant" as const, content: "earlier" },
+      { role: "user" as const, content: "two" },
+    ];
+    const res = await handleNativeMcpCompletion({ messages: msgs, tools: [] }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    await readSse(res);
+    const prompt = run.mock.calls[0][0] as string;
+    expect(prompt).toContain("two");
+    expect(prompt).not.toContain("one");
+  });
+
+  it("replays the whole history on the first turn of a conversation", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const run = vi.fn(async (_text: string) => fakeStream(["ok"]));
+    const state: NativeConvState = {
+      session: { conversationId: "cid-1", turnCount: 0, runNative: run },
+      sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
+    };
+    const res = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "one" }, { role: "user", content: "two" }], tools: [] }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    await readSse(res);
+    const prompt = run.mock.calls[0][0] as string;
+    expect(prompt).toContain("one");
+    expect(prompt).toContain("two");
+  });
+
+  // F6: trailing tool results with no matching held call start a fresh turn.
+  it("treats trailing tool results that match no held call as a fresh turn", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const idle = (async function* () { yield "a"; await new Promise(() => {}); })() as unknown as CopilotStream;
+    const { state } = conv(idle);
+    const res1 = await handleNativeMcpCompletion(
+      { messages: [{ role: "user", content: "read it" }], tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }] },
+      state,
+      { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" },
+    );
+    bridge.parkCall("cid-1", { callId: "call_held", name: "read", arguments: {} });
+    await readSse(res1);
+    const held = state.nativeTurn!;
+
+    // A request whose trailing tool result names a DIFFERENT call id: fresh turn.
+    const run2 = vi.fn(async () => fakeStream(["fresh"]));
+    state.session.runNative = run2;
+    const res2 = await handleNativeMcpCompletion(
+      { messages: [{ role: "user", content: "x" }, { role: "assistant", content: "", tool_calls: [{ id: "call_other", function: { name: "read", arguments: "{}" } }] }, { role: "tool", tool_call_id: "call_other", content: "r" }], tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }] },
+      state,
+      { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" },
+    );
+    expect(held.isFinished).toBe(true);
+    expect(run2).toHaveBeenCalledTimes(1);
+    await readSse(res2);
   });
 });
