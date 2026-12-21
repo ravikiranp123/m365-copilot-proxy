@@ -1,6 +1,6 @@
 import WebSocket from "ws";
 import { envFlag } from "./env-flags.js";
-import { nativeModelConfig } from "./native-models.js";
+import { nativeSettings } from "./native-models.js";
 import type { ImageAnnotation } from "./image-input.js";
 import type { FileAnnotation } from "./file-upload.js";
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -19,6 +19,8 @@ import {
 import {
   decodeJwt,
   getToneForModel,
+  getScenarioForModel,
+  getTransport,
   getTurnRouting,
   thinkingLevelFor,
   toneUsesWebSearch,
@@ -646,20 +648,19 @@ export class CopilotSession {
     // See getScenarioForModel / docs §5.
     const tone = getToneForModel(model);
     const thinkingLevel = thinkingLevelFor(tone, opts?.reasoningEffort);
-    // Native MCP reads this turn's routing from config/native-models.json (the
-    // declarative-agent path only); agent-less turns keep getTurnRouting. The
-    // config's scenario/licenseType are still overridden by M365_SCENARIO /
-    // M365_LICENSE_TYPE, the way getTurnRouting honours them.
+    // Native MCP (the declarative-agent path): transport comes from M365_TRANSPORT
+    // (getTransport) and scenario/licenseType from the upstream per-model routing
+    // (getScenarioForModel, which honours M365_SCENARIO / M365_LICENSE_TYPE); the
+    // config only adds this transport's streamHubVariants and continuationHint.
+    // Agent-less turns keep getTurnRouting unchanged.
     const nativeMcpAgent = this.nativeMcp && !!this.agentId;
-    const nativeRow = nativeMcpAgent ? nativeModelConfig(model) : undefined;
-    const base = getTurnRouting(model);
-    const transport = nativeRow ? nativeRow.transport : base.transport;
-    const scenario = nativeRow ? (process.env.M365_SCENARIO ?? nativeRow.scenario) : base.scenario;
-    const licenseType = nativeRow ? (process.env.M365_LICENSE_TYPE ?? nativeRow.licenseType) : base.licenseType;
+    const { transport, scenario, licenseType } = nativeMcpAgent
+      ? { transport: getTransport(), ...getScenarioForModel(model) }
+      : getTurnRouting(model);
     const streamHub = transport === "streamhub";
     log.info(`Routing: tone=${tone}${thinkingLevel ? `, thinkingLevel=${thinkingLevel}` : ""}, scenario=${scenario}, licenseType=${licenseType}, transport=${transport}`);
 
-    const extraVariants = nativeRow?.streamHubVariants ?? [];
+    const extraVariants = nativeMcpAgent ? nativeSettings(model, transport).streamHubVariants : [];
     const params = streamHub
       ? buildStreamHubParams({
           requestId,

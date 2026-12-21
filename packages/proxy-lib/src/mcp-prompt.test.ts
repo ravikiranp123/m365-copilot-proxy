@@ -21,7 +21,7 @@ describe("nativeMcpToolNames", () => {
 
 describe("formatNativeMcpPrompt turn 0", () => {
   it("places one descriptive sentence listing the workspace tools after the last system message", () => {
-    const out = formatNativeMcpPrompt([sys("you are helpful"), user("read the file")], tools, true, "claude-opus-4.8");
+    const out = formatNativeMcpPrompt([sys("you are helpful"), user("read the file")], tools, true, "claude-opus-4.8", "streamhub");
     expect(out).toContain("workspace_read");
     expect(out).toContain("workspace_bash");
     // The sentence sits after the system block and before the user turn.
@@ -34,22 +34,27 @@ describe("formatNativeMcpPrompt turn 0", () => {
   });
 
   it("puts the sentence first when there is no system message", () => {
-    const out = formatNativeMcpPrompt([user("hi")], tools, true, "claude-opus-4.8");
+    const out = formatNativeMcpPrompt([user("hi")], tools, true, "claude-opus-4.8", "streamhub");
     expect(out.indexOf("workspace_read")).toBeLessThan(out.indexOf("<user>"));
   });
 });
 
 describe("formatNativeMcpPrompt continuation turns", () => {
-  it("adds the continuation sentence on turn >= 1 for a model whose hint is on", () => {
-    const out = formatNativeMcpPrompt([sys("s"), user("now grep")], tools, false, "claude-opus-4.8");
+  it("adds the continuation sentence on turn >= 1 for a model whose hint is on (streamhub)", () => {
+    const out = formatNativeMcpPrompt([sys("s"), user("now grep")], tools, false, "claude-opus-4.8", "streamhub");
     expect(out).toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
   });
 
   it("adds nothing extra on turn >= 1 for a model whose hint is off", () => {
-    const out = formatNativeMcpPrompt([sys("s"), user("now grep")], tools, false, "gpt-6-sol");
+    const out = formatNativeMcpPrompt([sys("s"), user("now grep")], tools, false, "gpt-6-sol", "streamhub");
     expect(out).not.toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
     // Still renders the messages.
     expect(out).toContain("now grep");
+  });
+
+  it("adds nothing on chathub even for a model whose streamhub hint is on", () => {
+    const out = formatNativeMcpPrompt([sys("s"), user("now grep")], tools, false, "claude-opus-4.8", "chathub");
+    expect(out).not.toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
   });
 });
 

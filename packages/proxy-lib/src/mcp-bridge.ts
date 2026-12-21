@@ -71,9 +71,9 @@ export function nativeMcpKeepaliveMs(env: EnvLike = process.env): number {
   return Number.isFinite(n) && n > 0 ? n : 15_000;
 }
 
-/** Whether the read-only hint is on (off by default). */
+/** Whether the read-only hint is on (ON by default; set M365_NATIVE_MCP_READONLY_HINT=0 to turn off). */
 export function nativeMcpReadonlyHint(env: EnvLike = process.env): boolean {
-  return parseEnvFlag(env.M365_NATIVE_MCP_READONLY_HINT) ?? false;
+  return parseEnvFlag(env.M365_NATIVE_MCP_READONLY_HINT) ?? true;
 }
 
 interface Pending {

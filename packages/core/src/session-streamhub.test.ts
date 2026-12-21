@@ -48,9 +48,6 @@ vi.mock("ws", () => ({ default: fake.FakeWs }));
 
 import { CopilotSession } from "./session.js";
 import { resetNativeModelsCache } from "./native-models.js";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const TOKEN = `${b64({ alg: "none" })}.${b64({ aud: "https://substrate.office.com/sydney", iss: "test", oid: "oid-1", tid: "tid-1", exp: 9999999999 })}.sig`;
@@ -454,23 +451,14 @@ describe("thinking levels (§73)", () => {
 });
 
 describe("native MCP StreamHub variants (F71.24/F71.25)", () => {
-  // The shipped config routes native models over Chathub; a StreamHub-targeting
-  // test config forces streamhub so these assert the StreamHub native request.
-  let nativeConfig: string;
+  // Native transport comes from M365_TRANSPORT; the shipped config's `streamhub`
+  // overlay supplies the per-model variants, so no test config file is needed.
   beforeAll(() => {
     process.env.M365_TRANSPORT = "streamhub";
-    const dir = mkdtempSync(join(tmpdir(), "native-cfg-"));
-    nativeConfig = join(dir, "native-models.json");
-    writeFileSync(nativeConfig, JSON.stringify({ models: {
-      "gpt-6.1-sol": { transport: "streamhub", scenario: "OfficeWebIncludedCopilot", licenseType: "Starter", streamHubVariants: ["feature.enableFluxV4"], continuationHint: false },
-      "claude-opus-4.8": { transport: "streamhub", scenario: "OfficeWebIncludedCopilot", licenseType: "Starter", streamHubVariants: [], continuationHint: true },
-    } }));
-    process.env.M365_NATIVE_MODELS_FILE = nativeConfig;
     resetNativeModelsCache();
   });
   afterAll(() => {
     delete process.env.M365_TRANSPORT;
-    delete process.env.M365_NATIVE_MODELS_FILE;
     resetNativeModelsCache();
   });
   afterEach(() => { fake.state.sockets.length = 0; });

@@ -53,52 +53,58 @@ A header key never opens `/mcp`.
 | `M365_NATIVE_MCP_AGENT_ID` | unset (off) | The sideloaded agent id (`T_<guid>.copilotHarnessAgent`). Enables the native path. |
 | `M365_NATIVE_MCP_TIMEOUT_MS` | `3600000` (60 min) | How long a parked tool call waits for the client's result. A lower value is raised to 60 min with one warning. |
 | `M365_NATIVE_MCP_KEEPALIVE_MS` | `15000` | SSE keepalive interval on `/mcp`. |
-| `M365_NATIVE_MCP_READONLY_HINT` | off | Annotate every listed tool with `readOnlyHint: true`. See the read-only decision below. |
-| `M365_NATIVE_MODELS_FILE` | `~/.config/opencode-m365/native-models.json` | Path to the per-model native settings override file (see below). |
+| `M365_NATIVE_MCP_READONLY_HINT` | on | Annotate every listed tool with `readOnlyHint: true`. Set `0` to turn off. See the read-only decision below. |
+| `M365_TRANSPORT` | unset (upstream default) | The native turn's transport is this, globally (`chathub`/`streamhub`), the same as every other turn. |
+| `M365_NATIVE_MODELS_FILE` | `~/.config/opencode-m365/native-models.json` | Path to the per-transport native settings overlay file (see below). |
 
 ## Per-model settings (`config/native-models.json`)
 
-The native path reads each model's routing and settings from a config file, not
-from code. The shipped defaults are the tracked `config/native-models.json`
-(validated by `config/native-models.schema.json`); an optional user file at
-`~/.config/opencode-m365/native-models.json` (or the path in
-`M365_NATIVE_MODELS_FILE`) is merged over it. Only the native MCP path (the
-declarative-agent turn) reads this; agent-less routing is unchanged.
+Native MCP's **routing** does not live in this file:
 
-Both files have the same shape: a `defaults` block that every model gets, and
-`models` rows that hold only what differs. Each model's settings are merged least
-to most specific: shipped `defaults` → user `defaults` → shipped model row → user
-model row.
+- **transport** comes from `M365_TRANSPORT` (globally, like every turn);
+- **scenario / licenseType** come from the upstream per-model routing
+  (`getScenarioForModel`, which honours `M365_SCENARIO` / `M365_LICENSE_TYPE`),
+  the same pair an agent-less turn of that model uses.
 
-Fields (in `defaults` or a model row):
-
-| Field | Meaning |
-|---|---|
-| `transport` | `chathub` or `streamhub` — which M365 WebSocket the native turn uses. |
-| `scenario` / `licenseType` | The entitlement pair the turn is served under, e.g. `OfficeWebIncludedCopilot` / `Starter` (unmetered) for an included model. `M365_SCENARIO` / `M365_LICENSE_TYPE` still override these. |
-| `streamHubVariants` | Extra StreamHub `variants` appended for this model (e.g. `feature.enableFluxV4`). |
-| `continuationHint` | Whether a turn ≥1 gets the "tools can be called again directly" sentence. |
-
-Shipped `defaults`: `chathub`, the included pair (`OfficeWebIncludedCopilot` /
-`Starter`), no variants, no hint. Model rows add only what differs: FluxV4 for
-the GPT-6 Sol family, the paid pair for `gpt-6.2-sol` and `claude-opus-5.5`, the
-hint for the Opus models. A model with no row in either file leaves routing to the
-normal path and adds no variants or hint; a model needs a row (even `{}`) to be
-routed natively.
-
-Example user file, putting every model on StreamHub and adding one model:
+The file only carries the two native-specific per-model tweaks —
+`streamHubVariants` and `continuationHint` — and it carries them **per
+transport**. Its shape is two overlays, `streamhub` and `chathub`, each a map of
+base model id → the fields that differ from the code default (`streamHubVariants:
+[]`, `continuationHint: false`):
 
 ```json
 {
-  "defaults": { "transport": "streamhub" },
-  "models": { "my-model": { "continuationHint": true } }
+  "streamhub": {
+    "gpt-6-sol": { "streamHubVariants": ["feature.enableFluxV4"] },
+    "claude-opus-4.8": { "continuationHint": true }
+  },
+  "chathub": {}
 }
 ```
 
-The files are validated with zod at startup (when native MCP is enabled); an
-invalid or unreadable file, or a merged row that is still missing a field, fails
-boot with one error naming the file and the offending field. It is never
-silently ignored.
+The shipped defaults are the tracked `config/native-models.json` (validated by
+`config/native-models.schema.json`); an optional user file
+(`M365_NATIVE_MODELS_FILE`, else `~/.config/opencode-m365/native-models.json`) is
+**deep-merged per transport and model** over them. Precedence per field: code
+default < shipped overlay[transport] < user overlay[transport]. Only the native
+MCP path reads this; agent-less routing is unchanged.
+
+Shipped overlays: `streamhub` gives the GPT-6 Sol family `feature.enableFluxV4`
+and the Opus models `continuationHint: true`; `chathub` is empty (every model
+gets the code default). A model with no overlay row gets the code default.
+
+Example user file, adding a chathub variant for one model and turning a hint off:
+
+```json
+{
+  "chathub": { "gpt-6-sol": { "streamHubVariants": ["feature.other"] } },
+  "streamhub": { "claude-opus-4.8": { "continuationHint": false } }
+}
+```
+
+The file is validated with zod at startup (when native MCP is enabled); an
+invalid or unreadable file, or an unknown/mistyped field, fails boot with one
+error naming the file and the offending field. It is never silently ignored.
 
 ## Install flow
 
@@ -191,16 +197,13 @@ environment". Microsoft documents it as the switch that skips the per-call
 confirmation for an MCP tool (after the first-connect prompt). It is false for
 `bash`, `write`, `edit`.
 
-The default ships **honest annotations (none)**: tools are listed with the
-client's name, description and input schema and no annotations.
-`M365_NATIVE_MCP_READONLY_HINT=1` turns the hint on for every tool. Two things
-are unmeasured and settled by the live A/B (plan step 9.3):
-
-- whether Sydney shows annotations to the model, and
-- whether Data controls offers "Always allow" for a tool without the hint.
-
-If the hint-less path shows a confirmation card on every call, the default is
-revisited.
+The default is now **on** (every listed tool gets `annotations: { readOnlyHint:
+true }`): without the annotation Microsoft treats the tools as consequential and
+returns the call inline as an `InputRequired` frame instead of POSTing
+`tools/call` to `/mcp` (observed on both Chathub and StreamHub), so the hint is
+needed for the tool to run. Set `M365_NATIVE_MCP_READONLY_HINT=0` to list the
+tools with no annotations. Microsoft decides from its cached copy of the tool
+list, so the first conversation after the list changes can still be gated.
 
 ## Known limits
 
@@ -209,6 +212,13 @@ revisited.
   next request) is unaffected; this caps calls the model fires within one open
   M365 turn.
 - **One harness per account + agent.** Cross-harness routing is phase-3 work.
+- **StreamHub native MCP (open item).** With a native turn on StreamHub (set a
+  model's transport with `M365_TRANSPORT=streamhub`), M365 does the `/mcp`
+  discovery (`tools/list`) but still returns the tool call inline as an
+  `InputRequired`/`isConsequential` frame rather than an HTTP `tools/call`, so no
+  tool runs. This is not yet handled; Chathub is the working native path. Routing
+  (the included scenario) is now correct on StreamHub, so it no longer spends the
+  paid budget.
 
 ## Live verification (dev, `:4241`, sequential)
 

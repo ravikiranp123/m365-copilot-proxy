@@ -41,12 +41,12 @@ describe("native MCP handler logging", () => {
 });
 
 describe("native MCP handler", () => {
-  it("lists the conversation's tools with name, description and inputSchema", async () => {
+  it("lists the conversation's tools with name, description and inputSchema (no annotations with the hint off)", async () => {
     const bridge = new McpToolBridge({ timeoutMs: 1000 });
     bridge.registerTools(CID, [
       { name: "read", description: "read a file", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
     ]);
-    const { client, transport } = connect(bridge);
+    const { client, transport } = connect(bridge, { "x-microsoft-ai-conversationid": CID }, { readonlyHint: false });
     await client.connect(transport);
     const list = await client.listTools();
     expect(list.tools).toHaveLength(1);
@@ -59,14 +59,16 @@ describe("native MCP handler", () => {
     await client.close();
   });
 
-  it("adds the read-only annotation when the hint is on", async () => {
-    const bridge = new McpToolBridge({ timeoutMs: 1000 });
-    bridge.registerTools(CID, [{ name: "read", description: "r", inputSchema: { type: "object", properties: {} } }]);
-    const { client, transport } = connect(bridge, { "x-microsoft-ai-conversationid": CID }, { readonlyHint: true });
-    await client.connect(transport);
-    const list = await client.listTools();
-    expect(list.tools[0].annotations).toEqual({ readOnlyHint: true });
-    await client.close();
+  it("adds the read-only annotation by default (hint ON) and when explicitly on", async () => {
+    for (const options of [{}, { readonlyHint: true }]) {
+      const bridge = new McpToolBridge({ timeoutMs: 1000 });
+      bridge.registerTools(CID, [{ name: "read", description: "r", inputSchema: { type: "object", properties: {} } }]);
+      const { client, transport } = connect(bridge, { "x-microsoft-ai-conversationid": CID }, options);
+      await client.connect(transport);
+      const list = await client.listTools();
+      expect(list.tools[0].annotations).toEqual({ readOnlyHint: true });
+      await client.close();
+    }
   });
 
   it("parks a tools/call, surfaces it on the bridge, and returns the client's result", async () => {

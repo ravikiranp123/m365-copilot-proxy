@@ -1,16 +1,22 @@
 /**
  * Per-model native MCP settings, from a user-visible config file.
  *
- * Shipped defaults live in the tracked `config/native-models.json`; an optional
- * `~/.config/opencode-m365/native-models.json` (or `M365_NATIVE_MODELS_FILE`) is
- * merged over them (see loadNativeModels). Each row carries the native turn's routing —
- * `transport` (chathub/streamhub), `scenario`, `licenseType` — and its
- * `streamHubVariants` and `continuationHint`.
+ * The file is a pair of **per-transport overlays** — `streamhub` and `chathub` —
+ * each a map of base model id → the fields that differ from the code default:
+ * `streamHubVariants` and `continuationHint`. The shipped defaults live in the
+ * tracked `config/native-models.json`; an optional user file
+ * (`M365_NATIVE_MODELS_FILE`, else `~/.config/opencode-m365/native-models.json`)
+ * is deep-merged per transport/model over them.
  *
- * Only the native MCP path reads this (session.ts, when the declarative agent is
- * attached); agent-less routing is unchanged. The file is validated with zod at
- * load, and an invalid file fails closed with one clear error naming the file
- * and the offending field.
+ * Only `streamHubVariants` and `continuationHint` live here. A native turn's
+ * **transport** comes from `M365_TRANSPORT`, and its **scenario/licenseType**
+ * from the upstream per-model routing (`getScenarioForModel`, which honours
+ * `M365_SCENARIO` / `M365_LICENSE_TYPE`) — the config never carries routing.
+ *
+ * Precedence per field: code default < shipped overlay[transport] < user overlay
+ * [transport]. Only the native MCP path reads this; agent-less routing is
+ * unchanged. The file is validated with zod at load, and an invalid file fails
+ * closed with one clear error naming the file and the offending field.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -22,31 +28,37 @@ import type { EnvLike } from "./env-flags.js";
 
 export type NativeTransport = "chathub" | "streamhub";
 
-export interface NativeModelRow {
-  transport: NativeTransport;
-  scenario: string;
-  licenseType: string;
+/** The resolved native settings for a model on one transport. */
+export interface NativeSettings {
   streamHubVariants: string[];
   continuationHint: boolean;
 }
 
-const RowSchema = z.object({
-  transport: z.enum(["chathub", "streamhub"]),
-  scenario: z.string().min(1),
-  licenseType: z.string().min(1),
-  streamHubVariants: z.array(z.string()),
-  continuationHint: z.boolean(),
+/** The code default for a model with no overlay row. */
+const CODE_DEFAULT: NativeSettings = { streamHubVariants: [], continuationHint: false };
+
+// A per-model overlay row: only the two fields, both optional. `strict` so a
+// typo'd field name is a clear error rather than a silent no-op.
+const OverlayRowSchema = z.strictObject({
+  streamHubVariants: z.array(z.string()).optional(),
+  continuationHint: z.boolean().optional(),
 });
 
-const PartialRowSchema = RowSchema.partial();
+const OverlaySchema = z.record(z.string(), OverlayRowSchema);
 
-/** Both files share one shape: an optional `defaults` row applied to every
- *  model, and per-model rows holding only the fields that differ. */
+// `$schema` is allowed (editor hint); the two transport overlays are optional.
 const FileSchema = z.object({
-  defaults: PartialRowSchema.optional(),
-  models: z.record(z.string(), PartialRowSchema).default({}),
+  $schema: z.string().optional(),
+  streamhub: OverlaySchema.optional(),
+  chathub: OverlaySchema.optional(),
 });
 type ConfigFile = z.infer<typeof FileSchema>;
+
+/** The two transports, loaded: for each, model base id → resolved settings. */
+export interface LoadedNativeModels {
+  streamhub: Map<string, NativeSettings>;
+  chathub: Map<string, NativeSettings>;
+}
 
 /**
  * The base model id a row is keyed by: lower-cased, with the `(route)…` suffix
@@ -103,6 +115,12 @@ function readJson(path: string): unknown {
   }
 }
 
+function parseFile(path: string): ConfigFile {
+  const parsed = FileSchema.safeParse(readJson(path));
+  if (!parsed.success) throw new Error(`native model config: ${path} is invalid at ${firstIssue(parsed.error)}`);
+  return parsed.data;
+}
+
 export interface LoadNativeModelsOptions {
   env?: EnvLike;
   /** Shipped-defaults path; defaults to the tracked config/native-models.json. */
@@ -111,41 +129,37 @@ export interface LoadNativeModelsOptions {
   overridePath?: string;
 }
 
-function parseFile(path: string): ConfigFile {
-  const parsed = FileSchema.safeParse(readJson(path));
-  if (!parsed.success) throw new Error(`native model config: ${path} is invalid at ${firstIssue(parsed.error)}`);
-  return parsed.data;
+function mergeOverlay(shipped: z.infer<typeof OverlaySchema> = {}, user: z.infer<typeof OverlaySchema> = {}): Map<string, NativeSettings> {
+  const out = new Map<string, NativeSettings>();
+  for (const model of new Set([...Object.keys(shipped), ...Object.keys(user)])) {
+    const row = { ...shipped[model], ...user[model] };
+    out.set(model, {
+      streamHubVariants: row.streamHubVariants ?? CODE_DEFAULT.streamHubVariants,
+      continuationHint: row.continuationHint ?? CODE_DEFAULT.continuationHint,
+    });
+  }
+  return out;
 }
 
 /**
- * Load the shipped file and the user file (if present) and merge each model's
- * row, least to most specific: shipped defaults → user defaults → shipped
- * model row → user model row. Fails closed: an unreadable/invalid file, or a
- * merged row that is still incomplete, throws naming the file and field.
+ * Load the shipped file and the user file (if present) and merge each
+ * transport's overlay field-by-field, shipped then user. Fails closed: an
+ * unreadable/invalid file throws naming the file and field.
  */
-export function loadNativeModels(options: LoadNativeModelsOptions = {}): Map<string, NativeModelRow> {
+export function loadNativeModels(options: LoadNativeModelsOptions = {}): LoadedNativeModels {
   const env = options.env ?? process.env;
-  const shippedPath = options.defaultsPath ?? shippedNativeModelsPath();
-  const shipped = parseFile(shippedPath);
+  const shipped = parseFile(options.defaultsPath ?? shippedNativeModelsPath());
   const overridePath = options.overridePath ?? userOverridePath(env);
-  const user: ConfigFile = existsSync(overridePath) ? parseFile(overridePath) : { models: {} };
-
-  const merged = new Map<string, NativeModelRow>();
-  for (const model of new Set([...Object.keys(shipped.models), ...Object.keys(user.models)])) {
-    const full = RowSchema.safeParse({ ...shipped.defaults, ...user.defaults, ...shipped.models[model], ...user.models[model] });
-    if (!full.success) {
-      const source = model in user.models ? overridePath : shippedPath;
-      throw new Error(`native model config: merged row for "${model}" in ${source} is incomplete or invalid at ${firstIssue(full.error)}`);
-    }
-    merged.set(model, full.data);
-  }
-  return merged;
+  const user: ConfigFile = existsSync(overridePath) ? parseFile(overridePath) : {};
+  return {
+    streamhub: mergeOverlay(shipped.streamhub, user.streamhub),
+    chathub: mergeOverlay(shipped.chathub, user.chathub),
+  };
 }
 
-let cache: Map<string, NativeModelRow> | undefined;
+let cache: LoadedNativeModels | undefined;
 
-/** The loaded config, cached. First call loads and validates (throws on invalid). */
-function models(options?: LoadNativeModelsOptions): Map<string, NativeModelRow> {
+function loaded(options?: LoadNativeModelsOptions): LoadedNativeModels {
   if (options) return loadNativeModels(options);
   if (!cache) cache = loadNativeModels();
   return cache;
@@ -162,10 +176,10 @@ export function resetNativeModelsCache(): void {
 }
 
 /**
- * The native settings row for a model (looked up by base id), or `undefined`
- * when the model has no row — in which case the native path leaves routing to
- * the normal `getTurnRouting` and adds no variants or hint.
+ * The resolved native settings for a model on a transport: the code default,
+ * with the shipped and then user overlay for that transport applied. A model
+ * with no overlay row gets the code default (no variants, no hint).
  */
-export function nativeModelConfig(model: string, options?: LoadNativeModelsOptions): NativeModelRow | undefined {
-  return models(options).get(baseNativeModelId(model));
+export function nativeSettings(model: string, transport: NativeTransport, options?: LoadNativeModelsOptions): NativeSettings {
+  return loaded(options)[transport].get(baseNativeModelId(model)) ?? CODE_DEFAULT;
 }

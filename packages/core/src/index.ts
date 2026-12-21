@@ -230,12 +230,13 @@ export { createLogger, trunc, LOG_PATH, FRAME_DIR, fileLoggingEnabled } from "./
 export {
   baseNativeModelId,
   loadNativeModels,
-  nativeModelConfig,
+  nativeSettings,
   resetNativeModelsCache,
   shippedNativeModelsPath,
   validateNativeModels,
   type LoadNativeModelsOptions,
-  type NativeModelRow,
+  type LoadedNativeModels,
+  type NativeSettings,
   type NativeTransport,
 } from "./native-models.js";
 export {

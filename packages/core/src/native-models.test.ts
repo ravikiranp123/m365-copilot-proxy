@@ -2,13 +2,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { baseNativeModelId, loadNativeModels, nativeModelConfig, resetNativeModelsCache, shippedNativeModelsPath } from "./native-models.js";
+import { baseNativeModelId, loadNativeModels, nativeSettings, resetNativeModelsCache, shippedNativeModelsPath } from "./native-models.js";
 
-const SHIPPED = shippedNativeModelsPath();
-
-function tmpFile(name: string, content: string): string {
+function tmpFile(content: string): string {
   const dir = mkdtempSync(join(tmpdir(), "native-models-"));
-  const path = join(dir, name);
+  const path = join(dir, "native-models.json");
   writeFileSync(path, content);
   return path;
 }
@@ -23,98 +21,75 @@ describe("baseNativeModelId", () => {
   });
 });
 
-describe("loadNativeModels — shipped defaults", () => {
-  it("loads the tracked config with the expected rows", () => {
-    const models = loadNativeModels({ env: {}, overridePath: "/nonexistent/override.json" });
-    expect(models.get("claude-opus-4.8")).toEqual({
-      transport: "chathub",
-      scenario: "OfficeWebIncludedCopilot",
-      licenseType: "Starter",
-      streamHubVariants: [],
-      continuationHint: true,
-    });
-    expect(models.get("gpt-6-sol")).toMatchObject({ transport: "chathub", streamHubVariants: ["feature.enableFluxV4"] });
-    expect(models.get("claude-sonnet-4.6")).toMatchObject({ transport: "chathub", scenario: "OfficeWebIncludedCopilot" });
+describe("nativeSettings — shipped defaults, per transport", () => {
+  const opts = { env: {}, overridePath: "/nonexistent/override.json" } as const;
+
+  it("adds the FluxV4 variant to the GPT-6 Sol family only on streamhub", () => {
+    expect(nativeSettings("gpt-6-sol", "streamhub", opts)).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: false });
+    expect(nativeSettings("gpt-6.2-sol-substrate", "streamhub", opts).streamHubVariants).toEqual(["feature.enableFluxV4"]);
+    // chathub overlay is empty — the model gets the code default.
+    expect(nativeSettings("gpt-6-sol", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false });
+  });
+
+  it("gives the Opus rows the continuation hint on streamhub, nothing on chathub", () => {
+    expect(nativeSettings("claude-opus-4.8", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: true });
+    expect(nativeSettings("claude-opus-5.5", "streamhub", opts).continuationHint).toBe(true);
+    expect(nativeSettings("claude-opus-4.8", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false });
+  });
+
+  it("gives an unlisted model the code default on both transports", () => {
+    expect(nativeSettings("some-model", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: false });
+    expect(nativeSettings("some-model", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false });
+  });
+
+  it("the chathub overlay adds nothing for every shipped model", () => {
+    for (const m of ["gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "claude-opus-4.8", "claude-opus-5.5"]) {
+      expect(nativeSettings(m, "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false });
+    }
   });
 });
 
-describe("loadNativeModels — user override", () => {
-  it("deep-merges a partial row per model over the defaults", () => {
-    const override = tmpFile("native-models.json", JSON.stringify({ models: { "claude-opus-4.8": { transport: "streamhub" } } }));
-    const models = loadNativeModels({ env: {}, overridePath: override });
-    // Only transport changed; the other fields come from the shipped defaults.
-    expect(models.get("claude-opus-4.8")).toEqual({
-      transport: "streamhub",
-      scenario: "OfficeWebIncludedCopilot",
-      licenseType: "Starter",
-      streamHubVariants: [],
-      continuationHint: true,
-    });
-    // An untouched model keeps its default.
-    expect(models.get("gpt-6-sol")?.transport).toBe("chathub");
+describe("nativeSettings — precedence (code default < shipped < user), per transport", () => {
+  it("lets a user overlay override a shipped field for the same transport/model", () => {
+    const user = tmpFile(JSON.stringify({ streamhub: { "gpt-6-sol": { streamHubVariants: ["feature.other"] } } }));
+    expect(nativeSettings("gpt-6-sol", "streamhub", { env: {}, overridePath: user }).streamHubVariants).toEqual(["feature.other"]);
+    // A field the user didn't set keeps the shipped value.
+    expect(nativeSettings("claude-opus-4.8", "streamhub", { env: {}, overridePath: user }).continuationHint).toBe(true);
+  });
+
+  it("merges user overlay field-by-field over the shipped overlay", () => {
+    const user = tmpFile(JSON.stringify({ streamhub: { "gpt-6-sol": { continuationHint: true } } }));
+    // continuationHint from user, streamHubVariants from shipped.
+    expect(nativeSettings("gpt-6-sol", "streamhub", { env: {}, overridePath: user })).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: true });
+  });
+
+  it("applies a user overlay only to the transport it names", () => {
+    const user = tmpFile(JSON.stringify({ chathub: { "gpt-6-sol": { streamHubVariants: ["chat-only"] } } }));
+    expect(nativeSettings("gpt-6-sol", "chathub", { env: {}, overridePath: user }).streamHubVariants).toEqual(["chat-only"]);
+    // streamhub keeps the shipped value.
+    expect(nativeSettings("gpt-6-sol", "streamhub", { env: {}, overridePath: user }).streamHubVariants).toEqual(["feature.enableFluxV4"]);
   });
 
   it("reads the override path from M365_NATIVE_MODELS_FILE", () => {
-    const override = tmpFile("custom.json", JSON.stringify({ models: { "claude-opus-4.8": { scenario: "OfficeWebPaidCopilot", licenseType: "Premium" } } }));
-    const models = loadNativeModels({ env: { M365_NATIVE_MODELS_FILE: override } });
-    expect(models.get("claude-opus-4.8")).toMatchObject({ scenario: "OfficeWebPaidCopilot", licenseType: "Premium" });
-  });
-
-  it("accepts a new model only when the merged row is complete", () => {
-    const override = tmpFile("native-models.json", JSON.stringify({
-      models: { "mymodel": { transport: "chathub", scenario: "S", licenseType: "L", streamHubVariants: [], continuationHint: false } },
-    }));
-    const models = loadNativeModels({ env: {}, overridePath: override });
-    expect(models.get("mymodel")).toMatchObject({ transport: "chathub", scenario: "S" });
-  });
-});
-
-describe("loadNativeModels — defaults block", () => {
-  it("fills every model row from the shipped defaults, model fields win", () => {
-    const shipped = tmpFile("native-models.json", JSON.stringify({
-      defaults: { transport: "chathub", scenario: "Inc", licenseType: "Starter", streamHubVariants: [], continuationHint: false },
-      models: { a: {}, b: { scenario: "Paid", licenseType: "Premium" } },
-    }));
-    const models = loadNativeModels({ env: {}, defaultsPath: shipped, overridePath: "/nonexistent.json" });
-    expect(models.get("a")).toEqual({ transport: "chathub", scenario: "Inc", licenseType: "Starter", streamHubVariants: [], continuationHint: false });
-    expect(models.get("b")).toMatchObject({ transport: "chathub", scenario: "Paid", licenseType: "Premium" });
-  });
-
-  it("applies user defaults to every model, below that model's own fields", () => {
-    const shipped = tmpFile("native-models.json", JSON.stringify({
-      defaults: { transport: "chathub", scenario: "Inc", licenseType: "Starter", streamHubVariants: [], continuationHint: false },
-      models: { a: {}, b: { transport: "chathub" } },
-    }));
-    const user = tmpFile("user.json", JSON.stringify({ defaults: { transport: "streamhub" }, models: { c: {} } }));
-    const models = loadNativeModels({ env: {}, defaultsPath: shipped, overridePath: user });
-    expect(models.get("a")?.transport).toBe("streamhub");
-    // A shipped per-model field is more specific than a user default.
-    expect(models.get("b")?.transport).toBe("chathub");
-    // A user-added model needs only what differs from the defaults.
-    expect(models.get("c")).toMatchObject({ transport: "streamhub", scenario: "Inc" });
-  });
-
-  it("ships with a defaults block and lean model rows", () => {
-    const models = loadNativeModels({ env: {}, overridePath: "/nonexistent.json" });
-    expect(models.get("claude-sonnet-4.6")).toEqual({ transport: "chathub", scenario: "OfficeWebIncludedCopilot", licenseType: "Starter", streamHubVariants: [], continuationHint: false });
-    expect(models.get("claude-opus-5.5")).toMatchObject({ scenario: "OfficeWebPaidCopilot", licenseType: "Premium", continuationHint: true });
+    const user = tmpFile(JSON.stringify({ streamhub: { "claude-opus-4.8": { continuationHint: false } } }));
+    expect(nativeSettings("claude-opus-4.8", "streamhub", { env: { M365_NATIVE_MODELS_FILE: user } }).continuationHint).toBe(false);
   });
 });
 
 describe("loadNativeModels — fail closed", () => {
   it("throws naming the file on invalid JSON", () => {
-    const override = tmpFile("native-models.json", "{ not json");
-    expect(() => loadNativeModels({ env: {}, overridePath: override })).toThrow(/native-models.json/);
+    const user = tmpFile("{ not json");
+    expect(() => loadNativeModels({ env: {}, overridePath: user })).toThrow(/native-models.json/);
   });
 
-  it("throws naming the field on a bad enum value", () => {
-    const override = tmpFile("native-models.json", JSON.stringify({ models: { "claude-opus-4.8": { transport: "webhub" } } }));
-    expect(() => loadNativeModels({ env: {}, overridePath: override })).toThrow(/transport/);
+  it("throws naming the field on an unknown overlay field", () => {
+    const user = tmpFile(JSON.stringify({ streamhub: { "gpt-6-sol": { streamHubVariant: ["typo"] } } }));
+    expect(() => loadNativeModels({ env: {}, overridePath: user })).toThrow(/streamHubVariant/);
   });
 
-  it("throws when a merged row is still incomplete", () => {
-    const shipped = tmpFile("native-models.json", JSON.stringify({ models: { "newmodel": { transport: "chathub" } } }));
-    expect(() => loadNativeModels({ env: {}, defaultsPath: shipped, overridePath: "/nonexistent.json" })).toThrow(/newmodel/);
+  it("throws naming the field on a wrong-typed value", () => {
+    const user = tmpFile(JSON.stringify({ streamhub: { "gpt-6-sol": { continuationHint: "yes" } } }));
+    expect(() => loadNativeModels({ env: {}, overridePath: user })).toThrow(/continuationHint/);
   });
 
   it("throws naming the shipped file when it is missing or invalid", () => {
@@ -122,16 +97,8 @@ describe("loadNativeModels — fail closed", () => {
   });
 });
 
-describe("nativeModelConfig", () => {
-  it("returns the row for a model (by base id), undefined for an unconfigured one", () => {
-    expect(nativeModelConfig("claude-opus-4.8", { env: {}, overridePath: "/nonexistent.json" })).toMatchObject({ transport: "chathub", continuationHint: true });
-    expect(nativeModelConfig("gpt-6.2-sol-substrate", { env: {}, overridePath: "/nonexistent.json" })?.scenario).toBe("OfficeWebPaidCopilot");
-    expect(nativeModelConfig("some-unlisted-model", { env: {}, overridePath: "/nonexistent.json" })).toBeUndefined();
-  });
-});
-
 describe("shippedNativeModelsPath", () => {
   it("points at the tracked config/native-models.json", () => {
-    expect(SHIPPED).toMatch(/config[/\\]native-models\.json$/);
+    expect(shippedNativeModelsPath()).toMatch(/config[/\\]native-models\.json$/);
   });
 });

@@ -1,26 +1,11 @@
 {
   "$schema": "./native-models.schema.json",
-  "defaults": {
-    "transport": "chathub",
-    "scenario": "OfficeWebIncludedCopilot",
-    "licenseType": "Starter",
-    "streamHubVariants": [],
-    "continuationHint": false
-  },
-  "models": {
+  "streamhub": {
     "gpt-6-sol": { "streamHubVariants": ["feature.enableFluxV4"] },
     "gpt-6.1-sol": { "streamHubVariants": ["feature.enableFluxV4"] },
-    "gpt-6.2-sol": {
-      "scenario": "OfficeWebPaidCopilot",
-      "licenseType": "Premium",
-      "streamHubVariants": ["feature.enableFluxV4"]
-    },
+    "gpt-6.2-sol": { "streamHubVariants": ["feature.enableFluxV4"] },
     "claude-opus-4.8": { "continuationHint": true },
-    "claude-opus-5.5": {
-      "scenario": "OfficeWebPaidCopilot",
-      "licenseType": "Premium",
-      "continuationHint": true
-    },
-    "claude-sonnet-4.6": {}
-  }
+    "claude-opus-5.5": { "continuationHint": true }
+  },
+  "chathub": {}
 }
