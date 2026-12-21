@@ -13,6 +13,7 @@ export {
   currentAccount,
   defaultAccount,
   profileAccount,
+  validateProfileName,
   runInAccount,
   scopeSessionKey,
   type AccountScope,

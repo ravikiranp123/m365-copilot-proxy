@@ -73,7 +73,7 @@ export async function cmdList({ profilesFile } = {}) {
 }
 
 export async function cmdAdd(name, opts = {}) {
-  requireName(name);
+  await requireName(name);
   const path = opts.profilesFile ?? (await resolveProfilesFile());
   const { loadProfilesConfig, saveProfilesConfig } = await proxyLib();
   const { profileAccount, runInAccount } = await core();
@@ -107,7 +107,7 @@ export async function cmdAdd(name, opts = {}) {
 }
 
 export async function cmdRemove(name, opts = {}) {
-  requireName(name);
+  await requireName(name);
   const path = opts.profilesFile ?? (await resolveProfilesFile());
   const { loadProfilesConfig, saveProfilesConfig } = await proxyLib();
   const { profileAccount } = await core();
@@ -133,7 +133,7 @@ export async function cmdRemove(name, opts = {}) {
 }
 
 export async function cmdSetEnabled(name, enabled, opts = {}) {
-  requireName(name);
+  await requireName(name);
   const path = opts.profilesFile ?? (await resolveProfilesFile());
   const { loadProfilesConfig, saveProfilesConfig } = await proxyLib();
   const config = loadProfilesConfig(path);
@@ -144,7 +144,7 @@ export async function cmdSetEnabled(name, enabled, opts = {}) {
 }
 
 export async function cmdSetDefault(name, opts = {}) {
-  requireName(name);
+  await requireName(name);
   const path = opts.profilesFile ?? (await resolveProfilesFile());
   const { loadProfilesConfig, saveProfilesConfig } = await proxyLib();
   const config = loadProfilesConfig(path);
@@ -178,8 +178,9 @@ export async function cmdUsage({ profilesFile } = {}) {
   return lines;
 }
 
-function requireName(name) {
-  if (!name || /[\\/]/.test(name)) throw new Error("A profile name is required and must not contain a slash.");
+async function requireName(name) {
+  const { validateProfileName } = await core();
+  validateProfileName(name);
 }
 
 function prompt(question, hidden = false) {

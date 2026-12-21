@@ -94,11 +94,27 @@ export function defaultAccount(): AccountScope {
 
 const profileCache = new Map<string, AccountScope>();
 
+/** The allowed profile-name shape: a leading alphanumeric then up to 63 more of
+ *  alphanumeric, `_` or `-`. Rejects path traversal (`.`, `..`, slashes) so a
+ *  name can never escape the profiles dir. */
+export const PROFILE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/** Throw unless `name` is a valid profile name (the one validator the CLI and
+ *  `profileAccount()` share, so a traversal name can never reach the filesystem). */
+export function validateProfileName(name: string): void {
+  if (typeof name !== "string" || !PROFILE_NAME_RE.test(name)) {
+    throw new Error(
+      `Invalid profile name ${JSON.stringify(name)}: use 1-64 characters of letters, digits, "_" or "-", starting with a letter or digit.`,
+    );
+  }
+}
+
 /** The files for a named profile under `profiles/<name>/`. */
 export function profileAccount(
   name: string,
   opts: { nativeMcpAgentId?: string } = {},
 ): AccountScope {
+  validateProfileName(name);
   const nativeMcpAgentId = opts.nativeMcpAgentId?.trim() || undefined;
   const dir = join(profilesDir(), name);
   const key = `${dir}\u0000${nativeMcpAgentId ?? ""}`;

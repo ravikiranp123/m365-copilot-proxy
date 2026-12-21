@@ -92,6 +92,14 @@ describe("profiles CLI", () => {
   });
 
   it("rejects a name with a slash", async () => {
-    await expect(cmdAdd("a/b", { profilesFile, signIn: false })).rejects.toThrow(/slash/);
+    await expect(cmdAdd("a/b", { profilesFile, signIn: false })).rejects.toThrow(/Invalid profile name/);
+  });
+
+  it("rejects a path-traversal name and never purges the config dir", async () => {
+    const configDir = join(home, ".config", "opencode-m365");
+    await expect(cmdRemove("..", { profilesFile, purge: true })).rejects.toThrow(/Invalid profile name/);
+    expect(existsSync(configDir)).toBe(true);
+    await expect(cmdRemove(".", { profilesFile, purge: true })).rejects.toThrow(/Invalid profile name/);
+    expect(existsSync(configDir)).toBe(true);
   });
 });
