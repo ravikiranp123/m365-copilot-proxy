@@ -16,7 +16,7 @@
  * events into one queue a response pump drains.
  */
 
-import { type CopilotStream, type Message, getTransport } from "@m365-copilot/core";
+import { type CopilotStream, type Message, getTransport, ModelSession } from "@m365-copilot/core";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
 import { formatNativeMcpPrompt } from "./mcp-prompt.js";
 import { streamErrorsAsText, streamErrorText } from "./harness.js";
@@ -244,6 +244,47 @@ function toolResultContent(message: Message): unknown {
     return content.map((part) => (typeof part === "string" ? { type: "text", text: part } : { type: "text", text: part.text ?? "" }));
   }
   return [{ type: "text", text: "" }];
+}
+
+/** The handler context the native hook reads: the already-resolved conversation
+ *  state and request, plus the pool's bridge and the request options. */
+export interface NativeTurnContext {
+  bridge: McpToolBridge | null;
+  /** The ChatBackend route is `chat` (native MCP only runs on the Chat backend). */
+  chat: boolean;
+  /** The request carries callable tools. */
+  hasTools: boolean;
+  conv: NativeConvState & { servedModel?: string };
+  body: NativeMcpRequest;
+  model: string;
+  responseModel: string;
+  signal?: AbortSignal;
+  streamErrors?: "chunk" | "text";
+  userAgent?: string | null;
+}
+
+/**
+ * The native-MCP path's single entry point for the chat handler: when it applies
+ * (bridge configured, a tool-bearing Chat request on a native ModelSession), it
+ * serves the turn and returns the Response; otherwise it returns `null` and the
+ * handler continues on the prompt-emulated path. Everything else lives here.
+ */
+export async function tryNativeTurn(ctx: NativeTurnContext): Promise<Response | null> {
+  const session = ctx.conv.session;
+  if (!(ctx.bridge && ctx.chat && ctx.hasTools && session instanceof ModelSession && session.nativeMcp)) {
+    return null;
+  }
+  // The served model routes the conversation; handleNativeMcpCompletion owns
+  // activeRequests across the stream and keeps lastReply / sentMessageCount.
+  ctx.conv.servedModel = ctx.model;
+  return handleNativeMcpCompletion(ctx.body, ctx.conv, {
+    bridge: ctx.bridge,
+    model: ctx.model,
+    responseModel: ctx.responseModel,
+    signal: ctx.signal,
+    streamErrors: ctx.streamErrors,
+    userAgent: ctx.userAgent,
+  });
 }
 
 /**

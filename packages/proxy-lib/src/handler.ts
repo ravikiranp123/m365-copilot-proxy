@@ -80,7 +80,7 @@ import { chatImageDir, renderImagesMarkdown, withoutInlineImages } from "./chat-
 import { maxTurnParts, planFullPrompt, planText, turnChunkBytes } from "./replay.js";
 import { estimateTokens, reportsUsage } from "./usage.js";
 import { McpToolBridge } from "./mcp-bridge.js";
-import { handleNativeMcpCompletion, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
+import { tryNativeTurn, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
 import {
   cleanHarnessMessages,
   harnessPromptMode,
@@ -1240,25 +1240,9 @@ export async function handleChatCompletion(
     conv.nativeTurn = null;
   }
 
-  // Native MCP path (M365_NATIVE_MCP_AGENT_ID): a tool-bearing chat request runs
-  // the declarative agent, whose tools reach the model through Microsoft's own
-  // discovery (callbacks to /mcp). The model-switch check above runs first (an
-  // early return here skipped it on integration, tool-loss doc §3.2); tool-less
-  // requests never enter, so titles and summaries keep the prompt-emulated path.
-  if (pool.mcpBridge && chat && hasTools && session instanceof ModelSession && session.nativeMcp) {
-    conv.servedModel = model;
-    // handleNativeMcpCompletion owns activeRequests for the whole streamed
-    // response (held up across the SSE pump, not just until the Response returns),
-    // and keeps conv.lastReply / sentMessageCount for SessionPool.resolve.
-    return await handleNativeMcpCompletion(body, conv, {
-      bridge: pool.mcpBridge,
-      model,
-      responseModel: request.model,
-      signal: opts.signal,
-      streamErrors: opts.streamErrors,
-      userAgent: opts.userAgent,
-    });
-  }
+  // Native MCP path (M365_NATIVE_MCP_AGENT_ID): one hook, everything in native-mcp.ts.
+  const native = await tryNativeTurn({ bridge: pool.mcpBridge, chat, hasTools, conv, body, model, responseModel: request.model, signal: opts.signal, streamErrors: opts.streamErrors, userAgent: opts.userAgent });
+  if (native) return native;
 
   // A follow-up that M365 can't have context for: the reply to the last request
   // streamed before the proxy saw M365 had lost the history (replayNext), or the
