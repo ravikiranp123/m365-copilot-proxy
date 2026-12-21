@@ -307,7 +307,11 @@ export async function handleNativeMcpCompletion(
   // The request is in flight for the whole streamed response, not just until the
   // Response object returns — hold activeRequests up across the pump (F1).
   conv.activeRequests++;
-  const done = () => { conv.activeRequests--; };
+  const done = () => {
+    conv.activeRequests--;
+    // Turn over with nothing held: drop the bridge's per-cid state (F5).
+    if (!conv.nativeTurn) bridge.forget(cid);
+  };
 
   const errorsAsText = opts.streamErrors ? opts.streamErrors === "text" : streamErrorsAsText(opts.userAgent);
   return body.stream === false

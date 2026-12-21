@@ -495,6 +495,7 @@ export class SessionPool {
         if (s.activeRequests > 0 || now - s.lastAccessedAt <= (s.runtime ? runtimeTtl : ttl)) {
           live.push(s);
         } else {
+          this.mcpBridge?.forget(s.session.conversationId);
           s.session.close?.();
         }
       }
@@ -536,6 +537,7 @@ export class SessionPool {
       const next = bucket.filter((s) => s !== state);
       if (next.length) this.conversations.set(key, next);
       else this.conversations.delete(key);
+      this.mcpBridge?.forget(state.session.conversationId);
       state.session.close?.();
     }
   }
@@ -1229,6 +1231,9 @@ export async function handleChatCompletion(
     // The conversation was being served by another model (e.g. Opus 5.5 before
     // the fallback): continue in a fresh M365 conversation with the full history.
     log.info(`Conversation switches model ${conv.servedModel} → ${model}: fresh conversation, full history`);
+    // Drop the bridge's state for the old cid; the new conversation gets a fresh one (F5).
+    conv.nativeTurn?.cancel("the conversation switched model");
+    pool.mcpBridge?.forget(session.conversationId);
     session.newConversation();
     conv.sentMessageCount = 0;
     conv.lastReply = null;

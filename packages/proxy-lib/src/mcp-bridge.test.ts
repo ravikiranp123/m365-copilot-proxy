@@ -48,6 +48,21 @@ describe("McpToolBridge", () => {
     expect(bridge.toolsFor("cid-unknown")).toBeUndefined();
   });
 
+  it("forget drops an idle conversation but keeps one with a parked call", () => {
+    bridge.registerTools("cid-1", [tool("read")]);
+    expect(bridge.hasConversation("cid-1")).toBe(true);
+    bridge.forget("cid-1");
+    expect(bridge.hasConversation("cid-1")).toBe(false);
+    // A cid with a parked call is kept.
+    bridge.registerTools("cid-2", [tool("read")]);
+    bridge.startTurn("cid-2");
+    bridge.parkCall("cid-2", { callId: "c1", name: "read", arguments: {} });
+    bridge.forget("cid-2");
+    expect(bridge.hasConversation("cid-2")).toBe(true);
+    // forget on an unknown cid is a no-op.
+    expect(() => bridge.forget("cid-none")).not.toThrow();
+  });
+
   it("parks a call, surfaces it as an event, and resolves it on the tool result", async () => {
     bridge.registerTools("cid-1", [tool("read")]);
     bridge.startTurn("cid-1");

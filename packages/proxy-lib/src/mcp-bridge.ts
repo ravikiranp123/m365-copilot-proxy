@@ -175,6 +175,15 @@ export class McpToolBridge {
     this.emit(s, { type: "cancel", reason });
   }
 
+  /** Drop a conversation's state when its turn is over with nothing parked, so
+   *  the bridge doesn't retain a tool catalog and queue per dead cid. A call still
+   *  parked (held turn) keeps the cid; forget is a no-op then. */
+  forget(cid: string): void {
+    const s = this.cids.get(cid);
+    if (!s || s.pending.size > 0) return;
+    this.cids.delete(cid);
+  }
+
   /** The next event for a conversation; waits when none is queued. */
   awaitNextEvent(cid: string): Promise<BridgeEvent> {
     const s = this.state(cid);
