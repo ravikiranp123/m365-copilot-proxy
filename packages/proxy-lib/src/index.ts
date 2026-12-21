@@ -2,7 +2,8 @@ import { type Backend, type ModelSessionOptions, defaultBackend, enabledBackends
 import { ChatCompletionRequest } from "./schemas.js";
 import { SessionPool, handleChatCompletion } from "./handler.js";
 import { ImageGenerationRequest, handleImageGeneration } from "./images.js";
-import { checkAccess, classifyMcpPath, corsHeaders, corsPolicy } from "./access.js";
+import { checkAccess, corsHeaders, corsPolicy } from "./access.js";
+import { classifyMcpPath } from "./mcp-access.js";
 import { createNativeMcpHandler } from "./mcp-server/handler.js";
 import { RequestBodyError, readRequestText } from "./request-body.js";
 import { ResponsesRequest, codexCatalog, handleResponses, isCodexClient } from "./responses.js";
@@ -23,19 +24,11 @@ export {
   stripGatewayToolTips,
   stripGatewayToolTipsFromMessages,
 } from "./harness.js";
-export { checkAccess, classifyMcpPath, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy, type McpPathKind } from "./access.js";
-export {
-  McpToolBridge,
-  nativeMcpReadonlyHint,
-  nativeMcpTimeoutMs,
-  type BridgeEvent,
-  type McpToolBridgeOptions,
-  type NativeTool,
-  type ParkedToolCall,
-  type ToolCallResult,
-} from "./mcp-bridge.js";
-export { createNativeMcpHandler, type NativeMcpHandler, type NativeMcpHandlerOptions } from "./mcp-server/handler.js";
-export { isNativeMcpEnabled, nativeMcpAgentId } from "./native-mcp.js";
+export { checkAccess, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy } from "./access.js";
+
+// Native MCP, bridge, callback handler and keyed-/mcp access: one barrel so this
+// upstream index carries a single native export line (merge-friendly).
+export * from "./native/index.js";
 
 // Re-export tool utilities from core
 export {

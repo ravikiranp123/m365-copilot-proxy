@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkAccess, classifyMcpPath, configuredProxyKey, corsHeaders, corsPolicy, type AccessRequest } from "./access.js";
+import { checkAccess, configuredProxyKey, corsHeaders, corsPolicy, type AccessRequest } from "./access.js";
+import { classifyMcpPath } from "./mcp-access.js";
 
 const req = (over: Partial<AccessRequest> = {}): AccessRequest => ({
   method: "POST",
