@@ -15,7 +15,10 @@
  */
 
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { createLogger } from "@m365-copilot/core";
 import { McpToolBridge, nativeMcpReadonlyHint, type NativeTool, type ToolCallResult } from "../mcp-bridge.js";
+
+const log = createLogger("mcp");
 
 /** The web-standard handler the Nitro/createApp routes mount. */
 export interface NativeMcpHandler {
@@ -26,6 +29,9 @@ export interface NativeMcpHandler {
 export interface NativeMcpHandlerOptions {
   /** Add `annotations: { readOnlyHint: true }` to every listed tool. */
   readonlyHint?: boolean;
+  /** Sink for the MCP callback sequence (tools/list, tools/call); defaults to
+   *  the debug log, so a live run shows whether M365 called /mcp at all. */
+  onEvent?: (message: string) => void;
 }
 
 /** The conversation id header Microsoft sends on every MCP callback. */
@@ -55,6 +61,7 @@ export function createNativeMcpHandler(
   options: NativeMcpHandlerOptions = {},
 ): NativeMcpHandler {
   const readonly = options.readonlyHint ?? nativeMcpReadonlyHint();
+  const onEvent = options.onEvent ?? ((m: string) => log.info(m));
 
   return createMcpHandler((ctx) => {
     const cid = conversationIdOf(ctx);
@@ -64,20 +71,24 @@ export function createNativeMcpHandler(
     // catalog; drive the low-level server through the boundary interface above.
     const low = server.server as unknown as LowLevelServer;
 
-    low.setRequestHandler("tools/list", async () => ({
-      tools: tools.map((tool) => listedTool(tool, readonly)),
-    }));
+    low.setRequestHandler("tools/list", async () => {
+      onEvent(`tools/list cid=${cid ?? "none"} tools=${tools.length}${readonly ? " readOnlyHint=on" : ""}`);
+      return { tools: tools.map((tool) => listedTool(tool, readonly)) };
+    });
 
     low.setRequestHandler("tools/call", async (request: CallToolRequest): Promise<ToolCallResult> => {
+      const name = request.params.name;
       if (!cid || !bridge.hasConversation(cid)) {
+        onEvent(`tools/call cid=${cid ?? "none"} name=${name} → unknown conversation`);
         // An unknown conversation is an MCP error, not a tool result.
         throw new Error("this conversation has no registered tools");
       }
-      const name = request.params.name;
       if (!tools.some((t) => t.name === name)) {
+        onEvent(`tools/call cid=${cid} name=${name} → not in catalog`);
         return errorResult(`tool ${JSON.stringify(name)} is not available; this conversation's tools are: ${tools.map((t) => t.name).join(", ")}`);
       }
       const callId = `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
+      onEvent(`tools/call cid=${cid} name=${name} parked callId=${callId}`);
       return bridge.parkCall(cid, { callId, name, arguments: request.params.arguments });
     });
 

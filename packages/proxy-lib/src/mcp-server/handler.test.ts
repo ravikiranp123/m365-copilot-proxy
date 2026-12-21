@@ -9,7 +9,7 @@ const CID = "cid-123";
 function connect(
   bridge: McpToolBridge,
   headers: Record<string, string> = { "x-microsoft-ai-conversationid": CID },
-  options: { readonlyHint?: boolean } = {},
+  options: { readonlyHint?: boolean; onEvent?: (m: string) => void } = {},
 ) {
   const handler = createNativeMcpHandler(bridge, options);
   const transport = new StreamableHTTPClientTransport(new URL("http://proxy.local/mcp"), {
@@ -20,6 +20,25 @@ function connect(
   const client = new Client({ name: "test", version: "1.0.0" });
   return { client, transport, handler };
 }
+
+describe("native MCP handler logging", () => {
+  it("reports tools/list and tools/call through onEvent so the callback sequence is visible", async () => {
+    const events: string[] = [];
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    bridge.registerTools(CID, [{ name: "bash", description: "run", inputSchema: { type: "object", properties: {} } }]);
+    bridge.startTurn(CID);
+    const { client, transport } = connect(bridge, { "x-microsoft-ai-conversationid": CID }, { onEvent: (m) => events.push(m) });
+    await client.connect(transport);
+    await client.listTools();
+    const callP = client.callTool({ name: "bash", arguments: {} });
+    const event = await bridge.awaitNextEvent(CID);
+    if (event.type === "call") bridge.resolveToolResult(CID, event.call.callId, [{ type: "text", text: "ok" }]);
+    await callP;
+    await client.close();
+    expect(events.some((e) => /tools\/list/.test(e) && e.includes(CID))).toBe(true);
+    expect(events.some((e) => /tools\/call/.test(e) && e.includes("bash"))).toBe(true);
+  });
+});
 
 describe("native MCP handler", () => {
   it("lists the conversation's tools with name, description and inputSchema", async () => {
