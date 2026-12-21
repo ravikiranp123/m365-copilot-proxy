@@ -7,12 +7,12 @@ import {
 } from "node:fs";
 import { execSync } from "node:child_process";
 import { dirname, join } from "node:path";
-import { homedir } from "node:os";
 import { envFlag } from "./env-flags.js";
 import { createWamAuth } from "./wam-auth.js";
 import { atomicWritePrivate, CachePersistenceError } from "./storage.js";
 import { clientCertificatesFrom, type ClientCertificate } from "./client-cert.js";
 import { nativeclientRedirectCode, traceLoginPage } from "./login-page.js";
+import { CONFIG_DIR, currentAccount } from "./account-scope.js";
 
 const CLIENT_ID = "c0ab8ce9-e9a0-42e7-b064-33d422df41f1";
 const AUTHORITY = "https://login.microsoftonline.com/common";
@@ -43,16 +43,10 @@ import { edgeLoginEnabled, getAuthCodeViaEdge } from "./edge-login.js";
 import { awaitLoginCode, retryLogin } from "./auth-flow.js";
 const log = createLogger("auth");
 
-const CONFIG_DIR = join(homedir(), ".config", "opencode-m365");
-
-function resolveFile(envVar: string, defaultName: string): string {
-  if (process.env[envVar]) return process.env[envVar]!;
-  mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-  return join(CONFIG_DIR, defaultName);
-}
-
-const CACHE_FILE = resolveFile("M365_CACHE_FILE", "msal-cache.json");
-const SECRETS_FILE = resolveFile("M365_SECRETS_FILE", "secrets.json");
+// Per-account file paths come from the current account scope (account-scope.ts):
+// the default account outside any profile, a profile's dir under M365_PROFILES=1.
+const cacheFile = () => currentAccount().cacheFile;
+const secretsFile = () => currentAccount().secretsFile;
 const wamAuth = createWamAuth({
   clientId: CLIENT_ID,
   authority: AUTHORITY,
@@ -88,31 +82,37 @@ function interactiveTimeoutMs(): number {
 // --- MSAL cache persistence ---
 
 function loadCache(app: msal.PublicClientApplication) {
-  if (existsSync(CACHE_FILE)) {
+  const file = cacheFile();
+  if (existsSync(file)) {
     try {
-      app.getTokenCache().deserialize(readFileSync(CACHE_FILE, "utf-8"));
+      app.getTokenCache().deserialize(readFileSync(file, "utf-8"));
     } catch {}
   }
 }
 
 function saveCache(app: msal.PublicClientApplication) {
   try {
-    atomicWritePrivate(CACHE_FILE, app.getTokenCache().serialize());
+    atomicWritePrivate(cacheFile(), app.getTokenCache().serialize());
   } catch (error) {
     throw error instanceof CachePersistenceError ? error : new CachePersistenceError(error);
   }
 }
 
-let _app: msal.PublicClientApplication | null = null;
+// One MSAL app per cache file: each account keeps its own token cache, so two
+// profiles never share accounts or step on each other's silent refresh.
+const _apps = new Map<string, msal.PublicClientApplication>();
 
 function getApp(): msal.PublicClientApplication {
-  if (!_app) {
-    _app = new msal.PublicClientApplication({
+  const file = cacheFile();
+  let app = _apps.get(file);
+  if (!app) {
+    app = new msal.PublicClientApplication({
       auth: { clientId: CLIENT_ID, authority: AUTHORITY },
     });
-    loadCache(_app);
+    loadCache(app);
+    _apps.set(file, app);
   }
-  return _app;
+  return app;
 }
 
 // --- PKCE helpers ---
@@ -152,7 +152,7 @@ const LOGIN_DEBUG_DIR = join(CONFIG_DIR, "login-debug");
 // AND present as a *returning familiar device* — which is exactly what Entra ID's risk
 // engine scores as low-risk. A fresh ephemeral context (the old behaviour) looked like a
 // brand-new unfamiliar device on every single login. Override with M365_BROWSER_PROFILE.
-export const BROWSER_PROFILE_DIR = resolveFile("M365_BROWSER_PROFILE", "browser-profile");
+export const browserProfileDir = () => currentAccount().browserProfileDir;
 
 // A coherent, non-headless-looking UA that MATCHES the platform we actually run on
 // (Linux). The default headless Chromium advertises `HeadlessChrome/<v>` in both
@@ -204,14 +204,15 @@ function resolveChromiumPath(): string | undefined {
  * (`loadSecrets`), so the visible login gets it too. Throws when the file is missing.
  */
 function loginClientCertificates(): ClientCertificate[] | undefined {
-  if (!existsSync(SECRETS_FILE)) return undefined;
+  const file = secretsFile();
+  if (!existsSync(file)) return undefined;
   let data: Record<string, unknown>;
   try {
-    data = JSON.parse(readFileSync(SECRETS_FILE, "utf-8"));
+    data = JSON.parse(readFileSync(file, "utf-8"));
   } catch {
     return undefined; // an unreadable secrets.json gives loadSecrets() nothing either
   }
-  return clientCertificatesFrom(data, dirname(SECRETS_FILE));
+  return clientCertificatesFrom(data, dirname(file));
 }
 
 /** Selenium's remote Chrome has no way to take the certificate from us. */
@@ -238,7 +239,7 @@ export async function launchLoginContext(chromium: any, headless: boolean): Prom
   if (clientCertificates) {
     log.info(`Client certificate: offered to ${clientCertificates.map((c) => c.origin).join(", ")}`);
   }
-  const context = await chromium.launchPersistentContext(BROWSER_PROFILE_DIR, {
+  const context = await chromium.launchPersistentContext(browserProfileDir(), {
     headless,
     executablePath: resolveChromiumPath(),
     args: [
@@ -790,12 +791,17 @@ async function loginInteractiveForScopes(scopes: string[]): Promise<string> {
 // time. We no longer do that: prefer a silent refresh (invisible, no login page), and
 // fall back to an automated login ONLY if silent genuinely can't produce a token.
 // Single-flight so concurrent callers share one refresh.
-let inflightReauth: Promise<boolean> | null = null;
+// Per account (cache file): one profile's reauth must not block another's.
+const inflightReauth = new Map<string, Promise<boolean>>();
 
 export function forceReauth(): Promise<boolean> {
-  return (inflightReauth ??= doForceReauth().finally(() => {
-    inflightReauth = null;
-  }));
+  const file = cacheFile();
+  let pending = inflightReauth.get(file);
+  if (!pending) {
+    pending = doForceReauth().finally(() => inflightReauth.delete(file));
+    inflightReauth.set(file, pending);
+  }
+  return pending;
 }
 
 async function doForceReauth(): Promise<boolean> {
@@ -847,9 +853,10 @@ export function loadSecrets(): {
   password: string;
   mfaSecret: string;
 } | null {
-  if (!existsSync(SECRETS_FILE)) return null;
+  const file = secretsFile();
+  if (!existsSync(file)) return null;
   try {
-    const data = JSON.parse(readFileSync(SECRETS_FILE, "utf-8"));
+    const data = JSON.parse(readFileSync(file, "utf-8"));
     if (data.email && data.password && data.mfaSecret) return data;
   } catch {}
   return null;
@@ -895,12 +902,16 @@ export async function getTokenForScope(scopes: string[]): Promise<string | null>
 
 // Serialize token acquisition: concurrent callers share one in-flight login
 // instead of racing several browser logins against the same account.
-let inflightToken: Promise<string> | null = null;
+const inflightToken = new Map<string, Promise<string>>();
 
 export function getToken(): Promise<string> {
-  return (inflightToken ??= doGetToken().finally(() => {
-    inflightToken = null;
-  }));
+  const file = cacheFile();
+  let pending = inflightToken.get(file);
+  if (!pending) {
+    pending = doGetToken().finally(() => inflightToken.delete(file));
+    inflightToken.set(file, pending);
+  }
+  return pending;
 }
 
 async function doGetToken(): Promise<string> {

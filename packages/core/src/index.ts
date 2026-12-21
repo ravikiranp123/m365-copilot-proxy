@@ -15,6 +15,16 @@ export * from "./native/index.js";
 export { CachePersistenceError } from "./storage.js";
 
 export {
+  CONFIG_DIR,
+  PROFILES_DIR,
+  currentAccount,
+  defaultAccount,
+  profileAccount,
+  runInAccount,
+  type AccountScope,
+} from "./account-scope.js";
+
+export {
   generateImage,
   fetchImageBytes,
   buildImagePrompt,

@@ -69,6 +69,13 @@ describe.each(Object.keys(entries) as Array<keyof typeof entries>)("%s on a WSL 
   it.each(rows)("secrets=$secrets INTERACTIVE_APPROVAL=$interactive EDGE_LOGIN=$edgeLogin", async ({ secrets, interactive, edgeLogin }) => {
     rmSync(secretsFile, { force: true });
     if (secrets) writeFileSync(secretsFile, JSON.stringify({ email: "a@example.invalid", password: "p", mfaSecret: "m" }));
+    // Account paths are resolved live per call now (account-scope.ts), so the
+    // per-test afterEach(unstubAllEnvs) would otherwise drop the top-level path
+    // stubs and let loadSecrets fall through to the real home config. Re-stub
+    // them for every row.
+    vi.stubEnv("M365_CACHE_FILE", join(dir, "cache"));
+    vi.stubEnv("M365_SECRETS_FILE", secretsFile);
+    vi.stubEnv("M365_BROWSER_PROFILE", join(dir, "profile"));
     vi.stubEnv("M365_EDGE_PATH", process.execPath);
     vi.stubEnv("M365_NO_INTERACTIVE", "0");
     vi.stubEnv("M365_ENABLE_INTERACTIVE_APPROVAL", interactive ? "1" : "");

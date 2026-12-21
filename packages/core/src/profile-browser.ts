@@ -9,7 +9,7 @@
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  BROWSER_PROFILE_DIR,
+  browserProfileDir as accountBrowserProfileDir,
   addEmptyAuthenticator,
   driveAzureLogin,
   launchLoginContext,
@@ -19,9 +19,10 @@ import {
 } from "./auth.js";
 import { edgeLoginEnabled } from "./edge-login.js";
 
-/** The persistent login browser-profile directory (M365_BROWSER_PROFILE). */
+/** The persistent login browser-profile directory for the current account
+ *  (M365_BROWSER_PROFILE, or the profile's dir under M365_PROFILES=1). */
 export function browserProfileDir(): string {
-  return BROWSER_PROFILE_DIR;
+  return accountBrowserProfileDir();
 }
 
 /** The Copilot web UI's authenticated host. A page on this host (not on the AAD
@@ -108,12 +109,12 @@ export async function withProfileBrowser<T>(
       const page = context.pages().at(-1);
       if (page && isCopilotWebHost(page.url())) {
         try {
-          const shot = join(BROWSER_PROFILE_DIR, "..", "permission-failure.png");
+          const shot = join(accountBrowserProfileDir(), "..", "permission-failure.png");
           await page.screenshot({ path: shot });
           // Playwright's screenshot can't set a mode; the capture may hold account
           // UI, so lock it down like the HTML.
           chmodSync(shot, 0o600);
-          writeFileSync(join(BROWSER_PROFILE_DIR, "..", "permission-failure.html"), await page.content(), { mode: 0o600 });
+          writeFileSync(join(accountBrowserProfileDir(), "..", "permission-failure.html"), await page.content(), { mode: 0o600 });
         } catch {
           // Diagnostic capture must not replace the original failure.
         }

@@ -23,6 +23,8 @@
 // Resets happen at midnight UTC: the daily budget at the next UTC midnight, the
 // weekly one at the next UTC Monday ("wait until Monday").
 
+import { currentAccount } from "./account-scope.js";
+
 /** Which budget ran out. */
 export type PriorityAccessWindow = "day" | "week";
 
@@ -257,17 +259,25 @@ function dailyTurnLimitOf(
 // `OutOfCredits` anyway is remembered under its model ID.
 const exhaustions = new Map<string, PriorityAccessExhaustion>();
 
+// Walls are per account: one profile's exhausted Opus budget says nothing about
+// another's. The key is scoped by the current profile name (the default account
+// outside any profile), so move-on-exhaustion can check a sibling profile's
+// budget by running the lookup inside its scope.
+const scopedKey = (key: string) => `${currentAccount().name}\u0000${key}`;
+
 /** Record that the budget under `key` (a MeteredBudget, or a model ID) ran out. */
 export function notePriorityAccessExhausted(key: string, e: PriorityAccessExhaustion, now: Date = new Date()): void {
-  const known = exhaustions.get(key);
-  if (!known || e.resetsAt > known.resetsAt || known.resetsAt <= now) exhaustions.set(key, e);
+  const scoped = scopedKey(key);
+  const known = exhaustions.get(scoped);
+  if (!known || e.resetsAt > known.resetsAt || known.resetsAt <= now) exhaustions.set(scoped, e);
 }
 
 /** The recorded exhaustion under `key`, while it lasts; null once its reset has passed. */
 export function activePriorityAccessExhaustion(key: string, now: Date = new Date()): PriorityAccessExhaustion | null {
-  const known = exhaustions.get(key);
-  if (known && known.resetsAt <= now) exhaustions.delete(key);
-  return exhaustions.get(key) ?? null;
+  const scoped = scopedKey(key);
+  const known = exhaustions.get(scoped);
+  if (known && known.resetsAt <= now) exhaustions.delete(scoped);
+  return exhaustions.get(scoped) ?? null;
 }
 
 /** Forget it. For tests. */

@@ -1,15 +1,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import { atomicWritePrivate } from "./storage.js";
-import { join } from "node:path";
-import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { createLogger } from "./log.js";
 import { getTokenForScope } from "./auth.js";
+import { currentAccount } from "./account-scope.js";
 
 const log = createLogger("agent");
 
-const CONFIG_DIR = join(homedir(), ".config", "opencode-m365");
-const AGENT_CACHE_FILE = join(CONFIG_DIR, "agent-id.json");
+// The tool-agent cache lives beside the account's other files (agent-id.json),
+// so each profile keeps its own agent id.
+const agentCacheFile = () => currentAccount().agentCacheFile;
 
 const POWERPLATFORM_SCOPES = ["https://api.powerplatform.com/.default"];
 const BAP_SCOPES = ["https://api.bap.microsoft.com/.default"];
@@ -146,16 +146,17 @@ interface CachedAgent {
 }
 
 function loadCachedAgent(): CachedAgent | null {
-  if (!existsSync(AGENT_CACHE_FILE)) return null;
+  const file = agentCacheFile();
+  if (!existsSync(file)) return null;
   try {
-    return JSON.parse(readFileSync(AGENT_CACHE_FILE, "utf-8"));
+    return JSON.parse(readFileSync(file, "utf-8"));
   } catch {
     return null;
   }
 }
 
 function saveCachedAgent(data: CachedAgent): void {
-  atomicWritePrivate(AGENT_CACHE_FILE, JSON.stringify(data, null, 2));
+  atomicWritePrivate(agentCacheFile(), JSON.stringify(data, null, 2));
 }
 
 async function ppFetch(
