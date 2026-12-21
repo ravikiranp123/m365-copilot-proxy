@@ -71,10 +71,53 @@ export type AccessDecision =
   | { kind: "allow" }
   | { kind: "deny"; status: 401 | 403; message: string };
 
+/** How a request path relates to the MCP callback endpoint. */
+export type McpPathKind = "bare" | "keyed" | "invalid" | "none";
+
+/**
+ * Classify a request path for the MCP callback endpoint. Microsoft's
+ * orchestrator posts tool callbacks here with no proxy-key header, so the key
+ * travels in the path (`/<key>/mcp`); the bare `/mcp` is for the keyless setup.
+ *
+ * - `bare`: exactly `/mcp`.
+ * - `keyed`: `/<segment>/mcp`, one clean path segment then `/mcp`; `key` is that
+ *   raw (still-url-encoded) segment, compared against `encodeURIComponent(key)`.
+ * - `invalid`: anything else that still reaches for `/mcp` — an extra segment, a
+ *   trailing slash, a double slash, or an encoded separator smuggled into the
+ *   segment (`%2F`, `%5C`). These are alias attempts and are refused.
+ * - `none`: an unrelated path.
+ */
+export function classifyMcpPath(pathname: string): { kind: McpPathKind; key?: string } {
+  if (pathname === "/mcp") return { kind: "bare" };
+  // A clean `/<segment>/mcp`: the segment may hold a url-encoded separator of its
+  // own (a key containing `/` or `\`), which the exact `encodeURIComponent(key)`
+  // compare below handles — so it is keyed, not an alias.
+  const keyed = /^\/([^/]+)\/mcp$/.exec(pathname);
+  if (keyed) return { kind: "keyed", key: keyed[1] };
+  // An encoded separator standing in for the real `/mcp` slash is an alias.
+  if (/(^|\/)mcp(\/|$)/.test(pathname) || /%(2f|5c)mcp$/i.test(pathname)) return { kind: "invalid" };
+  return { kind: "none" };
+}
+
 function sameKey(given: string, expected: string): boolean {
   const a = Buffer.from(given);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * Access for the MCP callback endpoint. The proxy key never arrives in a header
+ * here (Microsoft's server-to-server callback carries none), so the path itself
+ * authenticates: `/<key>/mcp` on an exact url-encoded match, bare `/mcp` only
+ * when no key is configured. Everything malformed is refused.
+ */
+function checkMcpAccess(mcp: { kind: McpPathKind; key?: string }, proxyKey: string | undefined): AccessDecision {
+  const deny: AccessDecision = { kind: "deny", status: 401, message: "Missing or wrong MCP key." };
+  if (mcp.kind === "invalid") return deny;
+  if (mcp.kind === "bare") return proxyKey ? deny : { kind: "allow" };
+  // keyed
+  if (!proxyKey || !mcp.key) return deny;
+  return sameKey(mcp.key, encodeURIComponent(proxyKey)) ? { kind: "allow" } : deny;
 }
 
 export function checkAccess(
@@ -89,6 +132,8 @@ export function checkAccess(
       message: `Origin ${req.origin} is not allowed. Set M365_CORS_ORIGIN to allow browser clients.`,
     };
   }
+  const mcp = classifyMcpPath(req.pathname);
+  if (mcp.kind !== "none") return checkMcpAccess(mcp, proxyKey);
   if (!proxyKey || req.method === "OPTIONS" || req.pathname === "/health") return { kind: "allow" };
   const bearer = /^Bearer\s+(.+)$/i.exec(req.authorization ?? "")?.[1]?.trim();
   const given = bearer ?? req.apiKey?.trim();

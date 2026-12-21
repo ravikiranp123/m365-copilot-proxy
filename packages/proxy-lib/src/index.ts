@@ -22,7 +22,7 @@ export {
   stripGatewayToolTips,
   stripGatewayToolTipsFromMessages,
 } from "./harness.js";
-export { checkAccess, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy } from "./access.js";
+export { checkAccess, classifyMcpPath, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy, type McpPathKind } from "./access.js";
 
 // Re-export tool utilities from core
 export {
