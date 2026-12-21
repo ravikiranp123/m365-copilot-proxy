@@ -1100,7 +1100,10 @@ export class CopilotSession {
                 ...(wantImages ? ["GenerateGraphicArt"] : []),
                 // Native custom-action vocabulary (H-NATIVE-6): the server only
                 // SENDS these trigger frames if the client says it can handle them.
-                ...(nativeActions ? ACTION_ALLOWED_MESSAGE_TYPES : []),
+                // Native MCP needs them too — without TriggerPlugin/HintInvocation
+                // the server never initiates RemoteMCPServer discovery (no
+                // server/discover → tools/list), so turn 0 makes zero /mcp calls.
+                ...(nativeActions || nativeMcpAgent ? ACTION_ALLOWED_MESSAGE_TYPES : []),
               ],
               sliceIds: [] as string[],
               threadLevelGptId: agentId
@@ -1261,9 +1264,11 @@ export class CopilotSession {
           // declarative agent; otherwise the built-in BizChat entry the web
           // client's Work IQ switch adds (§64 F182).
           ...(agentId
-            ? { gpts: [{ id: agentId, source: "MOS3", version: "1.0.0", clientOverrides: { capabilities: [], "deepResearchModels@odata.type": "Collection(String)" } }] }
+            ? { gpts: [{ id: agentId, source: "MOS3", version: "1.0.0", clientOverrides: { capabilities: [] } }] }
             : workIqEnabled() ? { gpts: [{ id: "bizchat-as-gpt-scenario", source: "BuiltInAgents" }] } : {}),
-          plugins: args.plugins ?? [],
+          // Native MCP omits `plugins` entirely (the web GUI does, and a `[]` can
+          // suppress the RemoteMCPServer trigger); agent-less turns keep today's `[]`.
+          ...(nativeMcpAgent ? {} : { plugins: args.plugins ?? [] }),
           tone,
           ...(thinkingLevel ? { thinkingLevel } : {}),
           disconnectBehavior: "continue",

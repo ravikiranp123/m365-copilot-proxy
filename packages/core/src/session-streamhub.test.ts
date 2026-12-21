@@ -479,4 +479,24 @@ describe("native MCP StreamHub variants (F71.24/F71.25)", () => {
     const { variants } = await nativeTurn(new CopilotSession({ agentId: "T_x.agent", nativeMcp: true }), "claude-opus-4.8");
     expect(variants).not.toContain("feature.enableFluxV4");
   });
+
+  it("declares the plugin-trigger message types so M365 initiates MCP discovery (H-NATIVE-6)", async () => {
+    const { req } = await nativeTurn(new CopilotSession({ agentId: "T_x.agent", nativeMcp: true }), "claude-opus-4.8");
+    // Declare-to-receive: without TriggerPlugin/HintInvocation the server never
+    // sends the plugin-trigger frames, so server/discover → tools/list never fires.
+    expect(req.allowedMessageTypes).toContain("TriggerPlugin");
+    expect(req.allowedMessageTypes).toContain("HintInvocation");
+    expect(req.allowedMessageTypes).toContain("TriggerConfirmation");
+  });
+
+  it("does not declare the trigger types on a plain agent-less StreamHub turn", async () => {
+    const { req } = await nativeTurn(new CopilotSession(), "gpt-6.1-sol");
+    expect(req.allowedMessageTypes).not.toContain("TriggerPlugin");
+  });
+
+  it("omits plugins and the deep-research override on the native gpts entry", async () => {
+    const { req } = await nativeTurn(new CopilotSession({ agentId: "T_x.agent", nativeMcp: true }), "claude-opus-4.8");
+    expect(req).not.toHaveProperty("plugins");
+    expect(req.gpts).toEqual([{ id: "T_x.agent", source: "MOS3", version: "1.0.0", clientOverrides: { capabilities: [] } }]);
+  });
 });
