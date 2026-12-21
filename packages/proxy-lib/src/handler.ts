@@ -1249,6 +1249,8 @@ export async function handleChatCompletion(
         model,
         responseModel: request.model,
         signal: opts.signal,
+        streamErrors: opts.streamErrors,
+        userAgent: opts.userAgent,
       });
     } finally {
       conv.activeRequests--;

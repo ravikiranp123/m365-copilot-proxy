@@ -19,6 +19,7 @@
 import { type CopilotStream, type Message, nativeModelSettings } from "@m365-copilot/core";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
 import { formatNativeMcpPrompt } from "./mcp-prompt.js";
+import { streamErrorsAsText, streamErrorText } from "./harness.js";
 import type { NativeTool } from "./mcp-bridge.js";
 
 /** The configured native agent id, or undefined when the path is off. */
@@ -209,7 +210,17 @@ export interface NativeMcpOptions {
   model: string;
   responseModel: string;
   signal?: AbortSignal;
+  /** How a streamed empty/failed turn is surfaced after its HTTP 200: an OpenAI
+   *  error chunk, or the reason as assistant text. Defaults to the user-agent
+   *  rule (streamErrorsAsText), as the prompt path does. */
+  streamErrors?: "chunk" | "text";
+  userAgent?: string | null;
 }
+
+/** The empty-upstream-reply error, matching the prompt path's shape. */
+const EMPTY_RESPONSE_MESSAGE =
+  "M365 Copilot returned an empty response — likely a content filter, an invalid agent/session, or a transient upstream error.";
+const EMPTY_RESPONSE_TYPE = "upstream_empty_response";
 
 /** The MCP content for a `role: tool` message the client returned. */
 function toolResultContent(message: Message): unknown {
@@ -265,9 +276,10 @@ export async function handleNativeMcpCompletion(
     signal.addEventListener("abort", onAbort, { once: true });
   }
 
+  const errorsAsText = opts.streamErrors ? opts.streamErrors === "text" : streamErrorsAsText(opts.userAgent);
   return body.stream === false
     ? nativeJsonResponse(turn, conv, responseModel)
-    : nativeSseResponse(turn, conv, responseModel);
+    : nativeSseResponse(turn, conv, responseModel, errorsAsText);
 }
 
 const enc = new TextEncoder();
@@ -276,7 +288,7 @@ function openAiToolCall(call: ParkedToolCall): { id: string; type: "function"; f
   return { id: call.callId, type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) } };
 }
 
-function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: string): Response {
+function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: string, errorsAsText: boolean): Response {
   const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
   const created = Math.floor(Date.now() / 1000);
   const base = { id, object: "chat.completion.chunk", created, model };
@@ -284,14 +296,31 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
     async start(controller) {
       const send = (obj: unknown) => controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`));
       send({ ...base, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] });
-      const outcome = await turn.pump((delta) => send({ ...base, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] }));
+      let streamed = 0;
+      const outcome = await turn.pump((delta) => {
+        streamed += delta.length;
+        send({ ...base, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] });
+      });
       switch (outcome.kind) {
         case "tool_calls":
           send({ ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...openAiToolCall(outcome.call) }] }, finish_reason: null }] });
           send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
           break;
         case "done":
-          send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
+          // A turn that produced no text and no tool call is an empty upstream
+          // reply, like the prompt path's: surface it as the same error after the
+          // committed 200, per streamErrors mode.
+          if (streamed === 0) {
+            if (errorsAsText) {
+              const reason = streamErrorText({ message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE });
+              send({ ...base, choices: [{ index: 0, delta: { content: reason }, finish_reason: null }] });
+              send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
+            } else {
+              send({ ...base, error: { message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE } });
+            }
+          } else {
+            send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
+          }
           conv.nativeTurn = null;
           break;
         case "cancel":
@@ -323,6 +352,11 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
     });
   }
   conv.nativeTurn = null;
+  // No text and no tool call: an empty upstream reply, surfaced as the prompt
+  // path's 502 (nothing is committed yet on the non-stream path).
+  if (outcome.kind === "done" && text === "") {
+    return jsonResponse(502, { error: { message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE } });
+  }
   const suffix = outcome.kind === "cancel" ? `\n\n(${outcome.reason})` : outcome.kind === "error" ? `\n\n(${outcome.message})` : "";
   return jsonResponse(200, {
     ...base,

@@ -166,4 +166,51 @@ describe("handleNativeMcpCompletion", () => {
     expect(content).toContain("after");
     expect(state.nativeTurn).toBeNull();
   });
+
+  it("returns a 502 upstream_empty_response (non-stream) when the turn is empty", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const { state } = conv(fakeStream([]));
+    const res = await handleNativeMcpCompletion(
+      { messages: [{ role: "user", content: "hi" }], tools: [], stream: false },
+      state,
+      { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" },
+    );
+    expect(res.status).toBe(502);
+    const body = await res.json() as { error?: { type?: string } };
+    expect(body.error?.type).toBe("upstream_empty_response");
+    expect(state.nativeTurn).toBeNull();
+  });
+
+  it("streams an error chunk when the turn is empty (chunk mode)", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const { state } = conv(fakeStream([]));
+    const res = await handleNativeMcpCompletion(
+      { messages: [{ role: "user", content: "hi" }], tools: [] },
+      state,
+      { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8", streamErrors: "chunk" },
+    );
+    const chunks = await readSse(res);
+    const errChunk = chunks.find((c) => (c as { error?: { type?: string } }).error);
+    expect(errChunk).toBeDefined();
+    expect((errChunk as { error: { type: string } }).error.type).toBe("upstream_empty_response");
+    // No content delta was streamed.
+    const content = chunks.map((c) => (c.choices as any)?.[0]?.delta?.content).filter(Boolean).join("");
+    expect(content).toBe("");
+    expect(state.nativeTurn).toBeNull();
+  });
+
+  it("streams the reason as text when the turn is empty (text mode)", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const { state } = conv(fakeStream([]));
+    const res = await handleNativeMcpCompletion(
+      { messages: [{ role: "user", content: "hi" }], tools: [] },
+      state,
+      { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8", streamErrors: "text" },
+    );
+    const chunks = await readSse(res);
+    const content = chunks.map((c) => (c.choices as any)?.[0]?.delta?.content).filter(Boolean).join("");
+    expect(content).toMatch(/empty response/i);
+    expect((chunks[chunks.length - 1].choices as any)[0].finish_reason).toBe("stop");
+    expect(state.nativeTurn).toBeNull();
+  });
 });
