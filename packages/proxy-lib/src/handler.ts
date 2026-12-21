@@ -79,6 +79,8 @@ import { toolTurnNarration } from "./narration.js";
 import { chatImageDir, renderImagesMarkdown, withoutInlineImages } from "./chat-images.js";
 import { maxTurnParts, planFullPrompt, planText, turnChunkBytes } from "./replay.js";
 import { estimateTokens, reportsUsage } from "./usage.js";
+import { McpToolBridge } from "./mcp-bridge.js";
+import { handleNativeMcpCompletion, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
 import {
   cleanHarnessMessages,
   harnessPromptMode,
@@ -249,6 +251,9 @@ interface ConversationState {
   runtime: boolean;
   /** Requests running in it now: the pool doesn't drop it for idleness meanwhile. */
   activeRequests: number;
+  /** The native MCP turn held open across HTTP requests, when one is in flight
+   *  (M365_NATIVE_MCP_AGENT_ID). Null on the prompt-emulated path. */
+  nativeTurn?: NativeTurn | null;
 }
 
 /** What a client echoes back of a reply in its next request: the tool-call ids
@@ -349,8 +354,15 @@ export class SessionPool {
    *  kept, and when that was last seen. */
   private unkeptOpenings = new Map<string, { chars: number; at: number }>();
 
+  /** Shared across every native-MCP conversation: Microsoft's /mcp callbacks are
+   *  routed to the parked call by upstream conversation id. Null when the native
+   *  path is off (M365_NATIVE_MCP_AGENT_ID unset). */
+  readonly mcpBridge: McpToolBridge | null;
+
   constructor(sessionOptions: ModelSessionOptions = {}) {
-    this.sessionOptions = sessionOptions;
+    const agentId = sessionOptions.nativeMcpAgentId ?? nativeMcpAgentId();
+    this.sessionOptions = agentId ? { ...sessionOptions, nativeMcpAgentId: agentId } : sessionOptions;
+    this.mcpBridge = agentId ? new McpToolBridge() : null;
   }
 
   /** The longest turn M365 has been seen not to keep for `model` (§46 F125).
@@ -1220,6 +1232,27 @@ export async function handleChatCompletion(
     session.newConversation();
     conv.sentMessageCount = 0;
     conv.lastReply = null;
+    conv.nativeTurn = null;
+  }
+
+  // Native MCP path (M365_NATIVE_MCP_AGENT_ID): a tool-bearing chat request runs
+  // the declarative agent, whose tools reach the model through Microsoft's own
+  // discovery (callbacks to /mcp). The model-switch check above runs first (an
+  // early return here skipped it on integration, tool-loss doc §3.2); tool-less
+  // requests never enter, so titles and summaries keep the prompt-emulated path.
+  if (pool.mcpBridge && chat && hasTools && session instanceof ModelSession && session.nativeMcp) {
+    conv.servedModel = model;
+    conv.activeRequests++;
+    try {
+      return await handleNativeMcpCompletion(body, conv, {
+        bridge: pool.mcpBridge,
+        model,
+        responseModel: request.model,
+        signal: opts.signal,
+      });
+    } finally {
+      conv.activeRequests--;
+    }
   }
 
   // A follow-up that M365 can't have context for: the reply to the last request

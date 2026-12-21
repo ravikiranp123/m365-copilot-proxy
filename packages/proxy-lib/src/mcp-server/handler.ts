@@ -31,12 +31,18 @@ export interface NativeMcpHandlerOptions {
 /** The conversation id header Microsoft sends on every MCP callback. */
 const CID_HEADER = "x-microsoft-ai-conversationid";
 
-interface ListToolsResult {
-  tools: unknown[];
-}
-
 interface CallToolRequest {
   params: { name: string; arguments?: unknown };
+}
+
+/**
+ * The slice of the low-level SDK server the handler drives. The SDK types the
+ * spec result shapes richly; the proxy builds them dynamically, so this boundary
+ * takes the handlers as returning the MCP JSON the SDK serialises.
+ */
+interface LowLevelServer {
+  setRequestHandler(method: "tools/list", handler: () => Promise<{ tools: Record<string, unknown>[] }>): void;
+  setRequestHandler(method: "tools/call", handler: (request: CallToolRequest) => Promise<ToolCallResult>): void;
 }
 
 /**
@@ -54,12 +60,15 @@ export function createNativeMcpHandler(
     const cid = conversationIdOf(ctx);
     const tools = (cid && bridge.toolsFor(cid)) || [];
     const server = new McpServer({ name: "m365-copilot-proxy", version: "1.0.0" }, { capabilities: { tools: {} } });
+    // The SDK's rich spec-result types don't describe a dynamically-built
+    // catalog; drive the low-level server through the boundary interface above.
+    const low = server.server as unknown as LowLevelServer;
 
-    server.server.setRequestHandler("tools/list", async (): Promise<ListToolsResult> => ({
+    low.setRequestHandler("tools/list", async () => ({
       tools: tools.map((tool) => listedTool(tool, readonly)),
     }));
 
-    server.server.setRequestHandler("tools/call", async (request: CallToolRequest): Promise<ToolCallResult> => {
+    low.setRequestHandler("tools/call", async (request: CallToolRequest): Promise<ToolCallResult> => {
       if (!cid || !bridge.hasConversation(cid)) {
         // An unknown conversation is an MCP error, not a tool result.
         throw new Error("this conversation has no registered tools");
