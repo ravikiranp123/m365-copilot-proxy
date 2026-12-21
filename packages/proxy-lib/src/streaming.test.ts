@@ -145,6 +145,7 @@ const runtimeClosed: string[] = [];
 const servedBy: number[] = [];
 
 const { handleChatCompletion, SessionPool, ChatCompletionRequest } = await import("./index.js");
+const { NativeTurn } = await import("./native-mcp.js");
 const { resetAgentRoutes, resetPriorityAccessState, noteRequestOutcome, isDegradationBackoff, TurnBudgetHold, noteWebSearchOverflow, toneUsesWebSearch, resetWebSearchOverflow } = await import("@m365-copilot/core");
 
 // The proxy remembers a priority-access wall and degradation backoff for the
@@ -4127,6 +4128,40 @@ describe("a conversation M365 has lost (§46)", () => {
     expect(pool.size).toBe(1000);
     pool.resolve(messages("conversation 1000"));
     expect(pool.size).toBe(1000);
+  });
+
+  // A native conversation parked on a tool call keeps the bridge's cid pinned
+  // (forget() no-ops while a call is parked). Eviction must cancel the held turn
+  // first, or the bridge leaks a tool catalog + queue per evicted cid.
+  it("forgets the bridge cid of a held native conversation it evicts (idle)", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const pool = new SessionPool({ nativeMcpAgentId: "T_guid.copilotHarnessAgent" });
+      const bridge = pool.mcpBridge!;
+      expect(bridge).not.toBeNull();
+      const messages = (content: string) => ChatCompletionRequest.parse({ model: "claude-sonnet", messages: [{ role: "user", content }] }).messages;
+      const start = Date.parse("2026-11-18T12:00:00Z");
+      vi.setSystemTime(start);
+      const state = pool.resolve(messages("held conversation"));
+      const cid = state.session.conversationId;
+      // Park a call so the bridge pins the cid, and hold the native turn on it.
+      const idle = (async function* () { yield "working"; await new Promise<void>(() => {}); })();
+      (idle as { result?: { value?: string } }).result = { value: "Success" };
+      bridge.registerTools(cid, []);
+      void bridge.parkCall(cid, { callId: "call_x", name: "read", arguments: {} });
+      const turn = new NativeTurn(idle as never, bridge, cid, new AbortController());
+      turn.pendingCall = { callId: "call_x", name: "read", arguments: {} };
+      state.nativeTurn = turn;
+      expect(bridge.hasConversation(cid)).toBe(true);
+
+      // 25 h idle, then a request for another conversation runs evictStale.
+      vi.setSystemTime(start + 25 * 3600_000);
+      pool.resolve(messages("some other conversation"));
+      expect(bridge.hasConversation(cid)).toBe(false); // not leaked
+      expect(turn.isFinished).toBe(true); // the held turn was cancelled
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

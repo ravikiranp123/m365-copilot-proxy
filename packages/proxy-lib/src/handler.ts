@@ -495,6 +495,10 @@ export class SessionPool {
         if (s.activeRequests > 0 || now - s.lastAccessedAt <= (s.runtime ? runtimeTtl : ttl)) {
           live.push(s);
         } else {
+          // Cancel a held native turn first: its parked call keeps the bridge's
+          // cid pinned, so forget() would no-op and leak it (old finding 5).
+          s.nativeTurn?.cancel("the conversation was evicted (idle)");
+          s.nativeTurn = null;
           this.mcpBridge?.forget(s.session.conversationId);
           s.session.close?.();
         }
@@ -537,6 +541,10 @@ export class SessionPool {
       const next = bucket.filter((s) => s !== state);
       if (next.length) this.conversations.set(key, next);
       else this.conversations.delete(key);
+      // Cancel a held native turn first: its parked call keeps the bridge's cid
+      // pinned, so forget() would no-op and leak it (old finding 5).
+      state.nativeTurn?.cancel("the conversation was evicted (pool full)");
+      state.nativeTurn = null;
       this.mcpBridge?.forget(state.session.conversationId);
       state.session.close?.();
     }
