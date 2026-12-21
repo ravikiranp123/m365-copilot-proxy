@@ -20,6 +20,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createInterface } from "node:readline";
+import { defaultHarnessName } from "./da-app/copilot-harness.mjs";
+import { runHarnessGrant } from "./harness-grant.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..");
@@ -114,7 +116,21 @@ async function main() {
 
   writeAgentIdToEnvFile(args.envFile, agentId);
   console.log(`[install] wrote M365_NATIVE_MCP_AGENT_ID to ${args.envFile}`);
-  console.log("[install] grant tool permissions by hand in Settings → Data controls until the live step measures the layout (docs/native-mcp.md).");
+
+  // Grant the agent's tools "Always allow" (step 7b) so native turns run without
+  // a per-call confirmation. The agent name is the built package name.
+  const name = args.name ?? defaultHarnessName(args.env);
+  console.log(`[install] granting tool permissions for ${JSON.stringify(name)} …`);
+  try {
+    const result = await runHarnessGrant({ agentName: name });
+    console.log(`[install] tool permissions: scope=${result.scope}; after=${JSON.stringify(result.after)}`);
+    if (result.scope === "none") {
+      console.error(`[install] could not confirm a granted row${result.error ? `: ${result.error}` : ""}; grant by hand in Settings → Data controls, or re-run \`pnpm harness:grant ${args.env}\` (artifacts saved next to the browser profile).`);
+    }
+  } catch (err) {
+    console.error(`[install] tool-permission grant failed: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`[install] grant by hand in Settings → Data controls, or re-run \`pnpm harness:grant ${args.env}\`.`);
+  }
 }
 
 // Only run the CLI when invoked directly, not when imported by the test.

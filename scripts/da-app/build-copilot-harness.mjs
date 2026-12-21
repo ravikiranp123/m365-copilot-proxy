@@ -16,7 +16,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { buildHarnessPackage, resolveAppId, zipBytes } from "./copilot-harness.mjs";
+import { buildHarnessPackage, defaultHarnessName, resolveAppId, zipBytes } from "./copilot-harness.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..");
@@ -71,7 +71,7 @@ function main() {
 
   const key = proxyKey();
   const { appId, version } = resolveAppId(args.env, { seedAppId: args.seedAppId, newAppId: args.newAppId });
-  const name = args.name ?? `Copilot Harness ${args.env === "prod" ? "" : "Dev"}`.trim();
+  const name = args.name ?? defaultHarnessName(args.env);
 
   const outDir = join(HERE, "out");
   const outPath = join(outDir, `copilot-harness-${args.env}.zip`);

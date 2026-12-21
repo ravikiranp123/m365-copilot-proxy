@@ -6,7 +6,25 @@ export {
   loginAutomated,
   loadSecrets,
   forceReauth,
+  withProfileBrowser,
+  browserProfileDir,
+  isCopilotWebHost,
+  COPILOT_WEB_HOST,
 } from "./auth.js";
+
+export {
+  grantToolPermissions,
+  retryPendingPermissions,
+  decidePermissionScope,
+  wildcardRowValue,
+  groupRowValue,
+  type PermissionTool,
+  type PermissionResult,
+  type PermissionScope,
+  type PermissionRunner,
+  type GrantOptions,
+  type DialogRow,
+} from "./tool-permissions.js";
 
 export { CachePersistenceError } from "./storage.js";
 

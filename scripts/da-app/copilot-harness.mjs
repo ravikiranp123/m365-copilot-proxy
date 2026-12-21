@@ -22,6 +22,11 @@ export function hostOf(origin) {
   return new URL(origin).hostname;
 }
 
+/** The display name a build uses for an env when `--name` is not given. */
+export function defaultHarnessName(env) {
+  return `Copilot Harness ${env === "prod" ? "" : "Dev"}`.trim();
+}
+
 /** The per-env app-id state directory, under the given (or real) HOME. */
 export function harnessStateDir(home = homedir()) {
   return join(home, ".config", "opencode-m365", "harness");
