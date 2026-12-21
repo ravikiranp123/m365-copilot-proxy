@@ -32,7 +32,7 @@ describe("wildcardRowValue / groupRowValue", () => {
     expect(wildcardRowValue([{ label: "* (Workspace Tools)", value: "Needs approval" }])).toBe("Needs approval");
     expect(wildcardRowValue([{ label: "read", value: "Always allow" }])).toBe("");
   });
-  it("reads a group row as the non-* row that is not a per-tool row", () => {
+  it("reads a group row only when the label is the plugin group name", () => {
     const rows = [
       { label: "Workspace Tools", value: "Always allow" },
       { label: "read", value: "Needs approval" },
@@ -40,6 +40,15 @@ describe("wildcardRowValue / groupRowValue", () => {
     expect(groupRowValue(rows, ["read"])).toBe("Always allow");
     // When the only non-* rows are per-tool rows, there is no group row.
     expect(groupRowValue([{ label: "read", value: "Always allow" }], ["read"])).toBe("");
+  });
+
+  it("does NOT treat a lone granted per-tool row as a group grant when tools are unknown (F13)", () => {
+    // tools=[] → perToolLabels empty; a per-tool row must not read as the group row.
+    const rows = [{ label: "workspace_read", value: "Always allow" }];
+    expect(groupRowValue(rows, [])).toBe("");
+    expect(groupRowValue(rows)).toBe("");
+    // A real group row still reads even with no perToolLabels.
+    expect(groupRowValue([{ label: "workspace", value: "Always allow" }], [])).toBe("Always allow");
   });
 });
 
@@ -93,6 +102,21 @@ describe("retryPendingPermissions", () => {
     const r = await retryPendingPermissions(runner, "a", [{ name: "read" }], { attempts: 2, delayMs: 0 });
     expect(r.attempts).toBe(2);
     expect(runner).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a scope:none result with no pending (unknown tool list) until it grants (F14)", async () => {
+    let calls = 0;
+    const runner = vi.fn(async () => (++calls < 3 ? result({ pending: [], scope: "none" }) : result({ pending: [], scope: "wildcard" })));
+    const r = await retryPendingPermissions(runner, "a", [], { attempts: 4, delayMs: 0 });
+    expect(r.attempts).toBe(3);
+    expect(r.scope).toBe("wildcard");
+  });
+
+  it("stops at the cap when scope stays none with no error", async () => {
+    const runner = vi.fn(async () => result({ pending: [], scope: "none" }));
+    const r = await retryPendingPermissions(runner, "a", [], { attempts: 2, delayMs: 0 });
+    expect(r.attempts).toBe(2);
+    expect(r.scope).toBe("none");
   });
 });
 

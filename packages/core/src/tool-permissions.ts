@@ -71,7 +71,12 @@ export async function retryPendingPermissions(
   }
   for (let attempt = 1; ; attempt++) {
     const result = await runner(agentName, tools);
-    if (!result.pending.length || result.error || attempt === options.attempts) {
+    // Retry a propagation gap: a just-granted row that hasn't saved yet (pending
+    // tools) OR nothing granted at all with no hard error (`scope: "none"`, which
+    // is also the only signal when the tool list is unknown — F14). An error is
+    // terminal; so is the attempt cap.
+    const propagationGap = result.pending.length > 0 || result.scope === "none";
+    if (!propagationGap || result.error || attempt === options.attempts) {
       return { ...result, attempts: attempt };
     }
     await new Promise<void>((resolve) => setTimeout(resolve, options.delayMs));
@@ -115,17 +120,30 @@ export function wildcardRowValue(rows: DialogRow[]): string {
   return rows.find((r) => r.label.trim().startsWith("*"))?.value ?? "";
 }
 
-/** The group row's value (a non-`*` row whose label is only the group name, with
- *  no tool-specific detail), or "" when absent. */
-export function groupRowValue(rows: DialogRow[], perToolLabels: string[]): string {
-  const perTool = new Set(perToolLabels);
-  return rows.find((r) => !r.label.trim().startsWith("*") && !perTool.has(r.label.trim()))?.value ?? "";
+/** The group-row labels a RemoteMCPServer's "all tools" row uses — the plugin's
+ *  namespace or its human group name. A grant on this one row covers every tool. */
+const GROUP_ROW_LABELS: Record<string, true> = { "workspace tools": true, workspace: true };
+
+/** The group row's value, or "" when absent. A group row is a non-`*` row whose
+ *  label is the plugin's group name (GROUP_ROW_LABELS) — NOT merely any row that
+ *  isn't a per-tool row, or an empty `perToolLabels` (tools unknown) would read a
+ *  single granted per-tool row as a whole-group grant (F13). */
+export function groupRowValue(rows: DialogRow[], _perToolLabels: string[] = []): string {
+  return rows.find((r) => !r.label.trim().startsWith("*") && GROUP_ROW_LABELS[r.label.trim().toLowerCase()])?.value ?? "";
 }
 
 /** One reconcile pass: set every row to "Always allow", reopen, read it back. */
 async function reconcileOnce(agentName: string, tools: PermissionTool[]): Promise<PermissionResult> {
   return withProfileBrowser(async (page, user) => {
-    await openPermissions(page, agentName);
+    try {
+      await openPermissions(page, agentName);
+    } catch (err) {
+      // A just-uploaded agent may not have propagated to Data controls yet, so
+      // its button times out. Treat that as a propagation gap (pending, no
+      // error) so retryPendingPermissions tries again, not a terminal failure.
+      log.info(`Tool Permissions for "${agentName}" not reachable yet: ${err instanceof Error ? err.message : String(err)}`);
+      return { agentName, user, verified: [], pending: tools.map((t) => t.name), scope: "none", before: [], after: [] };
+    }
 
     const before = await summarizeDialog(page);
     if (process.env.M365_PERMISSION_DUMP) await dumpDialog(page, "permission-open.html");
