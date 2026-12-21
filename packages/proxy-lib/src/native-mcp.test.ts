@@ -727,6 +727,86 @@ describe("native MCP steering (queued interjections)", () => {
       if (old === undefined) delete process.env.M365_NATIVE_STEER_HOLD_MS; else process.env.M365_NATIVE_STEER_HOLD_MS = old;
     }
   });
+
+  // P2-1: a held turn is cancelled (a fresh turn supersedes it) while an
+  // interjection is still queued. The queued note must go into the FRESH turn's
+  // prompt and the held steer state be cleared, so it can't replay after a later,
+  // unrelated answer.
+  it("carries a queued interjection into a superseding fresh turn and clears the held steer", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const { state, run } = await openHeld(bridge);
+    const held = state.nativeTurn!;
+    // Queue an interjection on the held turn without releasing it.
+    state.heldInterjections = [userMsg("queued steer note")];
+    state.steer = { queuedAt: Date.now(), toolCallsAtQueue: 0, thinkingAtQueue: 0 };
+    const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+    // A fresh turn: a new opener with no tool result for the parked call and no
+    // trailing-interjection resend shape (sentMessageCount stays, new first msg).
+    state.sentMessageCount = 0;
+    const res = await handleNativeMcpCompletion({ messages: [userMsg("a brand new task")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    bridge.parkCall("cid-s", { callId: "call_fresh", name: "read", arguments: {} });
+    await readSse(res);
+    expect(held.isFinished).toBe(true); // the old turn was cancelled
+    // The fresh turn's prompt carried the queued note (run #2 is the fresh turn).
+    const freshPrompt = run.mock.calls[run.mock.calls.length - 1][0] as string;
+    expect(freshPrompt).toContain("queued steer note");
+    // The held steer state was cleared, so it can't replay later.
+    expect(state.heldInterjections).toEqual([]);
+    expect(state.steer ?? null).toBeNull();
+  });
+
+  // P2-4: a sub-turn (rule c), parked on its own tool call, gets the SAME abort
+  // grace as the main turn: a client abort opens the resend window and leaves
+  // conv.nativeTurn live, rather than cancelling immediately. Driven through the
+  // real continuation→done→sub-turn path, with gates (no real-time waits).
+  it("gives a sub-turn parked on a call the resend grace window on client abort", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const ac = new AbortController();
+    const mainEnd = Promise.withResolvers<void>();
+    const subIdle = Promise.withResolvers<void>(); // never resolved: the sub-turn idles, parked
+    // Main turn: "working " (consumed on the first response), then — once released —
+    // "done" and end, so its `done` with a queued interjection opens a sub-turn.
+    const mainStream = (async function* () { yield "working "; await mainEnd.promise; yield "done"; })() as unknown as CopilotStream;
+    (mainStream as { result?: { value?: string } }).result = { value: "Success" };
+    // Sub-turn: a little text then idles, so it can be parked on a call.
+    const subStream = (async function* () { yield "sub"; await subIdle.promise; })() as unknown as CopilotStream;
+    (subStream as { result?: { value?: string } }).result = { value: "Success" };
+    let call = 0;
+    const subOpened = Promise.withResolvers<void>(); // resolved when the sub-turn's runNative is called (after its startTurn)
+    const run = vi.fn(async () => {
+      if (call++ === 0) return mainStream;
+      subOpened.resolve();
+      return subStream;
+    });
+    const state: NativeConvState = {
+      session: { conversationId: "cid-sub", turnCount: 0, nativeTurnCount: 0, runNative: run },
+      sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
+    };
+    const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+    // 1) Open the main turn and park it on call_main (so step 2 is a continuation).
+    const res1 = await handleNativeMcpCompletion({ messages: [userMsg("go")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8", signal: ac.signal });
+    bridge.parkCall("cid-sub", { callId: "call_main", name: "read", arguments: {} });
+    await readSse(res1);
+    // 2) Continuation: the tool result for call_main plus a trailing interjection.
+    //    The interjection is queued (held, under the default thresholds); the main
+    //    turn resumes. This response's SSE will carry the sub-turn.
+    const res2 = await handleNativeMcpCompletion({ messages: [userMsg("go"), toolResult("call_main", "r"), userMsg("steer the sub-turn")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8", signal: ac.signal });
+    // 3) Let the main turn end → rule c opens the sub-turn. Park its call only after
+    //    its startTurn has run (openSubTurn calls startTurn before runNative), so the
+    //    park isn't cleared by it. Draining res2's SSE drives the pump; it returns once
+    //    the sub-turn parks (tool_calls closes the stream).
+    mainEnd.resolve();
+    await subOpened.promise;
+    bridge.parkCall("cid-sub", { callId: "call_sub", name: "read", arguments: {} });
+    await readSse(res2);
+    const sub = state.nativeTurn!;
+    expect(sub.pendingCall?.callId).toBe("call_sub"); // the sub-turn is held, parked
+    // 4) Client abort: a parked sub-turn arms the grace window, not an immediate cancel.
+    ac.abort();
+    expect(sub.isFinished).toBe(false);
+    expect(state.awaitingResend).toBeTruthy();
+    subIdle.resolve();
+  });
 });
 
 describe("disengage gate: steering wording stays soft", () => {

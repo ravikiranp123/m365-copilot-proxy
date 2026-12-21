@@ -458,6 +458,12 @@ export async function handleNativeMcpCompletion(
     if (!conv.session.runNative) {
       return jsonError(500, "the session cannot run the native MCP path");
     }
+    // A cancelled held turn may have left queued interjections (steer state). Carry
+    // them into this fresh turn's messages so the steering isn't lost, then clear
+    // the held state (endNativeTurn) so it can't replay after a later, unrelated
+    // answer.
+    const carried = conv.heldInterjections ?? [];
+    endNativeTurn(conv);
     const tools = toNativeTools(body.tools);
     bridge.registerTools(cid, tools);
     bridge.startTurn(cid);
@@ -467,8 +473,9 @@ export async function handleNativeMcpCompletion(
     // sentMessageCount stale).
     const firstTurn = conv.sentMessageCount === 0 && (conv.session.nativeTurnCount ?? 0) === 0;
     // A fresh turn in an existing conversation sends only the new messages; a new
-    // or restarted conversation replays the whole history (F4).
-    const toSend = firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount);
+    // or restarted conversation replays the whole history (F4). Carried
+    // interjections are prepended so the model reads them this turn.
+    const toSend = [...carried, ...(firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount))];
     const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
@@ -489,32 +496,29 @@ export async function handleNativeMcpCompletion(
     conv.sentMessageCount = body.messages.length;
   }
 
-  if (signal) {
-    const onAbort = () => {
-      const graceMs = steerResendGraceMs();
-      // A held turn parked on a call: omp may abort the SSE and resend with the
-      // queued interjection. Defer the cancel for a grace window so the parked
-      // call survives the gap (step 2). A resend clears it (findHeldToolResult /
-      // the resend branch below). On expiry, cancel + forget (step 4).
-      const parked = conv.nativeTurn === turn && !turn.isFinished && !!turn.pendingCall;
-      if (parked && graceMs > 0) {
-        const timer = setTimeout(() => {
-          conv.awaitingResend = null;
-          turn.cancel("the client disconnected (no resend within the grace window)");
-          if (conv.nativeTurn === turn) endNativeTurn(conv);
-          bridge.forget(cid);
-        }, graceMs);
-        (timer as { unref?: () => void }).unref?.();
-        conv.awaitingResend = { clear: () => clearTimeout(timer) };
-        return;
-      }
-      // No parked call (nothing to resume) or grace disabled: cancel now (step 4).
-      turn.cancel("the client disconnected");
-      if (conv.nativeTurn === turn) endNativeTurn(conv);
-      bridge.forget(cid);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  }
+  // The client-abort handler for a turn `t`: a parked call gets a grace window for
+  // omp's abort+resend (step 2); otherwise cancel and forget (step 4). Built per
+  // turn so a sub-turn (rule c) gets the same grace handling, not a bare cancel.
+  const makeOnAbort = (t: NativeTurn) => () => {
+    const graceMs = steerResendGraceMs();
+    const parked = conv.nativeTurn === t && !t.isFinished && !!t.pendingCall;
+    if (parked && graceMs > 0) {
+      const timer = setTimeout(() => {
+        conv.awaitingResend = null;
+        t.cancel("the client disconnected (no resend within the grace window)");
+        if (conv.nativeTurn === t) endNativeTurn(conv);
+        bridge.forget(cid);
+      }, graceMs);
+      (timer as { unref?: () => void }).unref?.();
+      conv.awaitingResend = { clear: () => clearTimeout(timer) };
+      return;
+    }
+    // No parked call (nothing to resume) or grace disabled: cancel now (step 4).
+    t.cancel("the client disconnected");
+    if (conv.nativeTurn === t) endNativeTurn(conv);
+    bridge.forget(cid);
+  };
+  if (signal) signal.addEventListener("abort", makeOnAbort(turn), { once: true });
 
   // The request is in flight for the whole streamed response, not just until the
   // Response object returns — hold activeRequests up across the pump (F1).
@@ -552,7 +556,7 @@ export async function handleNativeMcpCompletion(
     }
     const sub = new NativeTurn(stream, bridge, cid, subAbort, reasoning);
     conv.nativeTurn = sub;
-    if (signal) signal.addEventListener("abort", () => sub.cancel("the client disconnected"), { once: true });
+    if (signal) signal.addEventListener("abort", makeOnAbort(sub), { once: true });
     return sub;
   };
 
