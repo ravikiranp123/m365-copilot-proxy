@@ -18,7 +18,7 @@
 // Named .mjs (not profiles.ts) to match the repo's other CLIs (harness-install,
 // harness-grant), which run as Node ESM and import the built dist.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
@@ -41,6 +41,14 @@ export async function resolveProfilesFile() {
 
 function conversationsFile(profilesPath) {
   return join(dirname(profilesPath), "conversations.json");
+}
+
+/** Write JSON atomically (tmp file + rename), private, so a running proxy never
+ *  reads a half-written conversations.json. */
+function writeJsonAtomic(path, value) {
+  const tmp = `${path}.tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
+  renameSync(tmp, path);
 }
 
 function readJson(path, fallback) {
@@ -126,7 +134,7 @@ export async function cmdRemove(name, opts = {}) {
       changed = true;
     }
   }
-  if (changed) writeFileSync(convPath, JSON.stringify(conv, null, 2), { mode: 0o600 });
+  if (changed) writeJsonAtomic(convPath, conv);
 
   if (opts.purge) rmSync(profileAccount(name).dir, { recursive: true, force: true });
   return `Removed profile ${name}${opts.purge ? " (purged its directory)" : ""}.`;

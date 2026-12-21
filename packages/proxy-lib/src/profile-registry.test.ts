@@ -97,6 +97,34 @@ describe("ProfileRegistry routing", () => {
     expect(reg.resolve("conv-6", "m").name).toBe("beta");
   });
 
+  it("ignores a pin to a profile no longer in profiles.json and reassigns", () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    expect(reg.resolve("conv-rm", "m").name).toBe("ato");
+    reg.pin("conv-rm", "beta");
+    // Remove beta from profiles.json (CLI rm); bump mtime so it reloads.
+    const future = Date.now() / 1000 + 10;
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true } } });
+    utimesSync(profilesPath, future, future);
+    // The pin to the removed beta is ignored: it reassigns to ato and re-pins.
+    expect(reg.resolve("conv-rm", "m").name).toBe("ato");
+    expect(reg.pinnedProfile("conv-rm")).toBe("ato");
+  });
+
+  it("reloads conversations.json when it changes on disk (a CLI rm's pins stay gone)", () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    reg.pin("conv-c1", "beta");
+    expect(reg.pinnedProfile("conv-c1")).toBe("beta");
+    // An external writer (the CLI) drops the pin and bumps the mtime.
+    const future = Date.now() / 1000 + 10;
+    writeFileSync(convPath(), JSON.stringify({}));
+    utimesSync(convPath(), future, future);
+    // The next resolve reloads conversations.json: the dropped pin does not come back.
+    reg.resolve("conv-other", "m");
+    expect(reg.pinnedProfile("conv-c1")).toBeUndefined();
+  });
+
   it("carries a profile's native agent id into the account scope", () => {
     writeConfig({ default: "ato", profiles: { ato: { enabled: true, nativeMcpAgentId: "T_x.copilotHarnessAgent" } } });
     const reg = new ProfileRegistry({ profilesFile: profilesPath });

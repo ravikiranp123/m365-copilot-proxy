@@ -109,6 +109,7 @@ export class ProfileRegistry {
   private config: ProfilesConfig = { default: DEFAULT_PROFILE, profiles: {} };
   private conversations = new Map<string, string>();
   private mtimeMs = -1;
+  private convMtimeMs = -1;
 
   constructor(opts: { profilesFile?: string } = {}) {
     this.path = opts.profilesFile ?? profilesFile();
@@ -196,8 +197,10 @@ export class ProfileRegistry {
         return { name: moved, model, scope: this.scopeFor(moved) };
       }
     } else if (conversationKey) {
+      // Ignore a pin to a profile that is no longer listed (a removed profile):
+      // it falls through to a fresh assignment on an enabled profile.
       const pinned = this.conversations.get(conversationKey);
-      if (pinned) return { name: pinned, model, scope: this.scopeFor(pinned) };
+      if (pinned && this.isListedProfile(pinned)) return { name: pinned, model, scope: this.scopeFor(pinned) };
     }
 
     const name = (this.isEnabled(this.defaultProfile) ? this.defaultProfile : candidates[0]) ?? this.defaultProfile;
@@ -260,6 +263,19 @@ export class ProfileRegistry {
       mtime = -1;
     }
     if (mtime !== this.mtimeMs) this.reloadProfiles();
+    this.reloadConversationsIfChanged();
+  }
+
+  /** Reload conversations.json when it changed on disk (e.g. a CLI `rm` rewrote
+   *  it), so externally dropped pins don't come back from this process's memory. */
+  private reloadConversationsIfChanged(): void {
+    let mtime = -1;
+    try {
+      mtime = statSync(this.convPath).mtimeMs;
+    } catch {
+      mtime = -1;
+    }
+    if (mtime !== this.convMtimeMs) this.loadConversations();
   }
 
   private reloadProfiles(): void {
@@ -272,17 +288,33 @@ export class ProfileRegistry {
   }
 
   private loadConversations(): void {
-    if (!existsSync(this.convPath)) return;
+    if (!existsSync(this.convPath)) {
+      this.conversations = new Map();
+      this.convMtimeMs = -1;
+      return;
+    }
     try {
       const raw = JSON.parse(readFileSync(this.convPath, "utf-8")) as Record<string, string>;
       this.conversations = new Map(Object.entries(raw).filter(([, v]) => typeof v === "string"));
     } catch {
       // A corrupt map is not fatal: start empty, it is rebuilt from assignments.
     }
+    this.convMtimeMs = this.convMtime();
   }
 
   private saveConversations(): void {
     writeJsonPrivate(this.convPath, Object.fromEntries(this.conversations));
+    // Track our own write's mtime so reloadConversationsIfChanged() doesn't treat
+    // it as an external change and reload it back in.
+    this.convMtimeMs = this.convMtime();
+  }
+
+  private convMtime(): number {
+    try {
+      return statSync(this.convPath).mtimeMs;
+    } catch {
+      return -1;
+    }
   }
 }
 
