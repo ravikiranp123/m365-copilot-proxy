@@ -3,7 +3,7 @@
 // confirmation. Ported from the integration branch (proven live, F71.12–F71.14),
 // with the multi-profile parts removed: single account, one agent, no
 // PermissionQueue, no catalog fingerprints, no persisted catalog state.
-import { browserProfileDir, withProfileBrowser } from "./auth.js";
+import { browserProfileDir, withProfileBrowser } from "./profile-browser.js";
 import { createLogger } from "./log.js";
 
 const log = createLogger("tool-permissions");

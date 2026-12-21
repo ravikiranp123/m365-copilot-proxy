@@ -7,6 +7,7 @@ import { uploadImage, type ImageAnnotation } from "./image-input.js";
 import { uploadFile, type FileAnnotation } from "./file-upload.js";
 import { createLogger, trunc } from "./log.js";
 import { awaitTurnBudget } from "./turn-budget.js";
+import { NativeRunner } from "./native-run.js";
 import type { CopilotStream } from "./copilot.js";
 
 const log = createLogger("model");
@@ -97,14 +98,10 @@ export class ModelSession implements TurnSession {
   private temporaryChat: boolean;
   private copilotSession: CopilotSession | null = null;
   private cachedAgentId: string | null | undefined = undefined;
-  /** The sideloaded native-MCP agent id and its session; set when the native
-   *  path is enabled (nativeMcpAgentId). */
+  /** The sideloaded native-MCP agent id (M365_NATIVE_MCP_AGENT_ID); the native
+   *  turn runner (native-run.ts) reads this session lazily at run time. */
   private nativeMcpAgentId?: string;
-  private nativeSession: CopilotSession | null = null;
-  /** Native turns run in this session since the current conversation opened;
-   *  the native path reads it so a fresh turn's "first turn" check doesn't rely
-   *  on the pool's sentMessageCount alone. Reset on newConversation. */
-  private _nativeTurnCount = 0;
+  private readonly native: NativeRunner;
 
   /** Stable IDs reused across CopilotSession reconnections. */
   readonly sessionId: string = crypto.randomUUID();
@@ -119,7 +116,7 @@ export class ModelSession implements TurnSession {
    */
   newConversation(): void {
     this._conversationId = crypto.randomUUID();
-    this._nativeTurnCount = 0;
+    this.native.reset({ conversation: true });
     this.reset();
   }
 
@@ -129,6 +126,15 @@ export class ModelSession implements TurnSession {
     this.temporaryChat =
       options.temporaryChat ?? !envFlag("M365_SAVE_HISTORY");
     this.nativeMcpAgentId = options.nativeMcpAgentId;
+    // The runner reads this session's live state (ids, agent, token) at run time.
+    const self = this;
+    this.native = new NativeRunner({
+      get nativeMcpAgentId() { return self.nativeMcpAgentId; },
+      get sessionId() { return self.sessionId; },
+      get conversationId() { return self.conversationId; },
+      get temporaryChat() { return self.temporaryChat; },
+      resolveToken: () => self.resolveToken(),
+    });
   }
 
   /** Whether this session can run the native MCP path. */
@@ -136,41 +142,14 @@ export class ModelSession implements TurnSession {
     return !!this.nativeMcpAgentId;
   }
 
-  /** Native turns started in the current conversation (reset on newConversation).
-   *  0 means the next native turn opens the conversation. */
+  /** Native turns started in the current conversation (0 = this turn opens it). */
   get nativeTurnCount(): number {
-    return this._nativeTurnCount;
+    return this.native.turnCount;
   }
 
-  /**
-   * Run a native-MCP turn: the sideloaded declarative agent is attached and its
-   * tools reach the model through Microsoft's own discovery, so M365 calls back
-   * to the proxy's `/mcp` endpoint. The returned stream carries only the model's
-   * prose; tool calls arrive out of band on `/mcp` (McpToolBridge).
-   */
-  async runNative(
-    text: string,
-    model: string,
-    signal?: AbortSignal,
-    turn: TurnOptions = {},
-  ): Promise<CopilotStream> {
-    if (!this.nativeMcpAgentId) throw new Error("runNative called without a native MCP agent id");
-    const token = await this.resolveToken();
-    if (!this.nativeSession) {
-      this.nativeSession = new CopilotSession({
-        agentId: this.nativeMcpAgentId,
-        nativeMcp: true,
-        sessionId: this.sessionId,
-        conversationId: this.conversationId,
-        temporaryChat: this.temporaryChat,
-      });
-    }
-    this._nativeTurnCount++;
-    log.info(`runNative: model=${model}, agent=${this.nativeMcpAgentId}, turn=${this.nativeSession.turnCount}, cid=${this.conversationId}`);
-    return this.nativeSession.chat(token, text, model, signal, {
-      onReasoning: turn.onReasoning,
-      reasoningEffort: turn.reasoningEffort,
-    });
+  /** Run a native-MCP turn (native-run.ts). */
+  runNative(text: string, model: string, signal?: AbortSignal, turn: TurnOptions = {}): Promise<CopilotStream> {
+    return this.native.run(text, model, signal, turn);
   }
 
   /** Number of turns completed in this session */
@@ -332,7 +311,7 @@ export class ModelSession implements TurnSession {
    */
   reset() {
     this.copilotSession = null;
-    this.nativeSession = null;
+    this.native.reset();
     this.cachedAgentId = undefined;
     this.currentAgentId = undefined;
   }

@@ -4,7 +4,6 @@ import {
   writeFileSync,
   existsSync,
   mkdirSync,
-  chmodSync,
 } from "node:fs";
 import { execSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -60,7 +59,7 @@ const wamAuth = createWamAuth({
   accountFile: join(CONFIG_DIR, "wam-account.json"),
 });
 
-function useWam(): boolean {
+export function useWam(): boolean {
   return process.env.M365_AUTH_MODE === "wam";
 }
 
@@ -153,7 +152,7 @@ const LOGIN_DEBUG_DIR = join(CONFIG_DIR, "login-debug");
 // AND present as a *returning familiar device* — which is exactly what Entra ID's risk
 // engine scores as low-risk. A fresh ephemeral context (the old behaviour) looked like a
 // brand-new unfamiliar device on every single login. Override with M365_BROWSER_PROFILE.
-const BROWSER_PROFILE_DIR = resolveFile("M365_BROWSER_PROFILE", "browser-profile");
+export const BROWSER_PROFILE_DIR = resolveFile("M365_BROWSER_PROFILE", "browser-profile");
 
 // A coherent, non-headless-looking UA that MATCHES the platform we actually run on
 // (Linux). The default headless Chromium advertises `HeadlessChrome/<v>` in both
@@ -169,7 +168,7 @@ const LOGIN_USER_AGENT =
   process.env.M365_LOGIN_UA ??
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
 
-interface Credentials {
+export interface Credentials {
   email: string;
   password: string;
   mfaSecret: string;
@@ -234,7 +233,7 @@ function warnIfClientCertificateUnused(): void {
  * through a local proxy that makes each TLS connection itself and presents the
  * certificate when one of `CLIENT_CERT_ORIGINS` asks for it.
  */
-async function launchLoginContext(chromium: any, headless: boolean): Promise<any> {
+export async function launchLoginContext(chromium: any, headless: boolean): Promise<any> {
   const clientCertificates = loginClientCertificates();
   if (clientCertificates) {
     log.info(`Client certificate: offered to ${clientCertificates.map((c) => c.origin).join(", ")}`);
@@ -341,7 +340,7 @@ async function clickTextIfVisibleSoon(page: any, text: string, timeout: number):
  * With one present AAD shows its credential picker, where "Use my password"
  * leads back to the password + TOTP route.
  */
-async function addEmptyAuthenticator(context: any, page: any): Promise<void> {
+export async function addEmptyAuthenticator(context: any, page: any): Promise<void> {
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable");
   await cdp.send("WebAuthn.addVirtualAuthenticator", {
@@ -395,7 +394,7 @@ async function clickAccountTileIfPresent(page: any, email: string): Promise<bool
  * redirects straight through with the auth code. We only fill a step when its field
  * actually shows, so both the cold (fresh-profile) and warm (SSO) paths work.
  */
-async function driveAzureLogin(page: any, creds: Credentials): Promise<void> {
+export async function driveAzureLogin(page: any, creds: Credentials): Promise<void> {
   const { TOTP } = await import("otpauth");
 
   await capture(page, "step0-landing");
@@ -458,7 +457,7 @@ async function driveAzureLogin(page: any, creds: Credentials): Promise<void> {
   }
 }
 
-function useSeleniumBrowser(): boolean {
+export function useSeleniumBrowser(): boolean {
   return (process.env.M365_BROWSER_PROVIDER ?? "playwright").toLowerCase() === "selenium";
 }
 
@@ -696,112 +695,6 @@ export async function loginAutomated(
     );
   }
   return token;
-}
-
-/** The persistent login browser-profile directory (M365_BROWSER_PROFILE). */
-export function browserProfileDir(): string {
-  return BROWSER_PROFILE_DIR;
-}
-
-/** The Copilot web UI's authenticated host. A page on this host (not on the AAD
- *  login host) is a signed-in web session. Pure, so it is unit-tested. */
-export const COPILOT_WEB_HOST = "copilot.cloud.microsoft";
-
-/** Whether a URL's host is the signed-in Copilot web UI (not the AAD login host). */
-export function isCopilotWebHost(url: string): boolean {
-  try {
-    return new URL(url).hostname === COPILOT_WEB_HOST;
-  } catch {
-    return false;
-  }
-}
-
-// Serialize browser-profile operations: the persistent profile is one directory,
-// and two Chromium contexts opening it at once corrupt it.
-let browserLease: Promise<void> = Promise.resolve();
-
-async function withBrowserLease<T>(operation: () => Promise<T>): Promise<T> {
-  const previous = browserLease;
-  let release!: () => void;
-  browserLease = new Promise<void>((resolve) => { release = resolve; });
-  await previous;
-  try {
-    return await operation();
-  } finally {
-    release();
-  }
-}
-
-/**
- * Open the existing authenticated profile exclusively for a Copilot permissions
- * operation (step 7b). Reuses the proxy's own login steps — `launchLoginContext`,
- * `addEmptyAuthenticator`, `driveAzureLogin` — so a signed-out profile logs in
- * first with secrets.json + TOTP, then keeps its cookies for later runs. Never
- * falls back to another account or a fresh identity. Adapted from the integration
- * branch (proven live, F71.12–F71.14); the multi-profile lease there is one
- * account here.
- */
-export async function withProfileBrowser<T>(
-  operation: (page: any, expectedEmail: string) => Promise<T>,
-): Promise<T> {
-  const credentials = loadSecrets();
-  if (!credentials?.email) {
-    throw new Error("Copilot permissions require an expected email in the profile secrets (secrets.json)");
-  }
-  if (useWam() || useSeleniumBrowser() || edgeLoginEnabled()) {
-    throw new Error("Automatic tool consent currently requires the Playwright login provider.");
-  }
-  const expectedEmail = credentials.email.trim().toLowerCase();
-  return withBrowserLease(async () => {
-    const { chromium } = await import("playwright");
-    const context = await launchLoginContext(chromium, true);
-    try {
-      const page = context.pages()[0] ?? (await context.newPage());
-      // Dismiss the first-run tour overlay whenever it appears (F71.14).
-      await page.addLocatorHandler(page.getByTestId("fre-modal-close-button"), async (close: any) => { await close.click(); });
-      await page.goto(`https://${COPILOT_WEB_HOST}/home`, { waitUntil: "domcontentloaded" });
-      if (new URL(page.url()).hostname === "login.microsoftonline.com") {
-        await addEmptyAuthenticator(context, page);
-        await driveAzureLogin(page, credentials);
-        await page.waitForURL((url: URL) => url.hostname === COPILOT_WEB_HOST, { timeout: 60_000 });
-      }
-      if (!isCopilotWebHost(page.url())) {
-        throw new Error("Copilot profile is not signed in; permission changes aborted");
-      }
-      // The profile avatar opens the Microsoft account menu. Require the expected
-      // address in that menu, rather than trusting persistent cookies or a tile.
-      const accountButton = page.getByRole("button", { name: /, Work account$/ });
-      const identity = page.getByText(expectedEmail, { exact: true });
-      for (let attempt = 0; attempt < 2; attempt++) {
-        await accountButton.first().click({ timeout: 10_000 });
-        try {
-          await identity.first().waitFor({ state: "visible", timeout: 3_000 });
-          break;
-        } catch (error) {
-          if (attempt === 1) throw error;
-        }
-      }
-      await page.keyboard.press("Escape");
-      return await operation(page, expectedEmail);
-    } catch (error) {
-      const page = context.pages().at(-1);
-      if (page && isCopilotWebHost(page.url())) {
-        try {
-          const shot = join(BROWSER_PROFILE_DIR, "..", "permission-failure.png");
-          await page.screenshot({ path: shot });
-          // Playwright's screenshot can't set a mode; the capture may hold account
-          // UI, so lock it down like the HTML.
-          chmodSync(shot, 0o600);
-          writeFileSync(join(BROWSER_PROFILE_DIR, "..", "permission-failure.html"), await page.content(), { mode: 0o600 });
-        } catch {
-          // Diagnostic capture must not replace the original failure.
-        }
-      }
-      throw error;
-    } finally {
-      await context.close();
-    }
-  });
 }
 
 /**

@@ -6,25 +6,11 @@ export {
   loginAutomated,
   loadSecrets,
   forceReauth,
-  withProfileBrowser,
-  browserProfileDir,
-  isCopilotWebHost,
-  COPILOT_WEB_HOST,
 } from "./auth.js";
 
-export {
-  grantToolPermissions,
-  retryPendingPermissions,
-  decidePermissionScope,
-  wildcardRowValue,
-  groupRowValue,
-  type PermissionTool,
-  type PermissionResult,
-  type PermissionScope,
-  type PermissionRunner,
-  type GrantOptions,
-  type DialogRow,
-} from "./tool-permissions.js";
+// Native MCP, tool-permissions, profile browser and per-model config: one barrel
+// so upstream `index.ts` carries a single native export line (merge-friendly).
+export * from "./native/index.js";
 
 export { CachePersistenceError } from "./storage.js";
 
@@ -227,18 +213,6 @@ export {
 } from "./tools.js";
 
 export { createLogger, trunc, LOG_PATH, FRAME_DIR, fileLoggingEnabled } from "./log.js";
-export {
-  baseNativeModelId,
-  loadNativeModels,
-  nativeSettings,
-  resetNativeModelsCache,
-  shippedNativeModelsPath,
-  validateNativeModels,
-  type LoadNativeModelsOptions,
-  type LoadedNativeModels,
-  type NativeSettings,
-  type NativeTransport,
-} from "./native-models.js";
 export {
   envFlag,
   optionalEnvFlag,

@@ -9,7 +9,7 @@ import {
   wildcardRowValue,
   type PermissionResult,
 } from "./tool-permissions.js";
-import { isCopilotWebHost } from "./auth.js";
+import { isCopilotWebHost } from "./profile-browser.js";
 
 describe("isCopilotWebHost", () => {
   it("is true only for a page on the signed-in Copilot web host", () => {
