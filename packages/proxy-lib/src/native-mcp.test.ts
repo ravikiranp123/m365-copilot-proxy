@@ -569,6 +569,56 @@ describe("native MCP steering (queued interjections)", () => {
     }
   });
 
+  // Report test 7: the Disengage-repro shape. A held turn, then a continuation
+  // carrying the tool result + the bare orchestration `<system-notice>` user
+  // message. The held turn must CONTINUE (no cancel, no fresh runNative with only
+  // the bare notice), so no isFirst=false bare-notice turn can reach M365.
+  it("never sends the bare orchestration notice as its own turn", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const { state, run } = await openHeld(bridge);
+    const held = state.nativeTurn!;
+    const callsBefore = run.mock.calls.length;
+    const notice = "You have 1 orchestration message. Run `orca orchestration check --terminal term_x`.";
+    const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+    const res = handleNativeMcpCompletion({ messages: [userMsg("read the file"), { role: "assistant", content: "", tool_calls: [{ id: "call_held", function: { name: "read", arguments: "{}" } }] }, toolResult("call_held", "contents"), userMsg(notice)], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    // No new runNative: the held turn was continued, not restarted with the notice.
+    expect(run.mock.calls.length).toBe(callsBefore);
+    expect(held.isFinished).toBe(false);
+    expect(state.heldInterjections?.map((m) => m.content)).toEqual([notice]);
+    void res;
+  });
+
+  // Step 4: client abort during a hold — the held turn is cancelled, the queued
+  // interjection dropped, and the bridge cid forgotten.
+  it("on client abort during a hold, cancels the turn and drops the queue", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const ac = new AbortController();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const stream = (async function* () { yield "working "; await gate; })() as unknown as CopilotStream;
+    (stream as any).result = { value: "Success" };
+    const state: NativeConvState = {
+      session: { conversationId: "cid-ab", turnCount: 0, nativeTurnCount: 0, runNative: async () => stream },
+      sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
+    };
+    const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+    const res1 = await handleNativeMcpCompletion({ messages: [userMsg("read the file")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8", signal: ac.signal });
+    bridge.parkCall("cid-ab", { callId: "call_ab", name: "read", arguments: {} });
+    await readSse(res1);
+    const held = state.nativeTurn!;
+    // A queued interjection is sitting on the held turn.
+    state.heldInterjections = [userMsg("queued note")];
+    state.steer = { queuedAt: Date.now(), toolCallsAtQueue: 0, thinkingAtQueue: 0 };
+
+    // The client disconnects: abort the request signal.
+    ac.abort();
+    expect(held.isFinished).toBe(true);        // turn cancelled
+    expect(state.nativeTurn).toBeNull();        // dropped
+    expect(state.heldInterjections).toEqual([]); // queue dropped
+    expect(bridge.hasConversation("cid-ab")).toBe(false); // bridge forgot the cid
+    release();
+  });
+
   // Release after the hold timeout, at a boundary (tool result), not mid-stream.
   it("releases the interjection at the next tool boundary after the hold timeout", async () => {
     const bridge = new McpToolBridge({ timeoutMs: 5000 });

@@ -415,7 +415,13 @@ export async function handleNativeMcpCompletion(
   }
 
   if (signal) {
-    const onAbort = () => turn.cancel("the client disconnected");
+    // Client abort during a hold (no resend coming): cancel the held turn, drop
+    // any queued interjection, and forget the bridge cid (step 4).
+    const onAbort = () => {
+      turn.cancel("the client disconnected");
+      if (conv.nativeTurn === turn) endNativeTurn(conv);
+      bridge.forget(cid);
+    };
     signal.addEventListener("abort", onAbort, { once: true });
   }
 
