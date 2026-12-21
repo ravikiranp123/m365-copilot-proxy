@@ -73,6 +73,13 @@ follow-up turn carries a continuation hint. The table
 
 ## Install flow
 
+Prerequisites: an account that can add agents in the Microsoft 365 admin center, and a public
+HTTPS origin (tunnel or reverse proxy) that forwards to the proxy's port; Microsoft calls
+`<origin>/<key>/mcp` from the internet. The key is any URL-safe token of 32+ characters in a
+0600 file named by `M365_PROXY_KEY_FILE`, e.g.
+`openssl rand -base64 48 | tr '+/' '-_' | tr -d '=\n' > proxy.key`. Setting it also requires
+`Authorization: Bearer <key>` on the API, so set the client's `apiKey` to it.
+
 ```sh
 # Build + install the dev harness (dev origin on :4241):
 pnpm harness:install dev \
@@ -89,7 +96,8 @@ pnpm harness:install dev \
    "Just me".
 3. Prompts for the full agent id Microsoft assigns (`T_<guid>.copilotHarnessAgent`,
    read from the agent's detail page in Copilot), validates its shape, and writes
-   `M365_NATIVE_MCP_AGENT_ID` to the `--env-file`.
+   `M365_NATIVE_MCP_AGENT_ID` to the `--env-file`. The proxy does not read that file;
+   export it before starting (`set -a; . dev.env; set +a`).
 
 ### App id lifecycle
 
@@ -149,7 +157,7 @@ HOME=/tmp/m365-ato-home \
 M365_PROXY_KEY_FILE=<harness key file> \
 M365_NATIVE_MCP_AGENT_ID=<dev agent id> \
 M365_TRANSPORT=streamhub \
-pnpm proxy   # binds :4241 via NITRO_PORT/HOST as configured
+PORT=4241 pnpm proxy   # m365-proxy reads PORT (or argv[1]); binds 127.0.0.1 unless HOST is set
 ```
 
 Then drive pi against it per plan step 9 (install from a fresh app id, Data

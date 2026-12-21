@@ -403,6 +403,64 @@ PowerPoint files it downloads (`agent run … --download`). Its defaults, the be
 spend Copilot credits ([Costs and limits](https://github.com/andyzengmath/m365-copilot-api#costs-and-limits));
 on Chat, `-m gpt-5.5-think-deeper` costs nothing extra.
 
+### 5c. Native tool calling (optional)
+
+Off by default. With it, Microsoft's own orchestrator calls your client's tools through a
+declarative agent (the *Copilot Harness*) that you upload to your tenant; the agent calls back
+to the proxy's `/mcp` endpoint. Full reference: [docs/native-mcp.md](docs/native-mcp.md).
+
+You need:
+
+- the proxy already working for chat (steps 1–3);
+- an account that can add agents in the Microsoft 365 admin center;
+- a public **HTTPS** URL that forwards to the proxy's port (a Cloudflare tunnel, ngrok, a
+  reverse proxy). Microsoft calls it from the internet; `localhost` doesn't work.
+
+Steps:
+
+1. Create a proxy key (URL-safe, 32+ characters). It protects the API and is the secret part
+   of the `/mcp` URL baked into the agent package:
+
+   ```sh
+   mkdir -p ~/.config/opencode-m365/harness
+   openssl rand -base64 48 | tr '+/' '-_' | tr -d '=\n' > ~/.config/opencode-m365/harness/proxy.key
+   chmod 600 ~/.config/opencode-m365/harness/proxy.key
+   ```
+
+2. Build the package and record the agent id:
+
+   ```sh
+   M365_PROXY_KEY_FILE=~/.config/opencode-m365/harness/proxy.key \
+   pnpm harness:install dev \
+     --origin https://your-tunnel.example.com \
+     --env-file ~/.config/opencode-m365/harness/dev.env
+   ```
+
+   This writes `scripts/da-app/out/copilot-harness-dev.zip`, prints the upload steps and waits.
+3. Upload the ZIP: Microsoft 365 admin center → Agents → All agents → Registry → Add agent →
+   Choose file → Publish and Deploy to "Just me".
+4. Open the agent ("Copilot Harness Dev") in Copilot, copy its full id
+   (`T_<guid>.copilotHarnessAgent`) and paste it at the prompt. It is written to `dev.env`.
+5. Start the proxy with the key and the agent id (the proxy doesn't read `dev.env` itself):
+
+   ```sh
+   set -a; . ~/.config/opencode-m365/harness/dev.env; set +a
+   M365_PROXY_KEY_FILE=~/.config/opencode-m365/harness/proxy.key \
+   M365_TRANSPORT=streamhub PORT=4141 pnpm proxy
+   curl https://your-tunnel.example.com/health   # must answer through the tunnel
+   ```
+
+6. The key now also guards the API: set your client's `apiKey` (pi `models.json`, openclaw) to
+   the key's contents; it is sent as `Authorization: Bearer <key>`.
+7. Send one prompt that uses a tool. The first time, Copilot asks to connect to Workspace Tools:
+   allow it. Then in Copilot → Settings → Data controls → Tool Permissions → your agent, set the
+   group row (or the `* (Workspace Tools)` row) to "Always allow", so calls don't stop at a
+   confirmation card.
+
+Re-running step 2 later rebuilds the same app with a higher version (upload it as an update);
+`--new-app-id` makes a separate app. Use `prod` and another origin for a second, production
+agent.
+
 ### 6. Run on NixOS (systemd service)
 
 The proxy is a [Nitro](https://nitro.build/) service. The flake exposes a package
