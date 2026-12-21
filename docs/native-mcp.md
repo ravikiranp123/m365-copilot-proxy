@@ -54,6 +54,10 @@ A header key never opens `/mcp`.
 | `M365_NATIVE_MCP_TIMEOUT_MS` | `3600000` (60 min) | How long a parked tool call waits for the client's result. A lower value is raised to 60 min with one warning. |
 | `M365_NATIVE_MCP_KEEPALIVE_MS` | `15000` | SSE comment-frame keepalive interval while a `tools/call` is parked, so a long-held call doesn't idle out on Microsoft's side with no bytes on the wire. `0` disables it. |
 | `M365_NATIVE_MCP_READONLY_HINT` | on | Annotate every listed tool with `readOnlyHint: true`. Set `0` to turn off. See the read-only decision below. |
+| `M365_NATIVE_STEER_TOOL_CALLS` | `2` | Queued-message steering: completed tool calls on the held turn to wait for before releasing a queued interjection at a boundary. |
+| `M365_NATIVE_STEER_THINKING_BLOCKS` | `3` | Thinking (CoT) blocks to wait for before releasing a queued interjection. |
+| `M365_NATIVE_STEER_HOLD_MS` | `120000` | Maximum hold before a queued interjection is released at the next boundary (never mid-stream). |
+| `M365_NATIVE_STEER_RESEND_GRACE_MS` | `10000` | Grace window after a client abort of a held turn before cancelling it, so an abort+resend (omp) keeps the parked call alive. `0` cancels immediately. |
 | `M365_TRANSPORT` | unset (upstream default) | The native turn's transport is this, globally (`chathub`/`streamhub`), the same as every other turn. |
 | `M365_NATIVE_MODELS_FILE` | `~/.config/opencode-m365/native-models.json` | Path to the per-transport native settings overlay file (see below). |
 
@@ -199,6 +203,32 @@ returns the call inline as an `InputRequired` frame instead of POSTing
 needed for the tool to run. Set `M365_NATIVE_MCP_READONLY_HINT=0` to list the
 tools with no annotations. Microsoft decides from its cached copy of the tool
 list, so the first conversation after the list changes can still be gated.
+
+## Queued-message steering
+
+While a `tools/call` is parked (the client is running the tool), a harness like
+omp can queue an orchestration/interjection message. The next request then carries
+that `user` message after — or, when omp aborts and resends, instead of — the tool
+result. Sending a bare interjection as its own M365 turn makes the model refuse it
+("Disengaged by JailBreak Classifier"), so the native path **holds** the
+interjection and delivers it only at a safe boundary.
+
+A queued interjection is held until **any** of:
+- a couple of tool calls have completed on the held turn since it was queued
+  (`M365_NATIVE_STEER_TOOL_CALLS`, default 2);
+- a few thinking/CoT blocks have completed (`M365_NATIVE_STEER_THINKING_BLOCKS`,
+  default 3);
+- the current M365 turn ends;
+- a hold timeout (`M365_NATIVE_STEER_HOLD_MS`, default 120 s).
+
+On release while the turn is still open, the interjection is folded into the next
+tool-result continuation (read at a tool-call boundary). When the turn has already
+ended, the proxy opens a sub-turn whose prompt is the interjection **plus the
+just-finished answer as context**, streamed on the same SSE — one continuous
+response, never a bare imperative. On a client abort of a held turn the proxy waits
+`M365_NATIVE_STEER_RESEND_GRACE_MS` (default 10 s) for an abort+resend before
+cancelling; a resend keeps the parked call alive. If the client abort has no
+resend, the queue is dropped and the turn cancelled.
 
 ## Known limits
 
