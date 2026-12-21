@@ -1,0 +1,159 @@
+# Native MCP tool calling (`M365_NATIVE_MCP_AGENT_ID`)
+
+By default the proxy drives tool calling by prompt: it renders the client's
+tools into a fenced contract, the model writes a fenced call, and the proxy
+parses it. The **native MCP path** instead hands the tools to Microsoft's own
+orchestrator: a sideloaded declarative agent (the *Copilot Harness*) declares a
+`RemoteMCPServer` that points back at the proxy's `/mcp` endpoint, so M365 runs
+its own tool discovery and the model calls `workspace_<name>` tools directly.
+
+The path is **off by default**. With `M365_NATIVE_MCP_AGENT_ID` unset the proxy
+behaves byte-for-byte as before. Set it to the agent id the registry assigns and
+a tool-bearing chat request takes the native path.
+
+> Scope: one harness per account + agent. Routing between harnesses with
+> different tool catalogs is phase-3 (profiles) work.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  client[OpenAI client<br/>pi / openclaw] -->|chat + tools| proxy[m365-copilot-proxy]
+  proxy -->|StreamHub turn<br/>+ declarative agent| m365[M365 Copilot]
+  m365 -->|server/discover<br/>tools/list<br/>tools/call| mcp[/proxy /mcp endpoint/]
+  mcp -->|park call| bridge[McpToolBridge]
+  proxy -->|tool_calls chunk| client
+  client -->|role: tool result| proxy
+  proxy -->|resolve parked call| bridge
+```
+
+One M365 turn stays open across HTTP requests. When the model calls a tool,
+Microsoft posts `tools/call` to `/mcp`; the proxy parks it on the bridge, emits
+one OpenAI `tool_calls` chunk and ends that HTTP response while the M365 turn
+waits. The client runs the tool and returns the result as a `role: tool` message
+in its next request; the proxy resolves the parked call, Microsoft continues the
+same turn, and the proxy resumes streaming.
+
+## The `/mcp` endpoint and its key
+
+Microsoft's callback carries no proxy-key header, so the key travels in the path:
+
+- `/<key>/mcp` — allowed on an exact `encodeURIComponent(key)` match of
+  `M365_PROXY_KEY` (/`M365_PROXY_KEY_FILE`). This is what the harness package's
+  `spec.url` points at.
+- `/mcp` — bare, allowed only when no key is configured.
+- Any alias (`/mcp/x`, `/a/b/mcp`, `%2F`-smuggled separators) → 401.
+
+A header key never opens `/mcp`.
+
+## Env table
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `M365_NATIVE_MCP_AGENT_ID` | unset (off) | The sideloaded agent id (`T_<guid>.copilotHarnessAgent`). Enables the native path. |
+| `M365_NATIVE_MCP_TIMEOUT_MS` | `3600000` (60 min) | How long a parked tool call waits for the client's result. A lower value is raised to 60 min with one warning. |
+| `M365_NATIVE_MCP_KEEPALIVE_MS` | `15000` | SSE keepalive interval on `/mcp`. |
+| `M365_NATIVE_MCP_READONLY_HINT` | off | Annotate every listed tool with `readOnlyHint: true`. See the read-only decision below. |
+| `M365_STREAMHUB_MODEL_VARIANTS` | unset | Inline JSON overriding a model's StreamHub `variants`, e.g. `{"gpt-6-sol":["feature.enableFluxV4"]}`. `[]` clears a row; invalid JSON is ignored with one warning. |
+
+## Per-model settings
+
+The native path appends per-model StreamHub `variants` and decides whether a
+follow-up turn carries a continuation hint. The table
+(`packages/core/src/native-model-settings.ts`):
+
+| Model | `streamHubVariants` | Continuation hint | Evidence |
+|---|---|---|---|
+| `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.2-sol` | `feature.enableFluxV4` | off | F71.24/F71.25 |
+| `claude-opus-4.8`, `claude-opus-5.5` | — | on | F71.24/F71.25 |
+| Sonnet rows | — | off | Sonnet breaks with FluxV4 |
+| anything else | — | off | — |
+
+`M365_STREAMHUB_MODEL_VARIANTS` overrides a row's variants without a code change.
+
+## Install flow
+
+```sh
+# Build + install the dev harness (dev origin on :4241):
+pnpm harness:install dev \
+  --origin https://copilot-harness-dev.example.com \
+  --env-file ~/.config/opencode-m365/harness/dev.env
+```
+
+`harness:install`:
+
+1. Builds the ZIP (`scripts/da-app/build-copilot-harness.mjs`) into
+   `scripts/da-app/out/copilot-harness-<env>.zip` (0600, git-ignored).
+2. Prints the admin-center upload steps: Microsoft 365 admin center → Agents →
+   All agents → Registry → Add agent → Choose file → Publish → Deploy to
+   "Just me".
+3. Prompts for the full agent id Microsoft assigns (`T_<guid>.copilotHarnessAgent`,
+   read from the agent's detail page in Copilot), validates its shape, and writes
+   `M365_NATIVE_MCP_AGENT_ID` to the `--env-file`.
+
+### App id lifecycle
+
+The builder never stores an app id, domain or key in git. The first build of an
+env generates `crypto.randomUUID()` and version `1.0.0` into
+`$HOME/.config/opencode-m365/harness/<env>.json` (0600). Later builds reuse the
+id and bump the patch version, so the admin center treats each upload as an
+**update of the same app** and the agent keeps its registry entry.
+
+- `--app-id <guid>` seeds the file once (adopt an app already installed).
+- `--new-app-id` replaces the id and resets the version (a genuinely new app).
+
+The proxy key is read from `M365_PROXY_KEY_FILE` at build time and injected into
+the keyed `/mcp` url; it is never written to a tracked file, and the build
+refuses an output path git tracks or does not ignore.
+
+### Tool permissions
+
+Granting the agent's tools "Always allow" is done **by hand** in Settings → Data
+controls → Tool Permissions until the live step (plan 9.2) measures the page
+layout. The automated consent flow and a priming agent turn are deliberately not
+built yet; whether they are needed is decided by that measurement.
+
+## The read-only decision
+
+`readOnlyHint` is an MCP tool annotation meaning "does not modify its
+environment". Microsoft documents it as the switch that skips the per-call
+confirmation for an MCP tool (after the first-connect prompt). It is false for
+`bash`, `write`, `edit`.
+
+The default ships **honest annotations (none)**: tools are listed with the
+client's name, description and input schema and no annotations.
+`M365_NATIVE_MCP_READONLY_HINT=1` turns the hint on for every tool. Two things
+are unmeasured and settled by the live A/B (plan step 9.3):
+
+- whether Sydney shows annotations to the model, and
+- whether Data controls offers "Always allow" for a tool without the hint.
+
+If the hint-less path shows a confirmation card on every call, the default is
+revisited.
+
+## Known limits
+
+- **20 tool calls per M365 turn.** The 21st call in a turn never reaches the
+  proxy (F71, 2026-12-20). The client's own turn structure (one call, result,
+  next request) is unaffected; this caps calls the model fires within one open
+  M365 turn.
+- **One harness per account + agent.** Cross-harness routing is phase-3 work.
+
+## Live verification (dev, `:4241`, sequential)
+
+Run one thread at a time (AGENTS.md rule 1), on the dev agent, against the dev
+origin. The exact env and commands:
+
+```sh
+HOME=/tmp/m365-ato-home \
+M365_PROXY_KEY_FILE=<harness key file> \
+M365_NATIVE_MCP_AGENT_ID=<dev agent id> \
+M365_TRANSPORT=streamhub \
+pnpm proxy   # binds :4241 via NITRO_PORT/HOST as configured
+```
+
+Then drive pi against it per plan step 9 (install from a fresh app id, Data
+controls before/after, read-only A/B, Opus 4.8 + GPT-6 Sol + Sonnet resumed-turn
+runs, a >2 min parked call, a restart mid-call, any Disengaged wording). Record
+results as a new `docs/hypotheses.md` entry. Nothing on `:4141`/`:4142` is
+touched.
