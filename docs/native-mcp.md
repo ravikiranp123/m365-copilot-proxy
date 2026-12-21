@@ -62,40 +62,43 @@ The native path reads each model's routing and settings from a config file, not
 from code. The shipped defaults are the tracked `config/native-models.json`
 (validated by `config/native-models.schema.json`); an optional user file at
 `~/.config/opencode-m365/native-models.json` (or the path in
-`M365_NATIVE_MODELS_FILE`) is **deep-merged per model** over the defaults. Only
-the native MCP path (the declarative-agent turn) reads this; agent-less routing
-is unchanged.
+`M365_NATIVE_MODELS_FILE`) is merged over it. Only the native MCP path (the
+declarative-agent turn) reads this; agent-less routing is unchanged.
 
-Each model row:
+Both files have the same shape: a `defaults` block that every model gets, and
+`models` rows that hold only what differs. Each model's settings are merged least
+to most specific: shipped `defaults` → user `defaults` → shipped model row → user
+model row.
+
+Fields (in `defaults` or a model row):
 
 | Field | Meaning |
 |---|---|
-| `transport` | `chathub` or `streamhub` — which M365 WebSocket the native turn uses. Chathub is the proven working native path; StreamHub is not yet (the `InputRequired` gate, below). |
+| `transport` | `chathub` or `streamhub` — which M365 WebSocket the native turn uses. |
 | `scenario` / `licenseType` | The entitlement pair the turn is served under, e.g. `OfficeWebIncludedCopilot` / `Starter` (unmetered) for an included model. `M365_SCENARIO` / `M365_LICENSE_TYPE` still override these. |
 | `streamHubVariants` | Extra StreamHub `variants` appended for this model (e.g. `feature.enableFluxV4`). |
 | `continuationHint` | Whether a turn ≥1 gets the "tools can be called again directly" sentence. |
 
-Shipped defaults: every native model is `transport: chathub` until StreamHub is
-proven; `claude-opus-4.8` and `claude-sonnet-4.6` get the included pair
-(`OfficeWebIncludedCopilot` / `Starter`), the paid pair only for models that need
-it. A model with no row leaves routing to the normal path and adds no variants or
-hint.
+Shipped `defaults`: `chathub`, the included pair (`OfficeWebIncludedCopilot` /
+`Starter`), no variants, no hint. Model rows add only what differs: FluxV4 for
+the GPT-6 Sol family, the paid pair for `gpt-6.2-sol` and `claude-opus-5.5`, the
+hint for the Opus models. A model with no row in either file leaves routing to the
+normal path and adds no variants or hint; a model needs a row (even `{}`) to be
+routed natively.
 
-A model whose row sets `transport: streamhub` with the included pair is how you
-try a model on StreamHub without a code change:
+Example user file, putting every model on StreamHub and adding one model:
 
 ```json
 {
-  "models": {
-    "gpt-6-sol": { "transport": "streamhub", "scenario": "OfficeWebIncludedCopilot", "licenseType": "Starter", "streamHubVariants": ["feature.enableFluxV4"], "continuationHint": false }
-  }
+  "defaults": { "transport": "streamhub" },
+  "models": { "my-model": { "continuationHint": true } }
 }
 ```
 
-The file is validated with zod at startup (when native MCP is enabled); an
-invalid or unreadable file fails boot with one error naming the file and the
-offending field — it is never silently ignored. A user-file row may be partial;
-the merged row must still be complete (all five fields) and valid.
+The files are validated with zod at startup (when native MCP is enabled); an
+invalid or unreadable file, or a merged row that is still missing a field, fails
+boot with one error naming the file and the offending field. It is never
+silently ignored.
 
 ## Install flow
 

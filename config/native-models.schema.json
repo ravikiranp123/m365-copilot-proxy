@@ -2,23 +2,18 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/m365-copilot-proxy/config/native-models.schema.json",
   "title": "Native MCP per-model settings",
-  "description": "Per-model routing and settings for the native MCP tool-calling path (M365_NATIVE_MCP_AGENT_ID). The shipped config/native-models.json holds the defaults; an optional ~/.config/opencode-m365/native-models.json (or M365_NATIVE_MODELS_FILE) is deep-merged per model over them. Only the native path reads this; agent-less routing is unchanged.",
+  "description": "Per-model routing and settings for the native MCP tool-calling path (M365_NATIVE_MCP_AGENT_ID). Shipped: config/native-models.json; user: ~/.config/opencode-m365/native-models.json (or M365_NATIVE_MODELS_FILE). Each model's row is merged least to most specific: shipped defaults, user defaults, shipped model row, user model row. Only the native path reads this; agent-less routing is unchanged.",
   "type": "object",
-  "required": ["models"],
   "additionalProperties": true,
-  "properties": {
-    "$schema": { "type": "string" },
-    "models": {
+  "definitions": {
+    "row": {
       "type": "object",
-      "description": "Keyed by base model id (route and -substrate suffixes are stripped before lookup).",
-      "additionalProperties": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
+      "additionalProperties": false,
+      "properties": {
           "transport": {
             "type": "string",
             "enum": ["chathub", "streamhub"],
-            "description": "Which M365 WebSocket the native turn goes out on. Chathub is the proven working native path; StreamHub is not yet (the InputRequired gate)."
+            "description": "Which M365 WebSocket the native turn goes out on."
           },
           "scenario": {
             "type": "string",
@@ -39,8 +34,16 @@
             "type": "boolean",
             "description": "Whether a turn >= 1 gets a one-sentence hint that the conversation's tools can be called again directly."
           }
-        }
       }
+    }
+  },
+  "properties": {
+    "$schema": { "type": "string" },
+    "defaults": { "$ref": "#/definitions/row", "description": "Fields every model gets unless its own row sets them." },
+    "models": {
+      "type": "object",
+      "description": "Keyed by base model id (route and -substrate suffixes are stripped before lookup). A row holds only the fields that differ from the defaults.",
+      "additionalProperties": { "$ref": "#/definitions/row" }
     }
   }
 }

@@ -3,7 +3,7 @@
  *
  * Shipped defaults live in the tracked `config/native-models.json`; an optional
  * `~/.config/opencode-m365/native-models.json` (or `M365_NATIVE_MODELS_FILE`) is
- * deep-merged per model over them. Each row carries the native turn's routing —
+ * merged over them (see loadNativeModels). Each row carries the native turn's routing —
  * `transport` (chathub/streamhub), `scenario`, `licenseType` — and its
  * `streamHubVariants` and `continuationHint`.
  *
@@ -40,8 +40,13 @@ const RowSchema = z.object({
 
 const PartialRowSchema = RowSchema.partial();
 
-const DefaultsSchema = z.object({ models: z.record(z.string(), RowSchema) });
-const OverrideSchema = z.object({ models: z.record(z.string(), PartialRowSchema) });
+/** Both files share one shape: an optional `defaults` row applied to every
+ *  model, and per-model rows holding only the fields that differ. */
+const FileSchema = z.object({
+  defaults: PartialRowSchema.optional(),
+  models: z.record(z.string(), PartialRowSchema).default({}),
+});
+type ConfigFile = z.infer<typeof FileSchema>;
 
 /**
  * The base model id a row is keyed by: lower-cased, with the `(route)…` suffix
@@ -106,35 +111,33 @@ export interface LoadNativeModelsOptions {
   overridePath?: string;
 }
 
+function parseFile(path: string): ConfigFile {
+  const parsed = FileSchema.safeParse(readJson(path));
+  if (!parsed.success) throw new Error(`native model config: ${path} is invalid at ${firstIssue(parsed.error)}`);
+  return parsed.data;
+}
+
 /**
- * Load the shipped defaults, then deep-merge the user override (if present) per
- * model. Fails closed: an unreadable/invalid file throws an error naming the
- * file and the offending field.
+ * Load the shipped file and the user file (if present) and merge each model's
+ * row, least to most specific: shipped defaults → user defaults → shipped
+ * model row → user model row. Fails closed: an unreadable/invalid file, or a
+ * merged row that is still incomplete, throws naming the file and field.
  */
 export function loadNativeModels(options: LoadNativeModelsOptions = {}): Map<string, NativeModelRow> {
   const env = options.env ?? process.env;
-  const defaultsPath = options.defaultsPath ?? shippedNativeModelsPath();
-
-  const defaults = DefaultsSchema.safeParse(readJson(defaultsPath));
-  if (!defaults.success) {
-    throw new Error(`native model config: ${defaultsPath} is invalid at ${firstIssue(defaults.error)}`);
-  }
-  const merged = new Map<string, NativeModelRow>(Object.entries(defaults.data.models));
-
+  const shippedPath = options.defaultsPath ?? shippedNativeModelsPath();
+  const shipped = parseFile(shippedPath);
   const overridePath = options.overridePath ?? userOverridePath(env);
-  if (existsSync(overridePath)) {
-    const override = OverrideSchema.safeParse(readJson(overridePath));
-    if (!override.success) {
-      throw new Error(`native model config: ${overridePath} is invalid at ${firstIssue(override.error)}`);
+  const user: ConfigFile = existsSync(overridePath) ? parseFile(overridePath) : { models: {} };
+
+  const merged = new Map<string, NativeModelRow>();
+  for (const model of new Set([...Object.keys(shipped.models), ...Object.keys(user.models)])) {
+    const full = RowSchema.safeParse({ ...shipped.defaults, ...user.defaults, ...shipped.models[model], ...user.models[model] });
+    if (!full.success) {
+      const source = model in user.models ? overridePath : shippedPath;
+      throw new Error(`native model config: merged row for "${model}" in ${source} is incomplete or invalid at ${firstIssue(full.error)}`);
     }
-    for (const [model, partial] of Object.entries(override.data.models)) {
-      const combined = { ...merged.get(model), ...partial };
-      const full = RowSchema.safeParse(combined);
-      if (!full.success) {
-        throw new Error(`native model config: merged row for "${model}" in ${overridePath} is incomplete or invalid at ${firstIssue(full.error)}`);
-      }
-      merged.set(model, full.data);
-    }
+    merged.set(model, full.data);
   }
   return merged;
 }

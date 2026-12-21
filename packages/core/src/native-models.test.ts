@@ -69,6 +69,38 @@ describe("loadNativeModels — user override", () => {
   });
 });
 
+describe("loadNativeModels — defaults block", () => {
+  it("fills every model row from the shipped defaults, model fields win", () => {
+    const shipped = tmpFile("native-models.json", JSON.stringify({
+      defaults: { transport: "chathub", scenario: "Inc", licenseType: "Starter", streamHubVariants: [], continuationHint: false },
+      models: { a: {}, b: { scenario: "Paid", licenseType: "Premium" } },
+    }));
+    const models = loadNativeModels({ env: {}, defaultsPath: shipped, overridePath: "/nonexistent.json" });
+    expect(models.get("a")).toEqual({ transport: "chathub", scenario: "Inc", licenseType: "Starter", streamHubVariants: [], continuationHint: false });
+    expect(models.get("b")).toMatchObject({ transport: "chathub", scenario: "Paid", licenseType: "Premium" });
+  });
+
+  it("applies user defaults to every model, below that model's own fields", () => {
+    const shipped = tmpFile("native-models.json", JSON.stringify({
+      defaults: { transport: "chathub", scenario: "Inc", licenseType: "Starter", streamHubVariants: [], continuationHint: false },
+      models: { a: {}, b: { transport: "chathub" } },
+    }));
+    const user = tmpFile("user.json", JSON.stringify({ defaults: { transport: "streamhub" }, models: { c: {} } }));
+    const models = loadNativeModels({ env: {}, defaultsPath: shipped, overridePath: user });
+    expect(models.get("a")?.transport).toBe("streamhub");
+    // A shipped per-model field is more specific than a user default.
+    expect(models.get("b")?.transport).toBe("chathub");
+    // A user-added model needs only what differs from the defaults.
+    expect(models.get("c")).toMatchObject({ transport: "streamhub", scenario: "Inc" });
+  });
+
+  it("ships with a defaults block and lean model rows", () => {
+    const models = loadNativeModels({ env: {}, overridePath: "/nonexistent.json" });
+    expect(models.get("claude-sonnet-4.6")).toEqual({ transport: "chathub", scenario: "OfficeWebIncludedCopilot", licenseType: "Starter", streamHubVariants: [], continuationHint: false });
+    expect(models.get("claude-opus-5.5")).toMatchObject({ scenario: "OfficeWebPaidCopilot", licenseType: "Premium", continuationHint: true });
+  });
+});
+
 describe("loadNativeModels — fail closed", () => {
   it("throws naming the file on invalid JSON", () => {
     const override = tmpFile("native-models.json", "{ not json");
@@ -80,9 +112,9 @@ describe("loadNativeModels — fail closed", () => {
     expect(() => loadNativeModels({ env: {}, overridePath: override })).toThrow(/transport/);
   });
 
-  it("throws when a new model is added with an incomplete row", () => {
-    const override = tmpFile("native-models.json", JSON.stringify({ models: { "newmodel": { transport: "chathub" } } }));
-    expect(() => loadNativeModels({ env: {}, overridePath: override })).toThrow(/newmodel/);
+  it("throws when a merged row is still incomplete", () => {
+    const shipped = tmpFile("native-models.json", JSON.stringify({ models: { "newmodel": { transport: "chathub" } } }));
+    expect(() => loadNativeModels({ env: {}, defaultsPath: shipped, overridePath: "/nonexistent.json" })).toThrow(/newmodel/);
   });
 
   it("throws naming the shipped file when it is missing or invalid", () => {
