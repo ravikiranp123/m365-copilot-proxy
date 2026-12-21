@@ -100,16 +100,28 @@ export async function cmdAdd(name, opts = {}) {
 
   const config = loadProfilesConfig(path);
   const first = Object.keys(config.profiles).length === 0;
-  config.profiles[name] = { enabled: true, ...(config.profiles[name] ?? {}) };
-  config.profiles[name].enabled = true;
-  if (first || !config.profiles[config.default]) config.default = name;
-  saveProfilesConfig(path, config);
 
-  // Sign in headlessly so a bad credential fails now, not on the first request.
+  // Sign in headlessly BEFORE saving to profiles.json, so a bad credential never
+  // leaves an enabled, broken live profile. On failure the profile is saved
+  // enabled:false (recorded, but not served) and the error is reported.
+  let signInError = null;
   if (opts.signIn !== false) {
     const { getToken } = await core();
     const sign = opts.sign ?? (() => runInAccount(scope, () => getToken()));
-    await sign();
+    try {
+      await sign();
+    } catch (err) {
+      signInError = err;
+    }
+  }
+
+  const enabled = !signInError;
+  config.profiles[name] = { ...(config.profiles[name] ?? {}), enabled };
+  if (enabled && (first || !config.profiles[config.default])) config.default = name;
+  saveProfilesConfig(path, config);
+
+  if (signInError) {
+    throw new Error(`Sign-in failed for profile ${name}; saved it as disabled (enable it after fixing the credentials). ${signInError.message}`);
   }
   return `Added profile ${name}${config.default === name ? " (default)" : ""}.`;
 }

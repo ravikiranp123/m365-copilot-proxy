@@ -74,6 +74,15 @@ describe("profiles CLI", () => {
     expect(JSON.parse(readFileSync(convPath, "utf-8"))).toEqual({ c2: "keep" });
   });
 
+  it("saves the profile disabled when sign-in fails (no broken live profile)", async () => {
+    await expect(
+      cmdAdd("ato", { profilesFile, email: "a", password: "p", mfa: "m", sign: () => { throw new Error("bad creds"); } }),
+    ).rejects.toThrow(/Sign-in failed/);
+    const c = config();
+    expect(c.profiles.ato.enabled).toBe(false);
+    expect(c.default).not.toBe("ato");
+  });
+
   it("--no-signin skips the sign-in", async () => {
     let signed = 0;
     await cmdAdd("ato", { profilesFile, email: "a", password: "p", mfa: "m", signIn: false, sign: () => { signed++; } });
