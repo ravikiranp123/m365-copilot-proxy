@@ -14,6 +14,16 @@
       "type": "string",
       "description": "Profile name that `pnpm profiles start/stop/env default` (and `pnpm proxy`) resolve to when no profile is literally named \"default\". Must match a key under \"profiles\"."
     },
+    "defaults": {
+      "type": "object",
+      "description": "Shared config merged under every profile at load (profile keys win): env and observe are shallow-merged, modelPolicy is inherited only when the profile declares none. Keeps the shared agent ID, StreamHub variants and model policy in one place. A profile opts out with \"inheritDefaults\": false.",
+      "properties": {
+        "env": { "$ref": "#/properties/profiles/additionalProperties/properties/env" },
+        "observe": { "$ref": "#/properties/profiles/additionalProperties/properties/observe" },
+        "modelPolicy": { "$ref": "#/properties/profiles/additionalProperties/properties/modelPolicy" }
+      },
+      "additionalProperties": false
+    },
     "routing": {
       "type": "object",
       "required": [
@@ -72,6 +82,10 @@
           },
           "notes": {
             "type": "string"
+          },
+          "inheritDefaults": {
+            "type": "boolean",
+            "description": "Set false to opt this profile out of the top-level \"defaults\" merge (e.g. a different tenant that must not inherit the shared agent or model policy). Defaults to inheriting."
           },
           "observe": {
             "type": "object",

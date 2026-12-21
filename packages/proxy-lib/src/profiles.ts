@@ -34,6 +34,24 @@ export interface ProfileConfig {
   /** Per-profile model policy (§71): cost-tier filtering, route-level allow/deny,
    *  and per-model default routes. Mapped to M365_* env in buildManagedWorkerEnv. */
   modelPolicy?: ModelPolicyConfig;
+  /** Opt out of the registry's top-level `defaults` merge. Set false for an
+   *  account that must not inherit the shared agent/policy (e.g. a different
+   *  tenant). Defaults to inheriting. */
+  inheritDefaults?: boolean;
+}
+
+/** Registry-wide defaults merged under every inheriting profile (profile keys
+ *  win). Lets the shared agent ID, StreamHub variants and model policy live in
+ *  one place instead of being repeated on each account. Applied at load by
+ *  loadProfileRegistry; writers use loadRawProfileRegistry to keep the compact
+ *  on-disk form. */
+export interface ProfileDefaults {
+  /** Shared env merged under each profile's env (profile keys win). */
+  env?: Record<string, string>;
+  /** Shared observability, merged under each profile's observe (profile wins). */
+  observe?: ObserveConfig;
+  /** Shared model policy used when a profile declares none of its own. */
+  modelPolicy?: ModelPolicyConfig;
 }
 
 /** Per-profile model policy (ProfileConfig.modelPolicy), serialized verbatim to
@@ -96,6 +114,10 @@ export interface ProfileRegistry {
   /** Optional managed multi-profile gateway configuration. Omitted preserves
    *  legacy direct-profile startup and routing behavior. */
   routing?: ProfileRoutingConfig;
+  /** Shared defaults merged under every inheriting profile at load. Removed from
+   *  the resolved registry loadProfileRegistry returns; preserved verbatim by
+   *  loadRawProfileRegistry for the write paths. */
+  defaults?: ProfileDefaults;
   profiles: Record<string, ProfileConfig>;
 }
 
@@ -214,6 +236,23 @@ function validateProfileRegistry(raw: unknown, path: string): ProfileRegistry {
     routing = { mode, port: value.port as number };
   }
 
+  if (registry.defaults !== undefined) {
+    const d = registry.defaults as Partial<ProfileDefaults>;
+    if (!d || typeof d !== "object" || Array.isArray(d)) {
+      throw new Error(`${path}: "defaults" must be an object`);
+    }
+    const unknown = Object.keys(d).filter((k) => k !== "env" && k !== "observe" && k !== "modelPolicy");
+    if (unknown.length) {
+      throw new Error(`${path}: unknown defaults property "${unknown[0]}"`);
+    }
+    if (d.env !== undefined && (
+      !d.env || typeof d.env !== "object" || Array.isArray(d.env) ||
+      Object.values(d.env).some((v) => typeof v !== "string")
+    )) {
+      throw new Error(`${path}: "defaults" env values must be strings`);
+    }
+  }
+
   const ports = new Map<number, string>();
   for (const [name, value] of Object.entries(registry.profiles)) {
     if (!PROFILE_NAME.test(name)) {
@@ -249,6 +288,9 @@ function validateProfileRegistry(raw: unknown, path: string): ProfileRegistry {
     )) {
       throw new Error(`${path}: profile "${name}" env values must be strings`);
     }
+    if (profile.inheritDefaults !== undefined && typeof profile.inheritDefaults !== "boolean") {
+      throw new Error(`${path}: profile "${name}" inheritDefaults must be a boolean`);
+    }
   }
 
 
@@ -279,7 +321,10 @@ function validateProfileRegistry(raw: unknown, path: string): ProfileRegistry {
   return { ...registry, ...(routing ? { routing } : {}) } as ProfileRegistry;
 }
 
-export function loadProfileRegistry(file?: string): ProfileRegistry {
+/** Load the registry verbatim, preserving the top-level `defaults` block and the
+ *  compact (un-merged) profiles. Use for the write paths so round-tripping the
+ *  file keeps shared config in one place. */
+export function loadRawProfileRegistry(file?: string): ProfileRegistry {
   const path = profilesFilePath(file);
   if (!existsSync(path)) return { profiles: {} };
   let raw: unknown;
@@ -289,6 +334,38 @@ export function loadProfileRegistry(file?: string): ProfileRegistry {
     throw new Error(`${path}: invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
   }
   return validateProfileRegistry(raw, path);
+}
+
+/** Merge the registry's `defaults` under a single profile. Profile keys win:
+ *  `env` and `observe` are shallow-merged, `modelPolicy` is inherited only when
+ *  the profile declares none. `inheritDefaults: false` returns the profile
+ *  unchanged. */
+export function resolveProfile(profile: ProfileConfig, defaults?: ProfileDefaults): ProfileConfig {
+  if (!defaults || profile.inheritDefaults === false) return profile;
+  const merged: ProfileConfig = { ...profile };
+  if (defaults.env || profile.env) merged.env = { ...defaults.env, ...profile.env };
+  if (defaults.observe || profile.observe) merged.observe = { ...defaults.observe, ...profile.observe };
+  if (!profile.modelPolicy && defaults.modelPolicy) merged.modelPolicy = structuredClone(defaults.modelPolicy);
+  return merged;
+}
+
+/** Apply `defaults` to every profile and drop the now-redundant `defaults` key.
+ *  A registry without defaults is returned unchanged. */
+export function applyProfileDefaults(registry: ProfileRegistry): ProfileRegistry {
+  if (!registry.defaults) return registry;
+  const { defaults, ...rest } = registry;
+  const profiles: Record<string, ProfileConfig> = {};
+  for (const [name, profile] of Object.entries(registry.profiles)) {
+    profiles[name] = resolveProfile(profile, defaults);
+  }
+  return { ...rest, profiles };
+}
+
+/** Runtime registry: `defaults` merged into every inheriting profile and then
+ *  removed. Every consumer that reads a profile's env/observe/modelPolicy sees
+ *  the effective values. */
+export function loadProfileRegistry(file?: string): ProfileRegistry {
+  return applyProfileDefaults(loadRawProfileRegistry(file));
 }
 
 /** Profile names, local profile included even if it isn't in the file. */

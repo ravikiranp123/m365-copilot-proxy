@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadProfileRegistry, resolveDefaultKeyword, validateNonOverlappingDataDirs, type ProfileRegistry } from "./profiles.js";
+import { loadProfileRegistry, loadRawProfileRegistry, resolveProfile, applyProfileDefaults, resolveDefaultKeyword, validateNonOverlappingDataDirs, type ProfileRegistry, type ProfileConfig } from "./profiles.js";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 
@@ -106,6 +106,52 @@ describe("resolveDefaultKeyword", () => {
 });
 
 
+
+describe("profile defaults merging", () => {
+  const defaults = {
+    env: { A: "1", B: "2" },
+    observe: { accessLog: true },
+    modelPolicy: { routes: [{ modelId: "x", target: { provider: "m365", modelId: "y" } }], rules: [] }
+  };
+
+  it("shallow merges env and observe, profile wins", () => {
+    const p: ProfileConfig = { port: 1000, dataDir: "d", env: { B: "profile2", C: "3" }, observe: { accessLog: false } };
+    const r = resolveProfile(p, defaults);
+    expect(r.env).toEqual({ A: "1", B: "profile2", C: "3" });
+    expect(r.observe).toEqual({ accessLog: false });
+    expect(r.modelPolicy).toEqual(defaults.modelPolicy);
+  });
+
+  it("does not overwrite a profile's modelPolicy", () => {
+    const customPolicy = { routes: [{ modelId: "z", target: { provider: "m365", modelId: "w" } }], rules: [] };
+    const p: ProfileConfig = { port: 1000, dataDir: "d", env: {}, modelPolicy: customPolicy };
+    const r = resolveProfile(p, defaults);
+    expect(r.modelPolicy).toEqual(customPolicy);
+  });
+
+  it("skips merge when inheritDefaults is false", () => {
+    const p: ProfileConfig = { port: 1000, dataDir: "d", env: { C: "3" }, inheritDefaults: false };
+    const r = resolveProfile(p, defaults);
+    expect(r.env).toEqual({ C: "3" });
+    expect(r.observe).toBeUndefined();
+    expect(r.modelPolicy).toBeUndefined();
+  });
+
+  it("applyProfileDefaults drops the defaults block from the result", () => {
+    const reg: ProfileRegistry = {
+      defaultProfile: "test1",
+      defaults,
+      profiles: {
+        test1: { port: 1000, dataDir: "d1", env: {} },
+        test2: { port: 1001, dataDir: "d2", env: { C: "3" }, inheritDefaults: false }
+      }
+    };
+    const resolved = applyProfileDefaults(reg);
+    expect(resolved.defaults).toBeUndefined();
+    expect(resolved.profiles.test1.env).toEqual({ A: "1", B: "2" });
+    expect(resolved.profiles.test2.env).toEqual({ C: "3" });
+  });
+});
 
 describe("profile registry validation", () => {
   const dirs: string[] = [];

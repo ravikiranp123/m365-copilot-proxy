@@ -1,6 +1,115 @@
 {
   "$schema": "./profiles.schema.json",
   "defaultProfile": "default",
+  "defaults": {
+    "env": {
+      "M365_NATIVE_MCP_AGENT_ID": "T_eaf7f8e8-e5a1-d046-5581-b06c4a59ff5e.copilotHarnessAgent",
+      "M365_DIRECT_TOOL_HINT": "1",
+      "M365_STREAMHUB_MODEL_VARIANTS": "gpt-6-sol=feature.enableFluxV4; gpt-6.1-sol=feature.enableFluxV4; gpt-6.2-sol=feature.enableFluxV4;gpt-6.1-sol=feature.enableFluxV4"
+    },
+    "observe": {
+      "accessLog": true
+    },
+    "modelPolicy": {
+      "allowCredits": false,
+      "allowMetered": true,
+      "routes": {
+        "claude-opus-4.8": {
+          "transport": "streamhub",
+          "scenario": "included",
+          "agent": "native"
+        },
+        "claude-sonnet-4.6": {
+          "transport": "streamhub",
+          "scenario": "included",
+          "agent": "native"
+        },
+        "claude-opus-5.5": {
+          "transport": "streamhub",
+          "scenario": "paid",
+          "agent": "native"
+        },
+        "claude-sonnet-5.5": {
+          "transport": "streamhub",
+          "scenario": "paid",
+          "agent": "native"
+        },
+        "gpt-6-sol": {
+          "transport": "streamhub",
+          "scenario": "included",
+          "agent": "native"
+        },
+        "gpt-6.1-sol": {
+          "transport": "streamhub",
+          "scenario": "included",
+          "agent": "native"
+        },
+        "gpt-6.2-sol": {
+          "transport": "streamhub",
+          "scenario": "included",
+          "agent": "native"
+        }
+      },
+      "rules": [
+        {
+          "allow": {
+            "model": "claude-opus-4.8",
+            "transport": "streamhub",
+            "scenario": "included",
+            "agent": "native"
+          }
+        },
+        {
+          "allow": {
+            "model": "claude-sonnet-4.6",
+            "transport": "streamhub",
+            "scenario": "included",
+            "agent": "native"
+          }
+        },
+        {
+          "allow": {
+            "model": "claude-opus-5.5",
+            "transport": "streamhub",
+            "scenario": "paid",
+            "agent": "native"
+          }
+        },
+        {
+          "allow": {
+            "model": "claude-sonnet-5.5",
+            "transport": "streamhub",
+            "scenario": "paid",
+            "agent": "native"
+          }
+        },
+        {
+          "allow": {
+            "model": "gpt-6-sol",
+            "transport": "streamhub",
+            "scenario": "included",
+            "agent": "native"
+          }
+        },
+        {
+          "allow": {
+            "model": "gpt-6.1-sol",
+            "transport": "streamhub",
+            "scenario": "included",
+            "agent": "native"
+          }
+        },
+        {
+          "allow": {
+            "model": "gpt-6.2-sol",
+            "transport": "streamhub",
+            "scenario": "included",
+            "agent": "native"
+          }
+        }
+      ]
+    }
+  },
   "routing": {
     "mode": "auto",
     "port": 4140
@@ -9,113 +118,6 @@
     "default": {
       "port": 4141,
       "dataDir": "~/.config/opencode-m365",
-      "env": {
-        "M365_NATIVE_MCP_AGENT_ID": "T_eaf7f8e8-e5a1-d046-5581-b06c4a59ff5e.copilotHarnessAgent",
-        "M365_DIRECT_TOOL_HINT": "1",
-        "M365_STREAMHUB_MODEL_VARIANTS": "gpt-6-sol=feature.enableFluxV4"
-      },
-      "observe": {
-        "accessLog": true
-      },
-      "modelPolicy": {
-        "allowCredits": false,
-        "allowMetered": true,
-        "routes": {
-          "claude-opus-4.8": {
-            "transport": "streamhub",
-            "scenario": "included",
-            "agent": "native"
-          },
-          "claude-sonnet-4.6": {
-            "transport": "streamhub",
-            "scenario": "included",
-            "agent": "native"
-          },
-          "claude-opus-5.5": {
-            "transport": "streamhub",
-            "scenario": "paid",
-            "agent": "native"
-          },
-          "claude-sonnet-5.5": {
-            "transport": "streamhub",
-            "scenario": "paid",
-            "agent": "native"
-          },
-          "gpt-6-sol": {
-            "transport": "streamhub",
-            "scenario": "included",
-            "agent": "native"
-          },
-          "gpt-6.1-sol": {
-            "transport": "streamhub",
-            "scenario": "included",
-            "agent": "native"
-          },
-          "gpt-6.2-sol": {
-            "transport": "streamhub",
-            "scenario": "included",
-            "agent": "native"
-          }
-        },
-        "rules": [
-          {
-            "allow": {
-              "model": "claude-opus-4.8",
-              "transport": "streamhub",
-              "scenario": "included",
-              "agent": "native"
-            }
-          },
-          {
-            "allow": {
-              "model": "claude-sonnet-4.6",
-              "transport": "streamhub",
-              "scenario": "included",
-              "agent": "native"
-            }
-          },
-          {
-            "allow": {
-              "model": "claude-opus-5.5",
-              "transport": "streamhub",
-              "scenario": "paid",
-              "agent": "native"
-            }
-          },
-          {
-            "allow": {
-              "model": "claude-sonnet-5.5",
-              "transport": "streamhub",
-              "scenario": "paid",
-              "agent": "native"
-            }
-          },
-          {
-            "allow": {
-              "model": "gpt-6-sol",
-              "transport": "streamhub",
-              "scenario": "included",
-              "agent": "native"
-            }
-          },
-          {
-            "allow": {
-              "model": "gpt-6.1-sol",
-              "transport": "streamhub",
-              "scenario": "included",
-              "agent": "native"
-            }
-          },
-          {
-            "allow": {
-              "model": "gpt-6.2-sol",
-              "transport": "streamhub",
-              "scenario": "included",
-              "agent": "native"
-            }
-          }
-        ]
-      },
       "notes": "Replace the native MCP agent ID with the shared installed agent. CSV workers inherit env, modelPolicy and observe, not credentials or dataDir. All five routes use StreamHub; the continuation direct-tool hint applies to native turns, and only GPT-6 Sol adds FluxV4."
     }
   }

@@ -19,6 +19,7 @@ import {
   buildManagedWorkerEnv,
   deriveProfileName,
   loadProfileRegistry,
+  loadRawProfileRegistry,
   managedBaseEnvFrom,
   profileDataDirOf,
   profileLogFile,
@@ -317,10 +318,13 @@ export class ManagedUserPoolProvisioner {
       mkdirSync(dataDir, { recursive: true, mode: 0o700 });
       writeProfileSecretsFile(join(dataDir, "secrets.json"), entry);
 
-      const previousProfiles = { ...registry.profiles };
+      // Persist onto the raw (un-merged) registry so the shared `defaults` block
+      // and the other accounts' compact entries are preserved; `registry` above
+      // is the resolved form used only for templating and allocation.
+      const writeBase = loadRawProfileRegistry(registryPath);
       const updatedRegistry: ProfileRegistry = {
-        ...registry,
-        profiles: { ...previousProfiles, [profileName]: profileConfig },
+        ...writeBase,
+        profiles: { ...writeBase.profiles, [profileName]: profileConfig },
       };
       writeProfileRegistryAtomic(registryPath, updatedRegistry);
 

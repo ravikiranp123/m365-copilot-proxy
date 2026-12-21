@@ -42,6 +42,7 @@ import type { UsageSnapshot } from "./metering-types.js";
 import {
   DEFAULT_PROFILES_FILE,
   loadProfileRegistry,
+  loadRawProfileRegistry,
   profilesFilePath,
   resolveDataDir,
   resolveDefaultKeyword,
@@ -123,7 +124,11 @@ function registryPath(): string {
   return profilesFilePath();
 }
 
-function readRegistry(required = true): ProfileRegistry {
+// `raw` preserves the top-level `defaults` block and compact profiles so a
+// following writeRegistry round-trips without flattening shared config onto
+// every account. Mutating commands (add/rm) pass raw; read-only/start paths
+// take the resolved form so worker env sees inherited defaults.
+function readRegistry(required = true, raw = false): ProfileRegistry {
   const path = registryPath();
   if (!existsSync(path)) {
     if (!required) return { profiles: {} };
@@ -132,7 +137,7 @@ function readRegistry(required = true): ProfileRegistry {
         `Create one with \`pnpm profiles add <name> --port <port>\` (a template lives in ${DEFAULT_PROFILES_FILE.replace(/\.json$/, ".example.json")}).`,
     );
   }
-  return loadProfileRegistry(path);
+  return raw ? loadRawProfileRegistry(path) : loadProfileRegistry(path);
 }
 
 function writeRegistry(registry: ProfileRegistry): void {
@@ -334,7 +339,7 @@ function cmdAdd(args: Args): void {
   if (!name) fail("usage: pnpm profiles add <name> [--port N] [--agent T_...] [--secrets path] [--data-dir path]");
   if (!validName(name)) fail(`invalid profile name "${name}" (use letters, digits, dot, dash, underscore)`);
 
-  const registry = readRegistry(false);
+  const registry = readRegistry(false, true);
   if (registry.profiles[name]) fail(`profile "${name}" already exists`);
 
   const port = Number(flag(args, "port") ?? nextPort(registry));
@@ -402,7 +407,7 @@ function cmdAdd(args: Args): void {
 function cmdRm(args: Args): void {
   let name = args._[1];
   if (!name) fail("usage: pnpm profiles rm <name> [--purge]");
-  const registry = readRegistry();
+  const registry = readRegistry(true, true);
   name = resolveDefaultKeyword(name, registry);
   const profile = registry.profiles[name];
   if (!profile) fail(`unknown profile "${name}"`);

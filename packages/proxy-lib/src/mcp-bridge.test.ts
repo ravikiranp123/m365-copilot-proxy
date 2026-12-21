@@ -405,4 +405,38 @@ describe("native MCP prompt formatting", () => {
     expect(foreignSlice).toContain(allowlist);
     expect(foreignSlice).toContain("Assistant called tool terminal({})");
   });
+
+  it("folds a direct-call directive into the allowlist on continuation turns when directToolHint is set", () => {
+    const tools = [
+      { type: "function" as const, function: { name: "read" } },
+      { type: "function" as const, function: { name: "bash" } },
+      { type: "function" as const, function: { name: "edit" } },
+    ];
+    const directAllowlist = formatNativeMcpToolAllowlist(tools, true);
+    expect(directAllowlist).toContain("You can call these tools directly by name in this conversation: workspace_read, workspace_bash, workspace_edit");
+    expect(directAllowlist).not.toContain("Use tool discovery");
+
+    const followUpMessages = [
+      { role: "system" as const, content: "You are concise." },
+      { role: "user" as const, content: "Inspect files" },
+      { role: "assistant" as const, content: "OK" },
+      { role: "user" as const, content: "Next step" },
+    ];
+    // A continuation turn with the hint injects the direct-call allowlist even without a reinjection.
+    expect(formatNativeMcpPrompt(followUpMessages, false, 2, tools, false, true)).toBe(`${directAllowlist}\n\nNext step`);
+    // The first turn ignores the hint and keeps the discovery-first allowlist.
+    const firstTurn = formatNativeMcpPrompt(
+      [
+        { role: "system", content: "You are concise." },
+        { role: "user", content: "Inspect files" },
+      ],
+      true,
+      0,
+      tools,
+      false,
+      true,
+    );
+    expect(firstTurn).toContain("Use tool discovery, then call only these tools");
+    expect(firstTurn).not.toContain("Call these tools directly by name");
+  });
 });

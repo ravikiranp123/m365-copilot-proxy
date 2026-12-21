@@ -9550,3 +9550,44 @@ Small n; repeat on Chathub and at larger n before treating the refusal rate as z
 ### F71.23 — Retry wording reaches the model, but a rejected turn ends without another call (`2026-12-20`, n=1) 🟡
 
 Mixed OMP + Hermes on the SDK path: **3/4** (OMP t1 correct, which failed in every earlier mixed run). Hermes t1 picked OMP's `read`, was rejected, then ended with prose ("Now retrying the allowed tool `workspace_read_file`…") and made **no further `tools/call`**. **Inference, untested:** Microsoft schedules no further tool call in a turn after a rejected one, so a retry needs a new user turn or a proxy-initiated continuation. Repeat before drawing rates.
+
+### F71.28 — GPT-6.2 Sol requires FluxV4 to retain tools; GPT-6.1 Sol has no tool capability (`2026-12-21`) 🟢
+
+**Test:** Real OMP 3-turn continuation on testuser10001 (StreamHub, included, native).
+- **gpt-6.2-sol baseline:** T1 tools worked, but T2 and T3 silently lost tools (same as `gpt-6-sol` baseline in F71.24).
+- **gpt-6.2-sol with `feature.enableFluxV4`:** T1, T2, T3 all worked successfully.
+- **gpt-6.1-sol with `feature.enableFluxV4`:** T1, T2, T3 all failed. Microsoft accepted the model ID but returned zero tools even on Turn 1. `gpt-6.1-sol` appears incapable of tool calling or is treated as an invalid tool model on StreamHub.
+
+**Action:** Added `gpt-6.2-sol=feature.enableFluxV4` to the shared `M365_STREAMHUB_MODEL_VARIANTS` defaults across all profiles.
+
+### F71.27 — 20 tool calls per upstream turn on both transports; Opus 4.8 Chathub and direct calls exceed it (`2026-12-21`, log scan) 🟡
+
+**Method.** All 15 worker `debug.log` files under `~/.config/opencode-m365/profiles/` (12-16 to 12-21). One upstream turn = one `[model] run: … turn=N … cid=` line; transport from the next `[session] Routing:` line; parked calls = `MCP tools/call parked` lines for that CID until its next run line. 645 turns had at least one parked call. A "step" groups calls parked within 0.2 s (parallel batch).
+
+| Transport | Turns | p50 | p90 | Max | Exactly 20 | Over 20 |
+|---|---|---|---|---|---|---|
+| Chathub | 444 | 4 | 20 | 72 | 35 | 17 |
+| StreamHub | 200 | 1 | 5 | 22 | 5 | 1 |
+
+Chathub calls per turn: 19 → 5 turns, **20 → 35, 21 → 0**. The cap counts **calls, not steps**: capped turns at 20 calls range from 9 to 20 steps (parallel batches count per call). Groups:
+
+- **Capped at 20, both transports:** GPT-6 Sol, GPT-6.3 Astra, GPT-6.2 Sol, and Opus 5.5 paid with `copilotHarnessAgent` / `sentinelMcpDevAgent` from 12-19 (Chathub 24/63 turns exactly 20, none above).
+- **Not capped:** Opus 4.8 included on Chathub (87 turns, max 60, 5 above 20, none at exactly 20); Opus 5.5 paid with `sentinelMcpAgent` on 12-17/18 (max 72, 67 steps in one turn). Agent and date are confounded for the second group.
+- **After the cap** (`ato` `f8f8005f` turn 0): calls 21+ never reach the proxy, the Copilot client reports "completed without producing a correlated result", disables the tool after five failures, and the turn ends with prose.
+
+**Within-conversation contrast (n=1, `ravi` `c884c782`, Opus 5.5 paid, StreamHub, Copilot Harness agent):** turn 0 used the `api_tool_call_tool` wrapper and stopped at 20 parked calls, followed by wrapper failures. Turn 1 called `workspace_*` tools directly and passed **33** parked calls with zero rejections. **Hypothesis:** the 20-call cap applies to the tool-search wrapper path, not to direct `workspace_<name>` invocations. **Prediction:** an A/B on one account/model where the only difference is wrapper vs direct calls (e.g. the F71.25 direct-tool hint on turn 0 as well) shows turns over 20 only in the direct arm. **Falsified** by a direct-call turn stopping at exactly 20. Not a transport difference: StreamHub and Chathub both show the 20 pile-up.
+
+**Probe results (2026-12-21, `.probe-runtime/tool-cap/`, n=1 per arm, one fresh conversation, one user turn, a `tick(n)` tool called 30 times in sequence, direct worker requests with an explicit route suffix):**
+
+| Model / scenario | Account | Chathub | StreamHub |
+|---|---|---|---|
+| GPT-6 Sol included | testuser10001 | 20 (r2; r1 tool never loaded) | 20 |
+| Opus 4.8 included | testuser10001 | **30/30 DONE** | **30/30 DONE** |
+| Opus 5.5 paid | testuser10001 | OutOfCredits (not run) | — |
+| Opus 5.5 paid | ato | — | 20; after 5 failures the tool is disabled for the turn |
+| GPT-6 Sol, prompt forces direct `workspace_tick` | testuser10001 | — | 20 |
+| GPT-6 Sol, prompt forces `api_tool_call_tool` wrapper | testuser10001 | — | 20 |
+
+**Conclusion:** the limit depends on the **model, not the transport**. GPT-6 Sol and Opus 5.5 paid stop at exactly 20 calls on both transports. Opus 4.8 included is not capped at 30 on either transport. The wrapper-vs-direct hypothesis is **falsified for GPT-6 Sol** (both arms 20). The `c884c782` contrast is more likely Opus 5.5 behaviour than direct invocation, but this isn't tested: Opus 5.5 direct-vs-wrapper is still open. The 60-call Opus 4.8 arm didn't finish because the probe worker exited and the runner hit its 300 s deadline.
+
+**testuser10001 OutOfCredits: exhaustion, not license (inference from logs).** All its Opus 5.5 paid turns use `OfficeWebPaidCopilot` / `licenseType=Premium`. 29 succeeded, the latest at 21:07Z on StreamHub. Then 21:41 and 21:42 (StreamHub) returned `OutOfCredits` ("This model requires AI credits…"), 22:04 (Chathub) succeeded, and the probe right after returned `OutOfCredits` again. Because the same license works and fails within one hour, this looks like a metered/credit allowance that runs out and recovers, not a missing entitlement. On `ravi`, Opus 5.5 paid on StreamHub reached the model with no credit error. The tool itself didn't load there: `tick` was newly introduced and not yet consented on that account, the same as the `ato` warmup.
