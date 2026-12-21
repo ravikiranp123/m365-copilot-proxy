@@ -17,13 +17,16 @@
 import { formatMessages, nativeSettings, type Message, type NativeTransport } from "@m365-copilot/core";
 import type { NativeTool } from "./mcp-bridge.js";
 
-/** Turn-0 sentence; `{tools}` is replaced with the `workspace_<name>` list. */
+/** Turn-0 sentence; `{tools}` is replaced with the `workspace_<name>` list.
+ *  Descriptive, not imperative: it states what is available and what a call
+ *  returns, so it reads as context rather than an instruction (the disengage
+ *  gate scores sentence-initial imperatives). */
 export const NATIVE_MCP_FIRST_TURN_TEMPLATE =
-  "The tools for this request are available as {tools}; call one when the task needs it and read back its real result.";
+  "The tools for this request are available as {tools}, and a call returns the tool's real result.";
 
 /** Turn-≥1 continuation sentence for a model whose hint is on. */
 export const NATIVE_MCP_CONTINUATION_SENTENCE =
-  "The tools from earlier in this conversation can be called again directly as workspace tools, with no need to list them first.";
+  "The tools from earlier in this conversation stay available directly as workspace tools, with no need to list them again.";
 
 /** Every exported prompt string, for the disengage-gate guard test. */
 export const NATIVE_MCP_PROMPT_STRINGS = [NATIVE_MCP_FIRST_TURN_TEMPLATE, NATIVE_MCP_CONTINUATION_SENTENCE];

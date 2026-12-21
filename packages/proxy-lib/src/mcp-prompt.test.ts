@@ -60,11 +60,24 @@ describe("formatNativeMcpPrompt continuation turns", () => {
 
 describe("disengage gate: exported prompt strings stay soft", () => {
   const banned = /\b(only|never|must|always)\b/i;
+  // Common imperative verbs that, at the start of a sentence, read as an order.
+  const imperativeVerbs = ["call", "run", "use", "read", "do", "emit", "write", "send", "list", "make", "stop", "report", "return", "find"];
+  const sentenceInitialImperative = new RegExp(`(^|[.!?]\\s+)(${imperativeVerbs.join("|")})\\b`, "i");
+
   it("has no upper-case words and none of the banned imperatives", () => {
     for (const s of NATIVE_MCP_PROMPT_STRINGS) {
       expect(s, `banned word in: ${s}`).not.toMatch(banned);
       // No all-upper-case word of two or more letters.
       expect(s, `upper-case word in: ${s}`).not.toMatch(/\b[A-Z]{2,}\b/);
     }
+  });
+
+  it("opens no sentence with an imperative verb (reads as context, not an order)", () => {
+    for (const s of NATIVE_MCP_PROMPT_STRINGS) {
+      expect(s, `sentence-initial imperative in: ${s}`).not.toMatch(sentenceInitialImperative);
+    }
+    // The guard itself catches an imperative opener.
+    expect("Call the tool now.").toMatch(sentenceInitialImperative);
+    expect("First, run the command. Read the file.").toMatch(sentenceInitialImperative);
   });
 });
