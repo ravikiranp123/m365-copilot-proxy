@@ -588,9 +588,9 @@ describe("native MCP steering (queued interjections)", () => {
     void res;
   });
 
-  // Step 4: client abort during a hold — the held turn is cancelled, the queued
-  // interjection dropped, and the bridge cid forgotten.
-  it("on client abort during a hold, cancels the turn and drops the queue", async () => {
+  // Step 4: client abort during a hold with the grace window disabled — the held
+  // turn is cancelled immediately, the queue dropped, and the cid forgotten.
+  it("on client abort during a hold (no grace), cancels the turn and drops the queue", async () => {
     const bridge = new McpToolBridge({ timeoutMs: 5000 });
     const ac = new AbortController();
     let release!: () => void;
@@ -602,21 +602,63 @@ describe("native MCP steering (queued interjections)", () => {
       sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
     };
     const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+    const old = process.env.M365_NATIVE_STEER_RESEND_GRACE_MS;
+    process.env.M365_NATIVE_STEER_RESEND_GRACE_MS = "0"; // cancel immediately
+    try {
+      const res1 = await handleNativeMcpCompletion({ messages: [userMsg("read the file")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8", signal: ac.signal });
+      bridge.parkCall("cid-ab", { callId: "call_ab", name: "read", arguments: {} });
+      await readSse(res1);
+      const held = state.nativeTurn!;
+      state.heldInterjections = [userMsg("queued note")];
+      state.steer = { queuedAt: Date.now(), toolCallsAtQueue: 0, thinkingAtQueue: 0 };
+
+      ac.abort();
+      expect(held.isFinished).toBe(true);
+      expect(state.nativeTurn).toBeNull();
+      expect(state.heldInterjections).toEqual([]);
+      expect(bridge.hasConversation("cid-ab")).toBe(false);
+      release();
+    } finally {
+      if (old === undefined) delete process.env.M365_NATIVE_STEER_RESEND_GRACE_MS; else process.env.M365_NATIVE_STEER_RESEND_GRACE_MS = old;
+    }
+  });
+
+  // Step 2: abort+resend. The client aborts the SSE (grace window opens), then
+  // resends with only the interjection (no tool result). The parked call is kept
+  // alive, resolved with the folded interjection, and the held turn continues.
+  it("keeps the parked call alive across an abort+resend and folds in the interjection", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const ac = new AbortController();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const stream = (async function* () { yield "working "; await gate; yield " resumed"; })() as unknown as CopilotStream;
+    (stream as any).result = { value: "Success" };
+    const state: NativeConvState = {
+      session: { conversationId: "cid-rs", turnCount: 0, nativeTurnCount: 0, runNative: async () => stream },
+      sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
+    };
+    const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
     const res1 = await handleNativeMcpCompletion({ messages: [userMsg("read the file")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8", signal: ac.signal });
-    bridge.parkCall("cid-ab", { callId: "call_ab", name: "read", arguments: {} });
+    bridge.parkCall("cid-rs", { callId: "call_rs", name: "read", arguments: {} });
     await readSse(res1);
     const held = state.nativeTurn!;
-    // A queued interjection is sitting on the held turn.
-    state.heldInterjections = [userMsg("queued note")];
-    state.steer = { queuedAt: Date.now(), toolCallsAtQueue: 0, thinkingAtQueue: 0 };
+    const resolveSpy = vi.spyOn(held, "resolvePending");
 
-    // The client disconnects: abort the request signal.
+    // Client aborts: the grace window opens (held turn NOT cancelled yet).
     ac.abort();
-    expect(held.isFinished).toBe(true);        // turn cancelled
-    expect(state.nativeTurn).toBeNull();        // dropped
-    expect(state.heldInterjections).toEqual([]); // queue dropped
-    expect(bridge.hasConversation("cid-ab")).toBe(false); // bridge forgot the cid
+    expect(held.isFinished).toBe(false);
+    expect(state.awaitingResend).toBeTruthy();
+
+    // Resend within the window: only the interjection, no tool result.
+    const res2P = handleNativeMcpCompletion({ messages: [userMsg("read the file"), userMsg("You have 1 orchestration message.")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    // The parked call was resolved with the folded interjection; the turn continues.
+    expect(held.isFinished).toBe(false);
+    expect(state.awaitingResend ?? null).toBeNull();
+    expect(JSON.stringify(resolveSpy.mock.calls[0][0])).toContain("You have 1 orchestration message.");
     release();
+    const chunks = await readSse(await res2P);
+    const content = chunks.map((c) => (c.choices as any)?.[0]?.delta?.content).filter(Boolean).join("");
+    expect(content).toContain("resumed");
   });
 
   // Release after the hold timeout, at a boundary (tool result), not mid-stream.

@@ -46,6 +46,14 @@ export function steerHoldMs(env: EnvLike = process.env): number {
   return intEnv("M365_NATIVE_STEER_HOLD_MS", 120_000, env);
 }
 
+/** The grace window to wait for a resend after a client abort of a held turn,
+ *  before cancelling the upstream turn (default 10 s). omp aborts the SSE then
+ *  resends with the queued interjection; this keeps the parked call alive across
+ *  that gap. `0` disables the deferral (cancel immediately, as before). */
+export function steerResendGraceMs(env: EnvLike = process.env): number {
+  return intEnv("M365_NATIVE_STEER_RESEND_GRACE_MS", 10_000, env);
+}
+
 /** The snapshot taken when an interjection is first queued on a held turn. */
 export interface SteerState {
   /** Date.now() when the first interjection was queued. */

@@ -20,7 +20,7 @@ import { type CopilotStream, type Message, getTransport, ModelSession } from "@m
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
 import { formatNativeMcpPrompt } from "./mcp-prompt.js";
 import { streamErrorsAsText, streamErrorText } from "./harness.js";
-import { joinInterjections, shouldReleaseOpenTurn, type SteerState } from "./native-steer.js";
+import { joinInterjections, shouldReleaseOpenTurn, steerResendGraceMs, type SteerState } from "./native-steer.js";
 import type { NativeTool } from "./mcp-bridge.js";
 
 /** The configured native agent id, or undefined when the path is off. */
@@ -226,6 +226,10 @@ export interface NativeConvState {
   heldInterjections?: Message[];
   /** The snapshot taken when the first interjection was queued; null when none. */
   steer?: SteerState | null;
+  /** After a client abort of a held turn, the pending grace-window cancel: a
+   *  resend for this cid within the window clears it and keeps the parked call
+   *  alive (abort+resend steering, step 2). */
+  awaitingResend?: { clear: () => void } | null;
 }
 
 export interface NativeMcpRequest {
@@ -267,6 +271,17 @@ export function findHeldToolResult(messages: Message[], callId: string): { index
 /** The trailing `user` interjection messages after a given index. */
 export function trailingUserInterjections(messages: Message[], afterIndex: number): Message[] {
   return messages.slice(afterIndex + 1).filter((m) => m.role === "user");
+}
+
+/** The trailing *run* of `user` messages (the resend's new delta): the last
+ *  contiguous block of `user` messages at the end of the request. */
+export function trailingUserRun(messages: Message[]): Message[] {
+  const run: Message[] = [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user") run.unshift(messages[i]);
+    else break;
+  }
+  return run;
 }
 
 /** Fold a released interjection into a tool result's content: the model reads the
@@ -343,6 +358,17 @@ export async function handleNativeMcpCompletion(
   const { bridge, model, responseModel, signal } = opts;
   const cid = conv.session.conversationId;
 
+  // A resend arrived within the grace window after a client abort: keep the held
+  // turn alive (clear the pending cancel). The branches below then either resolve
+  // its parked call (a real tool result came) or treat the request as an
+  // abort+resend interjection. `wasAwaitingResend` gates the abort+resend branch
+  // so a genuinely fresh request isn't mistaken for one.
+  const wasAwaitingResend = !!conv.awaitingResend;
+  if (conv.awaitingResend) {
+    conv.awaitingResend.clear();
+    conv.awaitingResend = null;
+  }
+
   // A continuation when the held turn is still open and its parked call's id
   // appears as a tool result ANYWHERE in this request's messages — even when a
   // `user` interjection trails it (steering). A request that names no held call
@@ -352,8 +378,29 @@ export async function handleNativeMcpCompletion(
     ? findHeldToolResult(body.messages, held.pendingCall.callId)
     : undefined;
 
+  // Abort+resend shape: the held turn is still parked, this request has no tool
+  // result for the parked call but does carry a trailing `user` interjection.
+  // Keep the parked call alive, queue the interjection, and resume the held turn
+  // by resolving the parked call with a synthetic "continue" result (step 2) —
+  // never a bare-interjection fresh turn.
+  const resendInterjections = wasAwaitingResend && held && !held.isFinished && held.pendingCall && !toolMatch
+    ? trailingUserRun(body.messages)
+    : [];
+
   let turn: NativeTurn;
-  if (held && toolMatch) {
+  if (held && !toolMatch && resendInterjections.length > 0 && held.pendingCall) {
+    conv.heldInterjections = [...(conv.heldInterjections ?? []), ...resendInterjections];
+    conv.steer ??= { queuedAt: Date.now(), toolCallsAtQueue: held.toolCallsCompleted, thinkingAtQueue: held.thinkingBlocks };
+    // Resolve the parked call so M365 resumes; fold the interjection in when it is
+    // due for release, else a minimal "continue" so the turn keeps running.
+    const base = [{ type: "text", text: "(the tool call was superseded by a new user message; continue)" }];
+    const content = appendInterjection(base, conv.heldInterjections!);
+    conv.heldInterjections = [];
+    conv.steer = null;
+    held.resolvePending(content);
+    conv.sentMessageCount = body.messages.length;
+    turn = held;
+  } else if (held && toolMatch) {
     // Queue any trailing `user` interjection(s) after the tool result; they are
     // held and released only at a boundary (never sent as a bare turn).
     const interjections = trailingUserInterjections(body.messages, toolMatch.index);
@@ -415,9 +462,25 @@ export async function handleNativeMcpCompletion(
   }
 
   if (signal) {
-    // Client abort during a hold (no resend coming): cancel the held turn, drop
-    // any queued interjection, and forget the bridge cid (step 4).
     const onAbort = () => {
+      const graceMs = steerResendGraceMs();
+      // A held turn parked on a call: omp may abort the SSE and resend with the
+      // queued interjection. Defer the cancel for a grace window so the parked
+      // call survives the gap (step 2). A resend clears it (findHeldToolResult /
+      // the resend branch below). On expiry, cancel + forget (step 4).
+      const parked = conv.nativeTurn === turn && !turn.isFinished && !!turn.pendingCall;
+      if (parked && graceMs > 0) {
+        const timer = setTimeout(() => {
+          conv.awaitingResend = null;
+          turn.cancel("the client disconnected (no resend within the grace window)");
+          if (conv.nativeTurn === turn) endNativeTurn(conv);
+          bridge.forget(cid);
+        }, graceMs);
+        (timer as { unref?: () => void }).unref?.();
+        conv.awaitingResend = { clear: () => clearTimeout(timer) };
+        return;
+      }
+      // No parked call (nothing to resume) or grace disabled: cancel now (step 4).
       turn.cancel("the client disconnected");
       if (conv.nativeTurn === turn) endNativeTurn(conv);
       bridge.forget(cid);
