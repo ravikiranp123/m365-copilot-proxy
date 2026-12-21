@@ -131,6 +131,9 @@ describe("buildHarnessPlugin", () => {
     expect(plugin.runtimes[0].run_for_functions).toEqual(["*"]);
     expect(plugin.runtimes[0].auth).toEqual({ type: "None" });
   });
+  it("names the plugin \"Workspace Tools\" so the wildcard permission row is * (Workspace Tools)", () => {
+    expect(plugin.name_for_human).toBe("Workspace Tools");
+  });
   it("injects the keyed /mcp url", () => {
     expect(plugin.runtimes[0].spec.url).toBe("https://copilot-harness-dev.ravimakes.com/s3cret/mcp");
   });

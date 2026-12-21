@@ -13,7 +13,6 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { deflateSync } from "node:zlib";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -136,50 +135,11 @@ export function buildHarnessAgent({ name }) {
   return fillTemplate("copilot-harness.agent.json", { NAME: name });
 }
 
-// --- minimal solid-color PNG encoder (RGBA, one IDAT), as build-package.mjs ---
-export function png(w, h, [r, g, b, a]) {
-  const raw = Buffer.alloc((w * 4 + 1) * h);
-  for (let y = 0; y < h; y++) {
-    const o = y * (w * 4 + 1);
-    raw[o] = 0; // filter: none
-    for (let x = 0; x < w; x++) {
-      const p = o + 1 + x * 4;
-      raw[p] = r; raw[p + 1] = g; raw[p + 2] = b; raw[p + 3] = a;
-    }
-  }
-  const idat = deflateSync(raw);
-  const crcTable = (() => {
-    const t = [];
-    for (let n = 0; n < 256; n++) {
-      let c = n;
-      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      t[n] = c >>> 0;
-    }
-    return t;
-  })();
-  const crc = (buf) => {
-    let c = 0xffffffff;
-    for (const b2 of buf) c = crcTable[(c ^ b2) & 0xff] ^ (c >>> 8);
-    return (c ^ 0xffffffff) >>> 0;
-  };
-  const chunk = (type, data) => {
-    const len = Buffer.alloc(4);
-    len.writeUInt32BE(data.length);
-    const t = Buffer.from(type, "ascii");
-    const cr = Buffer.alloc(4);
-    cr.writeUInt32BE(crc(Buffer.concat([t, data])));
-    return Buffer.concat([len, t, data, cr]);
-  };
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(w, 0);
-  ihdr.writeUInt32BE(h, 4);
-  ihdr[8] = 8; ihdr[9] = 6; // 8-bit RGBA
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr),
-    chunk("IDAT", idat),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
+/** The checked-in app icons (the native-MCP icons from the integration branch),
+ *  read from scripts/da-app so the ZIP carries the real artwork, not generated
+ *  solid colours. */
+export function iconBytes(which) {
+  return readFileSync(join(HERE, `copilot-harness.${which}.png`));
 }
 
 /** Every file a harness ZIP carries, assembled from an env's inputs. */
@@ -188,8 +148,8 @@ export function buildHarnessPackage({ appId, version, origin, name, key }) {
     "manifest.json": JSON.stringify(buildHarnessManifest({ appId, version, origin, name }), null, 2),
     "declarativeAgent.json": JSON.stringify(buildHarnessAgent({ name }), null, 2),
     "ai-plugin.json": JSON.stringify(buildHarnessPlugin({ origin, key }), null, 2),
-    "color.png": png(192, 192, [0, 120, 212, 255]),
-    "outline.png": png(32, 32, [255, 255, 255, 255]),
+    "color.png": iconBytes("color"),
+    "outline.png": iconBytes("outline"),
   };
 }
 

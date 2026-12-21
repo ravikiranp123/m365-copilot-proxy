@@ -176,11 +176,13 @@ the page HTML + a screenshot next to the browser profile (0600) and returns
 `scope: "none"`.
 
 **The `*` row.** Live on a fresh dev agent (ato, Dec 21), the dialog carried a
-single wildcard row labelled `* (Copilot Harness)` — named for the plugin, not
-`Workspace Tools` — with no per-tool rows and no group row. Setting it to "Always
-allow" grants every tool; the grant reads back as `scope: "wildcard"`. The row
-label is matched by its `*` prefix, so it works whatever the plugin is called. A
-priming turn was **not** needed: the `*` row is present before any chat.
+single wildcard row named for the plugin's `name_for_human` — with no per-tool
+rows and no group row. The plugin is now named `Workspace Tools`, so the row is
+`* (Workspace Tools)` (the earlier Dec-21 capture, before the rename, read
+`* (Copilot Harness)`). Setting it to "Always allow" grants every tool; the grant
+reads back as `scope: "wildcard"`. The grant matches the row by its `*` prefix, so
+it works whatever the plugin is called. A priming turn was **not** needed: the `*`
+row is present before any chat.
 
 ## The read-only decision
 
