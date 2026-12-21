@@ -175,12 +175,14 @@ async function reconcileOnce(agentName: string, tools: PermissionTool[]): Promis
     const pending = tools.filter((t) => !verified.includes(t.name)).map((t) => t.name);
     if (pending.length) {
       try {
-        const { writeFileSync, mkdirSync } = await import("node:fs");
+        const { writeFileSync, mkdirSync, chmodSync } = await import("node:fs");
         const { dirname, join } = await import("node:path");
         const dir = dirname(browserProfileDir());
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, "permission-pending.html"), await page.content(), { mode: 0o600 });
-        await page.screenshot({ path: join(dir, "permission-pending.png") });
+        const shot = join(dir, "permission-pending.png");
+        await page.screenshot({ path: shot });
+        chmodSync(shot, 0o600);
       } catch (e) {
         log.error(`Could not save pending-permission artifacts: ${e instanceof Error ? e.message : String(e)}`);
       }

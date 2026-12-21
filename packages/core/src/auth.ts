@@ -4,6 +4,7 @@ import {
   writeFileSync,
   existsSync,
   mkdirSync,
+  chmodSync,
 } from "node:fs";
 import { execSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -786,7 +787,11 @@ export async function withProfileBrowser<T>(
       const page = context.pages().at(-1);
       if (page && isCopilotWebHost(page.url())) {
         try {
-          await page.screenshot({ path: join(BROWSER_PROFILE_DIR, "..", "permission-failure.png") });
+          const shot = join(BROWSER_PROFILE_DIR, "..", "permission-failure.png");
+          await page.screenshot({ path: shot });
+          // Playwright's screenshot can't set a mode; the capture may hold account
+          // UI, so lock it down like the HTML.
+          chmodSync(shot, 0o600);
           writeFileSync(join(BROWSER_PROFILE_DIR, "..", "permission-failure.html"), await page.content(), { mode: 0o600 });
         } catch {
           // Diagnostic capture must not replace the original failure.
