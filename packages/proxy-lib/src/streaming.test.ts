@@ -3710,6 +3710,155 @@ describe("Claude Code and Codex behind copilot-api", () => {
   });
 });
 
+describe("client session identity from a header (opts.sessionKey)", () => {
+  const opener = { role: "user", content: "same first message" };
+  // The route computes opts.sessionKey from the request headers (client-identity.ts);
+  // here we pass it directly, which is the seam the handler reads.
+  const ask = (pool: InstanceType<typeof SessionPool>, sessionKey: string, messages: unknown[]) =>
+    handleChatCompletion(ChatCompletionRequest.parse({ model: "claude-sonnet", messages }), pool, { sessionKey, sessionKeySource: "header:x-session-affinity" });
+
+  it("gives two sessions with the same opener but different x-session-affinity their own conversations", async () => {
+    const pool = new SessionPool();
+    scripted.queue = [{ fullText: "one" }, { fullText: "two" }, { fullText: "three" }];
+    scripted.texts = [];
+    servedBy.length = 0;
+    scripted.newConversations = 0;
+    await ask(pool, "session-a", [opener]);
+    await ask(pool, "session-b", [opener]);
+    // Session a continues in its own conversation as a delta; without the header
+    // scoping, b's request would have rotated a's conversation.
+    await ask(pool, "session-a", [opener, { role: "assistant", content: "one" }, { role: "user", content: "and then?" }]);
+    scripted.queue = [];
+    expect(pool.size).toBe(2);
+    expect(scripted.texts[2]).toContain("and then?");
+    expect(scripted.texts[2]).not.toContain("same first message");
+    expect(servedBy[1]).not.toBe(servedBy[0]);
+    expect(servedBy[2]).toBe(servedBy[0]);
+    expect(scripted.newConversations).toBe(0);
+  });
+
+  it("keeps subagents sharing a header id and the same opener in their own conversations (§52 F153)", async () => {
+    const pool = new SessionPool();
+    const sub = { role: "user", content: "audit module" };
+    const run = (messages: unknown[]) => ask(pool, "parent-session", messages);
+    scripted.queue = [{ fullText: "sub-a" }, { fullText: "sub-b" }, { fullText: "done-a" }, { fullText: "done-b" }];
+    scripted.texts = [];
+    servedBy.length = 0;
+    await run([sub]);
+    await run([sub]);
+    await run([sub, { role: "assistant", content: "sub-a" }, { role: "user", content: "next for a" }]);
+    await run([sub, { role: "assistant", content: "sub-b" }, { role: "user", content: "next for b" }]);
+    scripted.queue = [];
+    expect(pool.size).toBe(2);
+    expect(servedBy[1]).not.toBe(servedBy[0]);
+    expect(servedBy[2]).toBe(servedBy[0]);
+    expect(servedBy[3]).toBe(servedBy[1]);
+  });
+
+  it("continues one conversation on a growing history: delta only, opener not re-sent", async () => {
+    const pool = new SessionPool();
+    scripted.queue = [{ fullText: "one" }, { fullText: "two" }];
+    scripted.texts = [];
+    servedBy.length = 0;
+    scripted.newConversations = 0;
+    await ask(pool, "sid", [opener]);
+    await ask(pool, "sid", [opener, { role: "assistant", content: "one" }, { role: "user", content: "more" }]);
+    scripted.queue = [];
+    expect(pool.size).toBe(1);
+    expect(servedBy[1]).toBe(servedBy[0]);
+    expect(scripted.texts[1]).toContain("more");
+    expect(scripted.texts[1]).not.toContain("same first message");
+    expect(scripted.newConversations).toBe(0);
+  });
+
+  it("starts a fresh conversation when the history shrinks under the same id (compaction)", async () => {
+    const pool = new SessionPool();
+    scripted.queue = [{ fullText: "one" }, { fullText: "two" }, { fullText: "three" }];
+    scripted.texts = [];
+    servedBy.length = 0;
+    await ask(pool, "sid", [opener]);
+    await ask(pool, "sid", [opener, { role: "assistant", content: "one" }, { role: "user", content: "more" }]);
+    // The client compacts: a new, shorter opener under the same id — a new session.
+    const compacted = { role: "user", content: "compacted summary" };
+    await ask(pool, "sid", [compacted]);
+    scripted.queue = [];
+    expect(scripted.texts.at(-1)).toContain("compacted summary");
+    expect(servedBy[2]).not.toBe(servedBy[0]);
+  });
+
+  it("keeps a tool-less side request on the same id in its own conversation", async () => {
+    const pool = new SessionPool();
+    const tools = [{ type: "function", function: { name: "bash", parameters: { type: "object", properties: { command: { type: "string" } } } } }];
+    scripted.queue = [{ fullText: "title" }, { fullText: "```bash\nls\n```" }];
+    scripted.texts = [];
+    servedBy.length = 0;
+    // A title request (no tools) and the main task (tools) share the opener and the id.
+    await handleChatCompletion(ChatCompletionRequest.parse({ model: "claude-sonnet", messages: [opener] }), pool, { sessionKey: "sid", sessionKeySource: "header:x-session-affinity" });
+    await handleChatCompletion(ChatCompletionRequest.parse({ model: "claude-sonnet", tools, messages: [opener] }), pool, { sessionKey: "sid", sessionKeySource: "header:x-session-affinity" });
+    scripted.queue = [];
+    expect(pool.size).toBe(2);
+    expect(servedBy[1]).not.toBe(servedBy[0]);
+  });
+
+  it("is unchanged from today when no id is sent anywhere: a lone session continues on one conversation", async () => {
+    const pool = new SessionPool();
+    scripted.result = null;
+    scripted.queue = [{ fullText: "one" }, { fullText: "two" }];
+    scripted.texts = [];
+    servedBy.length = 0;
+    // No header and no body id: keyed on opener + tools alone (the simpleHash path), one
+    // session's growing history continues on its single conversation as a delta, as today.
+    await handleChatCompletion(ChatCompletionRequest.parse({ model: "claude-sonnet", messages: [opener] }), pool);
+    await handleChatCompletion(ChatCompletionRequest.parse({ model: "claude-sonnet", messages: [opener, { role: "assistant", content: "one" }, { role: "user", content: "more" }] }), pool);
+    scripted.queue = [];
+    expect(pool.size).toBe(1);
+    expect(servedBy[1]).toBe(servedBy[0]);
+    expect(scripted.texts[1]).not.toContain("same first message");
+  });
+
+  it("adds X-M365-Conversation-ID to the response", async () => {
+    const pool = new SessionPool();
+    scripted.queue = [{ fullText: "hi" }];
+    const res = await ask(pool, "sid", [opener]);
+    scripted.queue = [];
+    expect(res.headers.get("X-M365-Conversation-ID")).toMatch(/^conv-\d+$/);
+  });
+
+  // --- Replay paths, keyed by a header id (the pool is empty on a restart) ---
+
+  it("replays the whole history in one prompt after a restart (new pool, known id)", async () => {
+    const pool = new SessionPool(); // the previous process's in-memory conversations are gone
+    scripted.result = null;
+    scripted.queue = [{ fullText: "resumed" }];
+    scripted.texts = [];
+    const history = [opener, { role: "assistant", content: "earlier reply" }, { role: "user", content: "continue please" }];
+    await ask(pool, "sid", history);
+    scripted.queue = [];
+    expect(pool.size).toBe(1);
+    expect(scripted.texts[0]).toContain("same first message"); // the opener
+    expect(scripted.texts[0]).toContain("continue please"); // and the latest turn: the whole history
+  });
+
+  it("re-sends the whole history under a known id when M365 loses it mid-turn (conversationLost)", async () => {
+    const pool = new SessionPool();
+    scripted.result = null;
+    scripted.newConversations = 0;
+    scripted.queue = [{ fullText: "Noted." }];
+    scripted.texts = [];
+    await ask(pool, "sid", [opener]);
+    // Turn 2's conversation is gone (throttle.current===1): the proxy reseeds the whole
+    // history in a fresh conversation within the same request and answers from it.
+    scripted.queue = [{ fullText: "I don't see the setup here.", throttle: { current: 1, max: 600 } }, { fullText: "Real answer." }];
+    const history2 = [opener, { role: "assistant", content: "Noted." }, { role: "user", content: "Question 2" }];
+    const res = await ask(pool, "sid", history2);
+    scripted.queue = [];
+    expect((await res.json()).choices[0].message.content).toBe("Real answer.");
+    expect(scripted.newConversations).toBe(1);
+    expect(scripted.texts.at(-1)).toContain("same first message"); // the whole history, re-sent
+    expect(scripted.texts.at(-1)).toContain("Question 2");
+  });
+});
+
 describe("a PowerShell command that lost a [Type]: to M365's post-processing (§40 F111)", () => {
   // Codex's shell on Windows. Live, `[regex]::Replace(` arrived as `:Replace(`, the
   // edit set its result to nothing, and Set-Content emptied the file (4 of 4).
