@@ -22,7 +22,7 @@ export interface NativeRunHost {
 
 export interface NativeRunTurnOptions {
   reasoningEffort?: string;
-  onReasoning?: (delta: string) => void;
+  onReasoning?: (delta: string, messageId?: string) => void;
 }
 
 /**

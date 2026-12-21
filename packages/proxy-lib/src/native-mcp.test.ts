@@ -426,7 +426,8 @@ describe("native MCP steering (queued interjections)", () => {
     const gate = new Promise<void>((r) => { release = r; });
     const stream = (async function* () { yield "working "; await gate; yield "done"; })() as unknown as CopilotStream;
     (stream as any).result = { value: "Success" };
-    const run = vi.fn(async (_t: string) => stream);
+    const captured: { onReasoning?: (d: string, id?: string) => void } = {};
+    const run = vi.fn(async (_t: string, _m?: string, _s?: AbortSignal, turn?: { onReasoning?: (d: string, id?: string) => void }) => { captured.onReasoning = turn?.onReasoning; return stream; });
     const state: NativeConvState = {
       session: { conversationId: "cid-s", turnCount: 0, nativeTurnCount: 0, runNative: run },
       sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
@@ -436,7 +437,7 @@ describe("native MCP steering (queued interjections)", () => {
     bridge.parkCall("cid-s", { callId, name: "read", arguments: {} });
     await readSse(res1);
     expect(state.nativeTurn!.pendingCall?.callId).toBe(callId);
-    return { state, release, run, tools };
+    return { state, release, run, tools, captured };
   }
 
   const toolResult = (callId: string, content: string): Message => ({ role: "tool", tool_call_id: callId, content });
@@ -536,13 +537,13 @@ describe("native MCP steering (queued interjections)", () => {
   });
 
   // Rule b: release after the thinking-block threshold (default 3) accumulates
-  // since the interjection was queued.
-  it("releases the interjection after 3 thinking blocks", async () => {
+  // since the interjection was queued. A thinking block is one distinct CoT
+  // message id: the model restates one block across many deltas (same id), which
+  // must count once — so many deltas of 2 ids are 2 blocks, not 2 → not released.
+  it("releases the interjection after 3 thinking blocks, counted by distinct message id", async () => {
     const bridge = new McpToolBridge({ timeoutMs: 5000 });
-    const { state } = await openHeld(bridge);
+    const { state, captured } = await openHeld(bridge);
     const held = state.nativeTurn!;
-    const reasoning = { blocks: 0 };
-    (held as any).reasoning = reasoning; // the counter the turn's onReasoning bumps
     const resolveSpy = vi.spyOn(held, "resolvePending");
     const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
     // A high tool-call threshold and hold so only the thinking rule can fire.
@@ -557,9 +558,23 @@ describe("native MCP steering (queued interjections)", () => {
       expect(JSON.stringify(resolveSpy.mock.calls[0][0])).not.toContain("steer by thinking");
       expect(state.heldInterjections?.length).toBe(1);
 
-      // The model emits 3 CoT blocks on the held turn, then a 2nd continuation runs
-      // the release check: 3 - 0 >= 3 → fold the note in.
-      reasoning.blocks = 3;
+      // Two CoT messages, each restated over several deltas (same id): that is 2
+      // blocks, below the threshold of 3 — a delta-counter would wrongly see 5+.
+      captured.onReasoning!("a", "mid-1");
+      captured.onReasoning!("ab", "mid-1");
+      captured.onReasoning!("abc", "mid-1");
+      captured.onReasoning!("b", "mid-2");
+      captured.onReasoning!("bb", "mid-2");
+      expect(held.thinkingBlocks).toBe(2);
+      bridge.parkCall("cid-s", { callId: "call_2", name: "read", arguments: {} });
+      held.pendingCall = { callId: "call_2", name: "read", arguments: {} };
+      handleNativeMcpCompletion({ messages: [userMsg("x"), toolResult("call_2", "r2")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+      expect(JSON.stringify(resolveSpy.mock.calls[resolveSpy.mock.calls.length - 1][0])).not.toContain("steer by thinking");
+      expect(state.heldInterjections?.length).toBe(1);
+
+      // A 3rd distinct CoT message: 3 - 0 >= 3 → the next continuation folds it in.
+      captured.onReasoning!("c", "mid-3");
+      expect(held.thinkingBlocks).toBe(3);
       bridge.parkCall("cid-s", { callId: "call_3", name: "read", arguments: {} });
       held.pendingCall = { callId: "call_3", name: "read", arguments: {} };
       handleNativeMcpCompletion({ messages: [userMsg("x"), toolResult("call_3", "r3")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });

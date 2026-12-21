@@ -69,6 +69,25 @@ export type PumpOutcome =
   | { kind: "cancel"; reason: string }
   | { kind: "error"; message: string };
 
+/** A CoT-block counter for the thinking-block steering rule. It counts one block
+ *  per distinct chain-of-thought message id, not per streamed delta: on Chat the
+ *  model restates one thinking message across many deltas (same id), which must
+ *  count once. A delta with no id (a StreamHub tool-step line) is its own block. */
+function newReasoningCounter(): { reasoning: { blocks: number }; onReasoning: (delta: string, messageId?: string) => void } {
+  const reasoning = { blocks: 0 };
+  const seen = new Set<string>();
+  let anon = 0;
+  return {
+    reasoning,
+    onReasoning: (_delta: string, messageId?: string) => {
+      const key = messageId ?? `\u0000anon:${anon++}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      reasoning.blocks++;
+    },
+  };
+}
+
 /**
  * One held M365 turn. Two producers feed a single queue: the model's text
  * stream, and the bridge's call/cancel events. A response pump drains the queue
@@ -214,7 +233,7 @@ export interface NativeConvState {
     readonly turnCount?: number;
     /** Native turns run since the current conversation opened; 0 = this turn opens it. */
     readonly nativeTurnCount?: number;
-    runNative?(text: string, model: string, signal?: AbortSignal, turn?: { reasoningEffort?: string; onReasoning?: (d: string) => void }): Promise<CopilotStream>;
+    runNative?(text: string, model: string, signal?: AbortSignal, turn?: { reasoningEffort?: string; onReasoning?: (d: string, messageId?: string) => void }): Promise<CopilotStream>;
   };
   nativeTurn?: NativeTurn | null;
   sentMessageCount: number;
@@ -453,13 +472,14 @@ export async function handleNativeMcpCompletion(
     const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
-    // Count CoT blocks for the thinking-block release rule (steering rule b).
-    const reasoning = { blocks: 0 };
+    // Count CoT blocks for the thinking-block release rule (steering rule b): once
+    // per new thinking message id, not per streamed delta.
+    const { reasoning, onReasoning } = newReasoningCounter();
     let stream: CopilotStream;
     try {
       stream = await conv.session.runNative(prompt, model, upstreamSignal, {
         reasoningEffort: body.reasoning_effort,
-        onReasoning: () => { reasoning.blocks++; },
+        onReasoning,
       });
     } catch (err) {
       return jsonError(502, err instanceof Error ? err.message : String(err));
@@ -523,10 +543,10 @@ export async function handleNativeMcpCompletion(
     const prompt = nativeTurnPrompt(subMessages, tools, false, model);
     const subAbort = new AbortController();
     const subSignal = signal ? AbortSignal.any([signal, subAbort.signal]) : subAbort.signal;
-    const reasoning = { blocks: 0 };
+    const { reasoning, onReasoning } = newReasoningCounter();
     let stream: CopilotStream;
     try {
-      stream = await conv.session.runNative(prompt, model, subSignal, { reasoningEffort: body.reasoning_effort, onReasoning: () => { reasoning.blocks++; } });
+      stream = await conv.session.runNative(prompt, model, subSignal, { reasoningEffort: body.reasoning_effort, onReasoning });
     } catch {
       return null;
     }
