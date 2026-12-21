@@ -10160,3 +10160,51 @@ restatement pattern StreamHub has sent since §40 F107.
   the other 11,275 turns. Live verification on `claude-opus-5.5` confirmed unstreamed short replies, a
   streamed 4-line reply where `isLastUpdate` stripped `[idx]:\n    ` while the re-sent delta kept it, and a
   tool-agent (`3PDeclarativeAgent`) `bash` tool call.
+
+---
+
+## 78. Dec 21 2026 — client session identity: pi's session-affinity headers (phase 1, `feat/client-session-identity`)
+
+**Question.** main keys an M365 conversation on `prompt_cache_key ?? user` (body) scoped by opener + tool
+names; no HTTP header is read. pi only sends `prompt_cache_key` for `api.openai.com` or
+`compat.promptCacheKeyMode: "enabled"`, so every pi config this repo writes keyed sessions by opener + tools
+alone — two pi sessions opened with the same prompt shared one M365 conversation. pi *does* send
+session-affinity headers when `compat.sendSessionAffinityHeaders` is true. Which headers, with what values,
+and across which pi lifecycle events does the id change? (So the proxy can read them for identity.)
+
+### F228 — pi sends three equal headers (`x-session-affinity`, `session_id`, `x-client-request-id`) = the session id; a new session gets a new id, `-c` reuses it 🟢 (n per event below; `scripts/pi-identity-capture.mjs`)
+
+Dec 21, pi 1.10.0, `compat.sendSessionAffinityHeaders: true`, against a loopback OpenAI-compatible stub
+(`scripts/pi-identity-capture.mjs`) that answers a fixed completion and records each request's identity
+headers + `prompt_cache_key` + `user` + first user message, in an isolated HOME. No M365, no quota.
+
+- **Headers.** Every request carried **three** headers, all equal to the pi session id (a UUIDv7):
+  `x-session-affinity`, `session_id`, and `x-client-request-id`. It did **not** send `session-id`,
+  `x-session-id`, or `x-conversation-id` (the proxy reads those too, for other clients). `prompt_cache_key`
+  and `user` were **null** on every request — pi keys by header, not body, as the plan predicted.
+- **`x-client-request-id` is the session id here**, not a fresh-per-request value, so the proxy must only
+  trust it when it equals one of the session-affinity headers — which it does, but `x-session-affinity`
+  already wins, so this is moot in practice. (Other OpenAI clients send a new `x-client-request-id` per
+  request; the proxy ignores a lone one.)
+- **Lifecycle (ids observed):**
+  1. `pi -p "A"` then `pi -p "B"` (two separate runs) → **two different ids** (n=1 each):
+     `…a0fe…` and `…a1a0…`.
+  2. `pi -c -p "…"` (continue the last session) → **the same id as run B** (`…a1a0…`, n=1), and it re-sent run
+     B's first user message ("second prompt, run B") — pi replays the whole session history on `-c`,
+     consistent with the proxy's whole-history replay model (§47).
+  3. a fresh `pi -p "…"` (a new session) → **a new id** (`…a2d0…`, n=1), distinct from 1 and 2.
+  4. `/compact`: a TUI command, **not reachable through `pi -p`**; piping `/compact` to an interactive
+     `pi` session over stdin produced 0 requests before the 20 s kill (the TUI doesn't read piped stdin
+     lines this way). So whether a compaction keeps the id is **unresolved non-interactively**; it is
+     informational only (today a shrinking history under the same id forks anyway — see the handler test
+     "starts a fresh conversation when the history shrinks under the same id").
+
+**Conclusion / what shipped.** Phase 1 reads these headers for identity ahead of the body, first non-empty
+of `x-session-affinity`, `session_id`, `session-id`, `x-session-id`, `x-conversation-id` (plus
+`x-client-request-id` only when it echoes one of those), then body `prompt_cache_key`, then `user`
+(`packages/proxy-lib/src/client-identity.ts`, kill switch `M365_CLIENT_SESSION_HEADERS=0`). pi's own three
+headers all resolve to `header:x-session-affinity`. With the headers on, two pi sessions that open with the
+same prompt now land on two M365 conversations; a `-c` continuation stays on its own. The pi configs this
+repo writes all set `sendSessionAffinityHeaders: true`. openclaw's `openai-completions` provider has no
+per-session header forwarding, so openclaw sessions still key on opener + tools (+ body id) — noted, not
+shipped.
