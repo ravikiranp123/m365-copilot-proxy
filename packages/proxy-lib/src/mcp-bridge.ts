@@ -159,9 +159,21 @@ function toWorkspaceToolNames(names: string[]): string[] {
   return [...new Set(names.filter(Boolean).map((name) => (name.startsWith("workspace_") ? name : `workspace_${name}`)))];
 }
 
-function formatAllowlistFromNames(toolNames: string[]): string {
+function formatAllowlistFromNames(toolNames: string[], directHint = false): string {
   const names = toWorkspaceToolNames(toolNames);
   if (!names.length) return "";
+  // On continuation turns (directHint, F71.25) Microsoft rejects the api_tool_*
+  // wrappers and answers them internally with no content, so the discovery-first
+  // guidance below wastes the turn. Replace it with a direct-call directive that
+  // carries the same enumerated names, so the "call these directly" instruction
+  // and the tool list travel as one block.
+  if (directHint) {
+    return (
+      `You can call these tools directly by name in this conversation: ${names.join(", ")}, ` +
+      "even if a tool is not in your visible function list. " +
+      "If a tool-search or tool-call wrapper fails or reports that a tool is directly callable, call that tool directly by its exposed name instead of retrying the wrapper."
+    );
+  }
   return (
     `Use tool discovery, then call only these tools in this conversation: ${names.join(", ")}. ` +
     "Discovery may return other workspace_ tools that belong to other sessions; never call them. " +
@@ -174,9 +186,9 @@ function formatAllowlistFromNames(toolNames: string[]): string {
  * Build the per-conversation native-MCP tool allowlist instruction so the model
  * ignores stale or cross-session `workspace_*` tools from shared MCP discovery.
  */
-export function formatNativeMcpToolAllowlist(tools?: OpenAiToolLike[]): string {
+export function formatNativeMcpToolAllowlist(tools?: OpenAiToolLike[], directHint = false): string {
   if (!tools?.length) return "";
-  return formatAllowlistFromNames(tools.map((t) => t.function.name));
+  return formatAllowlistFromNames(tools.map((t) => t.function.name), directHint);
 }
 
 /**
@@ -213,6 +225,7 @@ export function formatNativeMcpPrompt(
   sentMessageCount = 0,
   tools?: OpenAiToolLike[],
   reinjectAllowlist = false,
+  directToolHint = false,
 ): string {
   const slice = isFirstTurn
     ? messages
@@ -271,8 +284,11 @@ export function formatNativeMcpPrompt(
       parts.push(`Tool result (${m.tool_call_id ?? "tool"}): ${content}`);
     }
   }
-  if (isFirstTurn || reinjectAllowlist || hasForeignToolCall) {
-    const allowlist = formatNativeMcpToolAllowlist(tools);
+  // directToolHint fires only on continuation turns; when it does, always inject the
+  // allowlist block so the direct-call directive and the enumerated names reach the model.
+  const useDirectHint = directToolHint && !isFirstTurn;
+  if (isFirstTurn || reinjectAllowlist || hasForeignToolCall || useDirectHint) {
+    const allowlist = formatNativeMcpToolAllowlist(tools, useDirectHint);
     if (allowlist) parts.splice(lastSystemIndex + 1, 0, allowlist);
   }
   return parts.join("\n\n");
