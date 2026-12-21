@@ -7,12 +7,13 @@ import {
 } from "node:fs";
 import { execSync } from "node:child_process";
 import { dirname, join } from "node:path";
+import { homedir } from "node:os";
 import { envFlag } from "./env-flags.js";
 import { createWamAuth } from "./wam-auth.js";
 import { atomicWritePrivate, CachePersistenceError } from "./storage.js";
 import { clientCertificatesFrom, type ClientCertificate } from "./client-cert.js";
 import { nativeclientRedirectCode, traceLoginPage } from "./login-page.js";
-import { CONFIG_DIR, currentAccount } from "./account-scope.js";
+import { currentAccount } from "./account-scope.js";
 
 const CLIENT_ID = "c0ab8ce9-e9a0-42e7-b064-33d422df41f1";
 const AUTHORITY = "https://login.microsoftonline.com/common";
@@ -43,8 +44,22 @@ import { edgeLoginEnabled, getAuthCodeViaEdge } from "./edge-login.js";
 import { awaitLoginCode, retryLogin } from "./auth-flow.js";
 const log = createLogger("auth");
 
+const CONFIG_DIR = join(homedir(), ".config", "opencode-m365");
+
+function resolveFile(envVar: string, defaultName: string): string {
+  if (process.env[envVar]) return process.env[envVar]!;
+  mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  return join(CONFIG_DIR, defaultName);
+}
+
+const CACHE_FILE = resolveFile("M365_CACHE_FILE", "msal-cache.json");
+const SECRETS_FILE = resolveFile("M365_SECRETS_FILE", "secrets.json");
+
 // Per-account file paths come from the current account scope (account-scope.ts):
 // the default account outside any profile, a profile's dir under M365_PROFILES=1.
+// With profiles off currentAccount() is defaultAccount(), which reads the same
+// M365_CACHE_FILE / M365_SECRETS_FILE / M365_BROWSER_PROFILE env vars as the
+// consts above, so the default account's paths are byte-for-byte unchanged.
 const cacheFile = () => currentAccount().cacheFile;
 const secretsFile = () => currentAccount().secretsFile;
 const wamAuth = createWamAuth({
@@ -152,6 +167,11 @@ const LOGIN_DEBUG_DIR = join(CONFIG_DIR, "login-debug");
 // AND present as a *returning familiar device* — which is exactly what Entra ID's risk
 // engine scores as low-risk. A fresh ephemeral context (the old behaviour) looked like a
 // brand-new unfamiliar device on every single login. Override with M365_BROWSER_PROFILE.
+export const BROWSER_PROFILE_DIR = resolveFile("M365_BROWSER_PROFILE", "browser-profile");
+
+// Per-account login browser profile (the default account's is BROWSER_PROFILE_DIR,
+// a profile's dir under M365_PROFILES=1). Kept beside the exported const so the
+// upstream declaration stays byte-for-byte and only the use site switches.
 export const browserProfileDir = () => currentAccount().browserProfileDir;
 
 // A coherent, non-headless-looking UA that MATCHES the platform we actually run on
