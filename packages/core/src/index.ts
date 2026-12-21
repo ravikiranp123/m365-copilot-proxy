@@ -14,20 +14,8 @@ export * from "./native/index.js";
 
 export { CachePersistenceError } from "./storage.js";
 
-export {
-  CONFIG_DIR,
-  PROFILES_DIR,
-  configDir,
-  profilesDir,
-  currentAccount,
-  defaultAccount,
-  profileAccount,
-  runInAccount,
-  scopeSessionKey,
-  type AccountScope,
-} from "./account-scope.js";
-
-export { recordMetering, readMetering, type MeteringSnapshot } from "./metering-store.js";
+// In-process multi-profile: one barrel line (merge-friendly).
+export * from "./profiles/index.js";
 
 export {
   generateImage,
