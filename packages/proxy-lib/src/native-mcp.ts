@@ -266,10 +266,12 @@ export interface NativeTurnContext {
 /**
  * The native-MCP path's single entry point for the chat handler: when it applies
  * (bridge configured, a tool-bearing Chat request on a native ModelSession), it
- * serves the turn and returns the Response; otherwise it returns `null` and the
- * handler continues on the prompt-emulated path. Everything else lives here.
+ * returns the turn's Response promise; otherwise it returns `null` *synchronously*
+ * — the handler must not suspend on this check for a non-native request, or the
+ * pool bookkeeping of a concurrent same-opener request would see a stale state.
+ * Everything else lives here.
  */
-export async function tryNativeTurn(ctx: NativeTurnContext): Promise<Response | null> {
+export function tryNativeTurn(ctx: NativeTurnContext): Promise<Response> | null {
   const session = ctx.conv.session;
   if (!(ctx.bridge && ctx.chat && ctx.hasTools && session instanceof ModelSession && session.nativeMcp)) {
     return null;
