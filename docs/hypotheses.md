@@ -10160,3 +10160,83 @@ restatement pattern StreamHub has sent since §40 F107.
   the other 11,275 turns. Live verification on `claude-opus-5.5` confirmed unstreamed short replies, a
   streamed 4-line reply where `isLastUpdate` stripped `[idx]:\n    ` while the re-sent delta kept it, and a
   tool-agent (`3PDeclarativeAgent`) `bash` tool call.
+
+---
+
+## 78. Dec 21 2026 — client session identity: pi's session-affinity headers (phase 1, `feat/client-session-identity`)
+
+**Question.** main keys an M365 conversation on `prompt_cache_key ?? user` (body) scoped by opener + tool
+names; no HTTP header is read. pi only sends `prompt_cache_key` for `api.openai.com` or
+`compat.promptCacheKeyMode: "enabled"`, so every pi config this repo writes keyed sessions by opener + tools
+alone — two pi sessions opened with the same prompt shared one M365 conversation. pi *does* send
+session-affinity headers when `compat.sendSessionAffinityHeaders` is true. Which headers, with what values,
+and across which pi lifecycle events does the id change? (So the proxy can read them for identity.)
+
+### F228 — pi sends three equal headers (`x-session-affinity`, `session_id`, `x-client-request-id`) = the session id; a new session gets a new id, `-c` reuses it 🟢 (n per event below; `scripts/pi-identity-capture.mjs`)
+
+Dec 21, pi 1.10.0, `compat.sendSessionAffinityHeaders: true`, against a loopback OpenAI-compatible stub
+(`scripts/pi-identity-capture.mjs`) that answers a fixed completion and records each request's identity
+headers + `prompt_cache_key` + `user` + first user message, in an isolated HOME. No M365, no quota.
+
+- **Headers.** Every request carried **three** headers, all equal to the pi session id (a UUIDv7):
+  `x-session-affinity`, `session_id`, and `x-client-request-id`. It did **not** send `session-id`,
+  `x-session-id`, or `x-conversation-id` (the proxy reads those too, for other clients). `prompt_cache_key`
+  and `user` were **null** on every request — pi keys by header, not body, as the plan predicted.
+- **`x-client-request-id` is the session id here**, not a fresh-per-request value, so the proxy must only
+  trust it when it equals one of the session-affinity headers — which it does, but `x-session-affinity`
+  already wins, so this is moot in practice. (Other OpenAI clients send a new `x-client-request-id` per
+  request; the proxy ignores a lone one.)
+- **Lifecycle (ids observed):**
+  1. `pi -p "A"` then `pi -p "B"` (two separate runs) → **two different ids** (n=1 each):
+     `…a0fe…` and `…a1a0…`.
+  2. `pi -c -p "…"` (continue the last session) → **the same id as run B** (`…a1a0…`, n=1), and it re-sent run
+     B's first user message ("second prompt, run B") — pi replays the whole session history on `-c`,
+     consistent with the proxy's whole-history replay model (§47).
+  3. a fresh `pi -p "…"` (a new session) → **a new id** (`…a2d0…`, n=1), distinct from 1 and 2.
+  4. `/compact`: a TUI command, **not reachable through `pi -p`**; piping `/compact` to an interactive
+     `pi` session over stdin produced 0 requests before the 20 s kill (the TUI doesn't read piped stdin
+     lines this way). So whether a compaction keeps the id is **unresolved non-interactively**; it is
+     informational only (today a shrinking history under the same id forks anyway — see the handler test
+     "starts a fresh conversation when the history shrinks under the same id").
+
+**Conclusion / what shipped.** Phase 1 reads these headers for identity ahead of the body, first non-empty
+of `x-session-affinity`, `session_id`, `session-id`, `x-session-id`, `x-conversation-id` (plus
+`x-client-request-id` only when it echoes one of those), then body `prompt_cache_key`, then `user`
+(`packages/proxy-lib/src/client-identity.ts`, kill switch `M365_CLIENT_SESSION_HEADERS=0`). pi's own three
+headers all resolve to `header:x-session-affinity`. With the headers on, two pi sessions that open with the
+same prompt now land on two M365 conversations; a `-c` continuation stays on its own. The pi configs this
+repo writes all set `sendSessionAffinityHeaders: true`. openclaw's `openai-completions` provider has no
+per-session header forwarding, so openclaw sessions still key on opener + tools (+ body id) — noted, not
+shipped.
+
+### F228 live checks — entitled account (`claude-opus-4.8`, Dec 21 2026, proxy on :4241, isolated HOME)
+
+The first live run used a Starter account where `claude-opus-4.8` returns `GptNotAvailable` by entitlement,
+so only the Starter-servable `m365-copilot` could be exercised. Re-run on an entitled account (`ato`) with
+`claude-opus-4.8` for all three checks, one thread at a time:
+
+- **Check 1 — `scripts/pi-smoke-test.sh … claude-opus-4.8` (tool loop): FAIL, and not a phase-1 bug.**
+  A plain non-tool `claude-opus-4.8` turn answers immediately (`Final response: PONG`), but every **tool**
+  request Disengaged: `contentOrigin: "Apology"`, "Hmm…it looks like I can't chat about this." The proxy's
+  own one-shot `relay_batch` retry (F22) Disengaged again, and a third hand-sent tool request ("List the
+  files…") did too — 3/3, both baseline-then-`relay_batch` and the simpler prompt. The tool path attaches
+  the agent (`agent=T_3a2a5dad…gpt.default`); the jailbreak classifier trips on the agent+tool prompt shape
+  (F10, §24 F56), independent of this branch. Session identity resolved correctly on every one of those
+  requests (`session key source: header:x-session-affinity`). Not retried further (AGENTS.md rule 1).
+- **Check 2 — two pi sessions, same opener, two temp dirs → two conversations, each answers from its own: PASS.**
+  Opener "Remember the secret word FALCON. Reply with only: OK." Session 1 → conversation `230a7374b36af0d3`
+  (`header:x-session-affinity`, `Final response: OK.`); session 2, same prompt, a different isolated HOME so a
+  different `x-session-affinity`, → conversation `8edd5473668813d5` (`header:x-session-affinity`,
+  `Final response: OK.`). Session 1's `pi -c` follow-up recalled `FALCON` with no new "New conversation" line —
+  it continued session 1 as a delta, answering from session 1's own thread.
+- **Check 3 — restart the proxy, continue one session → new conversation, whole-history replay: PASS.**
+  Opener "Remember the secret word OSPREY…" → conversation `cceaae25fd4edc7b` at "5 active"
+  (`header:x-session-affinity`, upstream cid `7c0a0656…`, `Final response: OK.`). After a proxy restart (same
+  HOME, the in-memory pool emptied), `pi -c` resolved the **same** key `cceaae25fd4edc7b` now at "0 active",
+  a **new** upstream cid `8aa1c8df…`, `isFirst=true` (whole history sent to a fresh M365 conversation), and
+  answered `OSPREY` — impossible from an empty pool without the opener being replayed.
+
+So on an entitled account phase 1's conversation identity (two sessions → two conversations, `-c` continues
+its own, restart replays the whole history) is confirmed live on `claude-opus-4.8`. The only FAIL (the smoke
+test's tool loop) is M365's Disengaged/Apology filter on the opus agent+tool prompt, orthogonal to the header
+identity this phase adds.

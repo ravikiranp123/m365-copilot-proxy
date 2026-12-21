@@ -109,6 +109,13 @@ export function generateOpenClawConfig(proxyPort: number = 4141): OpenClawConfig
     models: {
       mode: "merge",
       providers: {
+        // No session-affinity header here: OpenClaw's openai-completions provider
+        // has no per-session header forwarding (its `compat` covers reasoning /
+        // codeMode / image capabilities, and config `headers` are static, so they
+        // can't carry a per-session id). `x-openclaw-session-key` is the Gateway's
+        // own inbound routing, not a header forwarded upstream. The proxy still
+        // keys OpenClaw sessions by opener + tools (+ body prompt_cache_key / user
+        // if sent). See client-identity.ts and docs/hypotheses.md.
         m365: {
           baseUrl: `http://localhost:${proxyPort}/v1`,
           apiKey: "not-needed",

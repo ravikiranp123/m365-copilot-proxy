@@ -89,6 +89,7 @@ import {
   stripGatewayToolTipsFromMessages,
 } from "./harness.js";
 import type { z } from "zod/v4";
+import { createHash } from "node:crypto";
 
 const log = createLogger("handler");
 
@@ -393,7 +394,7 @@ export class SessionPool {
    * that rewrites old replies still continues; with several, guessing would put
    * one session's turn into another's thread.
    */
-  resolve(messages: ParsedMessage[], tools?: ChatBody["tools"], sessionKey?: string, backend: Backend = "chat"): ConversationState {
+  resolve(messages: ParsedMessage[], tools?: ChatBody["tools"], sessionKey?: string, backend: Backend = "chat", sessionKeySource: string = sessionKey ? "body" : "none"): ConversationState {
     this.evictStale();
 
     const fingerprint = this.fingerprint(messages, tools, sessionKey, backend);
@@ -422,6 +423,7 @@ export class SessionPool {
     const current = this.conversations.get(fingerprint) ?? [];
     if (current.length) log.info(`Conversation ${fingerprint}: not a continuation of the ${current.length} on this first message, starting a fresh M365 conversation`);
     else log.info(`New conversation ${fingerprint}, ${this.size} active`);
+    log.debug(`Conversation ${fingerprint} session key source: ${sessionKeySource}`);
     const runtime = backend !== "chat";
     const state: ConversationState = {
       session: runtime ? new AetherSession({ mode: backend }) : new ModelSession(this.sessionOptions),
@@ -464,7 +466,11 @@ export class SessionPool {
     const toolNames = [...new Set((tools ?? []).map(t => t.function.name))].sort().join(",");
     const key = `${toolNames}\n${text}`;
     const scoped = sessionKey ? `${sessionKey}\u0000${key}` : key;
-    return simpleHash(backend === "chat" ? scoped : `${backend}\u0001${scoped}`);
+    const payload = backend === "chat" ? scoped : `${backend}\u0001${scoped}`;
+    // With a session key, collisions across sessions must be negligible, so use a
+    // sha256 prefix; without one, keep the cheap 32-bit hash (its space is fine for
+    // opener + tools alone, and the id stays stable for anything that logged it).
+    return sessionKey ? sha256Prefix(payload) : simpleHash(payload);
   }
 
   private evictStale() {
@@ -535,6 +541,13 @@ function simpleHash(str: string): string {
     hash = ((hash << 5) - hash + str.charCodeAt(i)) | 0;
   }
   return String(hash);
+}
+
+/** A hex sha256 prefix, used for the conversation key when the client sends a
+ *  session key: across many sessions the 32-bit simpleHash collides, which would
+ *  put one session's turn into another's thread; 64 bits of sha256 do not. */
+function sha256Prefix(str: string): string {
+  return createHash("sha256").update(str).digest("hex").slice(0, 16);
 }
 
 /** M365 counts this turn's message as its conversation's first
@@ -1137,6 +1150,11 @@ export async function handleChatCompletion(
   opts: {
     signal?: AbortSignal;
     userAgent?: string | null;
+    /** The client's session key, computed from the request headers + body by the caller
+     *  (client-identity.ts). When set it wins over the body's prompt_cache_key / user. */
+    sessionKey?: string;
+    /** Where that key came from, for the debug log on conversation creation. */
+    sessionKeySource?: string;
     /** How a stream that fails after its 200 ends: an error chunk, or assistant text for a client
      *  behind a gateway that can't read one. Default: M365_STREAM_ERROR_MODE, then the user-agent.
      *  The native /v1/responses and /v1/messages endpoints read the chunk themselves. */
@@ -1164,7 +1182,9 @@ export async function handleChatCompletion(
   // Chat's throttle, priority-access budgets, tool agent and Bing plugin don't apply to the agent runtime.
   const chat = route.backend === "chat";
   const noteOutcome = (throttled: boolean, cid: string) => { if (chat) noteRequestOutcome(throttled, cid); };
-  const conv = pool.resolve(body.messages, body.tools, body.prompt_cache_key ?? body.user, route.backend);
+  const sessionKey = opts.sessionKey ?? body.prompt_cache_key ?? body.user ?? undefined;
+  const sessionKeySource = opts.sessionKeySource ?? (body.prompt_cache_key ? "body:prompt_cache_key" : body.user ? "body:user" : "none");
+  const conv = pool.resolve(body.messages, body.tools, sessionKey, route.backend, sessionKeySource);
   const { session } = conv;
   // The harness saved a long command to a script (longCommandAsScript); run it.
   const last = body.messages[body.messages.length - 1];
@@ -2424,6 +2444,11 @@ export async function handleChatCompletion(
   const callsText = (calls: { function: { name: string; arguments: string } }[]) =>
     calls.map((c) => `${c.function.name} ${c.function.arguments}`).join("\n");
 
+  // The upstream M365 conversation id, surfaced so a client (and phase 2's MCP
+  // bridge) can correlate a turn with its thread. Read at render time so a replay
+  // that rotated the conversation reports the one that answered.
+  const convIdHeader = (): Record<string, string> => ({ "X-M365-Conversation-ID": session.conversationId });
+
   if (!body.stream) {
     const p = await produceTurn();
     if (p.kind === "error") return p.resp;
@@ -2433,13 +2458,13 @@ export async function handleChatCompletion(
         id: completionId, object: "chat.completion", created, model: responseModel(),
         choices: [{ index: 0, message: { role: "assistant", content: p.narration ?? null, ...thought, tool_calls: p.toolCalls }, finish_reason: "tool_calls" }],
         usage: usage(callsText(p.toolCalls)),
-      });
+      }, convIdHeader());
     }
     return jsonResponse(200, {
       id: completionId, object: "chat.completion", created, model: responseModel(),
       choices: [{ index: 0, message: { role: "assistant", content: p.text, ...thought }, finish_reason: outputFinishReason(p.measured ?? p.text, chat) }],
       usage: usage(p.text),
-    });
+    }, convIdHeader());
   }
 
   // Streaming: send HTTP 200 + a role chunk + keepalive comments from t=0, then run
@@ -2551,7 +2576,7 @@ export async function handleChatCompletion(
         try { controller.enqueue(enc.encode("data: [DONE]\n\n")); controller.close(); } catch {}
       }
     },
-  }));
+  }), convIdHeader());
 }
 
 /**
@@ -2672,9 +2697,9 @@ function priorityAccessResponse(exhaustion: PriorityAccessExhaustion, model: str
   );
 }
 
-function sseResponse(stream: ReadableStream): Response {
+function sseResponse(stream: ReadableStream, headers: Record<string, string> = {}): Response {
   return new Response(stream, {
-    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
+    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", ...headers },
   });
 }
 

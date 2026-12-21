@@ -1,4 +1,4 @@
-import { MessagesRequest, RequestBodyError, anthropicError, handleMessages, readRequestJson } from "@m365-copilot/proxy-lib";
+import { MessagesRequest, RequestBodyError, anthropicError, clientSessionIdentity, handleMessages, readRequestJson } from "@m365-copilot/proxy-lib";
 import { clientAbortSignal } from "../../../client-abort";
 import { pool } from "../../../server-pool";
 
@@ -14,5 +14,7 @@ export default defineEventHandler(async (event) => {
     if (status > 400) res.headers.set("Connection", "close");
     return res;
   }
-  return handleMessages(body, pool, { signal: clientAbortSignal(event.node), userAgent: req.headers["user-agent"] });
+  // The Messages body has no prompt_cache_key; a header is the only id here (metadata.user_id is read inside).
+  const id = clientSessionIdentity(req.headers);
+  return handleMessages(body, pool, { signal: clientAbortSignal(event.node), userAgent: req.headers["user-agent"], sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined });
 });

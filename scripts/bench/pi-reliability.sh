@@ -59,7 +59,7 @@ for i in $(seq 1 "$N"); do
   PIHOME="$D/.pihome"; mkdir -p "$PIHOME/.pi/agent"
   # pi only accepts a --model its provider lists, so list the one under test.
   cat > "$PIHOME/.pi/agent/models.json" <<EOF
-{"providers":{"m365":{"api":"openai-completions","apiKey":"not-needed","baseUrl":"$BASE","compat":{"supportsDeveloperRole":false,"supportsReasoningEffort":false,"supportsUsageInStreaming":false},"models":[{"id":"$MODEL","name":"M365 $MODEL"}]}}}
+{"providers":{"m365":{"api":"openai-completions","apiKey":"not-needed","baseUrl":"$BASE","compat":{"supportsDeveloperRole":false,"supportsReasoningEffort":false,"supportsUsageInStreaming":false,"sendSessionAffinityHeaders":true},"models":[{"id":"$MODEL","name":"M365 $MODEL"}]}}}
 EOF
   cat > "$PIHOME/.pi/agent/settings.json" <<EOF
 {"defaultModel":"$MODEL","defaultProvider":"m365","enableInstallTelemetry":false}

@@ -335,7 +335,7 @@ export async function* responsesEvents(chatRes: Response, opts: { model: string;
 }
 
 /** Handle POST /v1/responses: streamed as SSE, or one response object. */
-export async function handleResponses(req: ResponsesRequest, pool: SessionPool, opts: { signal?: AbortSignal; userAgent?: string | null } = {}): Promise<Response> {
+export async function handleResponses(req: ResponsesRequest, pool: SessionPool, opts: { signal?: AbortSignal; userAgent?: string | null; sessionKey?: string; sessionKeySource?: string } = {}): Promise<Response> {
   if (req.previous_response_id) {
     return jsonError(400, "previous_response_id isn't supported: send the whole conversation as input (store: false).", "invalid_request_error");
   }
@@ -348,7 +348,7 @@ export async function handleResponses(req: ResponsesRequest, pool: SessionPool, 
   if (converted.chat.messages.length === 0) return jsonError(400, "input is empty", "invalid_request_error");
   // Errors come back as the handler's error chunk, which responsesEvents turns into response.failed:
   // the text a gateway's client needs instead would read as a completed turn here.
-  const chatRes = await handleChatCompletion(converted.chat, pool, { signal: opts.signal, userAgent: opts.userAgent ?? null, streamErrors: "chunk" });
+  const chatRes = await handleChatCompletion(converted.chat, pool, { signal: opts.signal, userAgent: opts.userAgent ?? null, streamErrors: "chunk", sessionKey: opts.sessionKey, sessionKeySource: opts.sessionKeySource });
   // A request refused before any stream (bad model, throttled, …) keeps its status.
   if (!chatRes.ok) return chatRes;
   const events = responsesEvents(chatRes, { model: req.model ?? converted.chat.model, refs: converted.refs, inputTokens: estimateTokens(req.input) + estimateTokens(req.instructions ?? "") });

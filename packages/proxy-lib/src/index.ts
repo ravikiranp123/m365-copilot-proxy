@@ -6,6 +6,7 @@ import { checkAccess, corsHeaders, corsPolicy } from "./access.js";
 import { RequestBodyError, readRequestText } from "./request-body.js";
 import { ResponsesRequest, codexCatalog, handleResponses, isCodexClient } from "./responses.js";
 import { MessagesRequest, anthropicError, countTokens, handleMessages } from "./messages.js";
+import { clientSessionIdentity, type IdentityBody } from "./client-identity.js";
 
 export { SessionPool, handleChatCompletion } from "./handler.js";
 export { RequestBodyError, readRequestJson } from "./request-body.js";
@@ -13,6 +14,7 @@ export { ImageGenerationRequest, handleImageGeneration, orientationForSize } fro
 export { ChatCompletionRequest, ChatMessage, ToolCall, ToolDefinition } from "./schemas.js";
 export { CODEX_BRIEF, ResponsesRequest, codexCatalog, handleResponses, isCodexClient, responsesToChat } from "./responses.js";
 export { MessagesRequest, anthropicError, countTokens, handleMessages, messagesToChat } from "./messages.js";
+export { clientSessionIdentity, clientSessionKey, SESSION_HEADER_ORDER, SESSION_KEY_MAX_LENGTH, type ClientSessionIdentity, type HeadersLike, type IdentityBody } from "./client-identity.js";
 export {
   isAgentHarnessUserAgent,
   streamErrorsAsText,
@@ -196,7 +198,8 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
           json(err instanceof RequestBodyError ? err.status : 400, { error: { message: err.message, type: "invalid_request_error" } }),
         );
       }
-      return withCors(await handleResponses(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent") }));
+      const id = clientSessionIdentity(req.headers, body as IdentityBody);
+      return withCors(await handleResponses(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.source }));
     }
 
     if (method === "POST" && (pathname === "/v1/messages" || pathname === "/v1/messages/count_tokens")) {
@@ -207,7 +210,9 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
         return withCors(anthropicError(err instanceof RequestBodyError ? err.status : 400, err.message));
       }
       if (pathname === "/v1/messages/count_tokens") return withCors(json(200, { input_tokens: countTokens(body) }));
-      return withCors(await handleMessages(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent") }));
+      // The Messages body carries no prompt_cache_key; a header is the only id here (metadata.user_id is read inside).
+      const id = clientSessionIdentity(req.headers);
+      return withCors(await handleMessages(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined }));
     }
 
     if (method === "POST" && pathname === "/v1/chat/completions") {
@@ -220,9 +225,12 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
         );
       }
       // req.signal aborts when the client disconnects → cancels the M365 turn.
+      const id = clientSessionIdentity(req.headers, body as IdentityBody);
       return withCors(await handleChatCompletion(body, pool, {
         signal: req.signal,
         userAgent: req.headers.get("user-agent"),
+        sessionKey: id.key,
+        sessionKeySource: id.source,
       }));
     }
 

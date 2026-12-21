@@ -123,9 +123,13 @@ function fromLog(entries) {
 
 async function request(model, shape) {
   const t0 = Date.now();
+  // pi sends session-affinity headers when compat.sendSessionAffinityHeaders is set; mirror that
+  // here with a fresh id per request so each probe document opens its own conversation.
+  const headers = { "content-type": "application/json" };
+  if (PI.compat?.sendSessionAffinityHeaders) headers["x-session-affinity"] = `reask-${model}-${shape}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const res = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers,
     body: JSON.stringify({
       model,
       stream: true,
