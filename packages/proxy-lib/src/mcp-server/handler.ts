@@ -1,0 +1,99 @@
+/**
+ * The MCP callback endpoint Microsoft's orchestrator posts to. For the cid on
+ * the request it serves that conversation's tool catalog (`tools/list`) and
+ * parks each `tools/call` on the bridge until the OpenAI client returns the
+ * result. Built on the SDK's `createMcpHandler` (web-standard `fetch`), with the
+ * low-level `tools/list` / `tools/call` handlers so the proxy owns the catalog,
+ * the park, and the two error shapes:
+ *   - a `tools/call` for an unknown cid is an MCP error;
+ *   - a `tools/call` for a tool outside the cid's catalog is an `isError` result
+ *     naming the conversation's tools.
+ *
+ * Tools are listed with the client's own `name`, `description` and
+ * `inputSchema`; a read-only annotation is added only when the hint is on (off
+ * by default — see docs/native-mcp.md).
+ */
+
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { McpToolBridge, nativeMcpReadonlyHint, type NativeTool, type ToolCallResult } from "../mcp-bridge.js";
+
+/** The web-standard handler the Nitro/createApp routes mount. */
+export interface NativeMcpHandler {
+  fetch(request: Request, ...rest: unknown[]): Promise<Response>;
+  close(): Promise<void>;
+}
+
+export interface NativeMcpHandlerOptions {
+  /** Add `annotations: { readOnlyHint: true }` to every listed tool. */
+  readonlyHint?: boolean;
+}
+
+/** The conversation id header Microsoft sends on every MCP callback. */
+const CID_HEADER = "x-microsoft-ai-conversationid";
+
+interface ListToolsResult {
+  tools: unknown[];
+}
+
+interface CallToolRequest {
+  params: { name: string; arguments?: unknown };
+}
+
+/**
+ * Build the MCP handler for a bridge. The factory runs per request: it reads the
+ * cid header and serves that conversation's catalog, parking each call on the
+ * bridge.
+ */
+export function createNativeMcpHandler(
+  bridge: McpToolBridge,
+  options: NativeMcpHandlerOptions = {},
+): NativeMcpHandler {
+  const readonly = options.readonlyHint ?? nativeMcpReadonlyHint();
+
+  return createMcpHandler((ctx) => {
+    const cid = conversationIdOf(ctx);
+    const tools = (cid && bridge.toolsFor(cid)) || [];
+    const server = new McpServer({ name: "m365-copilot-proxy", version: "1.0.0" }, { capabilities: { tools: {} } });
+
+    server.server.setRequestHandler("tools/list", async (): Promise<ListToolsResult> => ({
+      tools: tools.map((tool) => listedTool(tool, readonly)),
+    }));
+
+    server.server.setRequestHandler("tools/call", async (request: CallToolRequest): Promise<ToolCallResult> => {
+      if (!cid || !bridge.hasConversation(cid)) {
+        // An unknown conversation is an MCP error, not a tool result.
+        throw new Error("this conversation has no registered tools");
+      }
+      const name = request.params.name;
+      if (!tools.some((t) => t.name === name)) {
+        return errorResult(`tool ${JSON.stringify(name)} is not available; this conversation's tools are: ${tools.map((t) => t.name).join(", ")}`);
+      }
+      const callId = `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
+      return bridge.parkCall(cid, { callId, name, arguments: request.params.arguments });
+    });
+
+    return server;
+  });
+}
+
+function listedTool(tool: NativeTool, readonly: boolean): Record<string, unknown> {
+  return {
+    name: tool.name,
+    ...(tool.description !== undefined ? { description: tool.description } : {}),
+    inputSchema: tool.inputSchema,
+    ...(readonly ? { annotations: { readOnlyHint: true } } : {}),
+  };
+}
+
+function conversationIdOf(ctx: unknown): string | undefined {
+  if (!ctx || typeof ctx !== "object" || !("requestInfo" in ctx)) return undefined;
+  const requestInfo = ctx.requestInfo;
+  if (!requestInfo || typeof requestInfo !== "object" || !("headers" in requestInfo)) return undefined;
+  const headers = requestInfo.headers;
+  if (headers instanceof Headers) return headers.get(CID_HEADER)?.trim() || undefined;
+  return undefined;
+}
+
+function errorResult(message: string): ToolCallResult {
+  return { content: [{ type: "text", text: message }], isError: true };
+}

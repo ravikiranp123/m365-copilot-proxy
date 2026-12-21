@@ -23,6 +23,18 @@ export {
   stripGatewayToolTipsFromMessages,
 } from "./harness.js";
 export { checkAccess, classifyMcpPath, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy, type McpPathKind } from "./access.js";
+export {
+  McpToolBridge,
+  nativeMcpKeepaliveMs,
+  nativeMcpReadonlyHint,
+  nativeMcpTimeoutMs,
+  type BridgeEvent,
+  type McpToolBridgeOptions,
+  type NativeTool,
+  type ParkedToolCall,
+  type ToolCallResult,
+} from "./mcp-bridge.js";
+export { createNativeMcpHandler, type NativeMcpHandler, type NativeMcpHandlerOptions } from "./mcp-server/handler.js";
 
 // Re-export tool utilities from core
 export {

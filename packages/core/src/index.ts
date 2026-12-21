@@ -220,6 +220,7 @@ export {
   optionalEnvFlag,
   parseEnvFlag,
   setEnvFlagWarningSink,
+  warnOnStderr,
   type EnvLike,
 } from "./env-flags.js";
 export {
