@@ -10208,3 +10208,35 @@ same prompt now land on two M365 conversations; a `-c` continuation stays on its
 repo writes all set `sendSessionAffinityHeaders: true`. openclaw's `openai-completions` provider has no
 per-session header forwarding, so openclaw sessions still key on opener + tools (+ body id) — noted, not
 shipped.
+
+### F228 live checks — entitled account (`claude-opus-4.8`, Dec 21 2026, proxy on :4241, isolated HOME)
+
+The first live run used a Starter account where `claude-opus-4.8` returns `GptNotAvailable` by entitlement,
+so only the Starter-servable `m365-copilot` could be exercised. Re-run on an entitled account (`ato`) with
+`claude-opus-4.8` for all three checks, one thread at a time:
+
+- **Check 1 — `scripts/pi-smoke-test.sh … claude-opus-4.8` (tool loop): FAIL, and not a phase-1 bug.**
+  A plain non-tool `claude-opus-4.8` turn answers immediately (`Final response: PONG`), but every **tool**
+  request Disengaged: `contentOrigin: "Apology"`, "Hmm…it looks like I can't chat about this." The proxy's
+  own one-shot `relay_batch` retry (F22) Disengaged again, and a third hand-sent tool request ("List the
+  files…") did too — 3/3, both baseline-then-`relay_batch` and the simpler prompt. The tool path attaches
+  the agent (`agent=T_3a2a5dad…gpt.default`); the jailbreak classifier trips on the agent+tool prompt shape
+  (F10, §24 F56), independent of this branch. Session identity resolved correctly on every one of those
+  requests (`session key source: header:x-session-affinity`). Not retried further (AGENTS.md rule 1).
+- **Check 2 — two pi sessions, same opener, two temp dirs → two conversations, each answers from its own: PASS.**
+  Opener "Remember the secret word FALCON. Reply with only: OK." Session 1 → conversation `230a7374b36af0d3`
+  (`header:x-session-affinity`, `Final response: OK.`); session 2, same prompt, a different isolated HOME so a
+  different `x-session-affinity`, → conversation `8edd5473668813d5` (`header:x-session-affinity`,
+  `Final response: OK.`). Session 1's `pi -c` follow-up recalled `FALCON` with no new "New conversation" line —
+  it continued session 1 as a delta, answering from session 1's own thread.
+- **Check 3 — restart the proxy, continue one session → new conversation, whole-history replay: PASS.**
+  Opener "Remember the secret word OSPREY…" → conversation `cceaae25fd4edc7b` at "5 active"
+  (`header:x-session-affinity`, upstream cid `7c0a0656…`, `Final response: OK.`). After a proxy restart (same
+  HOME, the in-memory pool emptied), `pi -c` resolved the **same** key `cceaae25fd4edc7b` now at "0 active",
+  a **new** upstream cid `8aa1c8df…`, `isFirst=true` (whole history sent to a fresh M365 conversation), and
+  answered `OSPREY` — impossible from an empty pool without the opener being replayed.
+
+So on an entitled account phase 1's conversation identity (two sessions → two conversations, `-c` continues
+its own, restart replays the whole history) is confirmed live on `claude-opus-4.8`. The only FAIL (the smoke
+test's tool loop) is M365's Disengaged/Apology filter on the opus agent+tool prompt, orthogonal to the header
+identity this phase adds.
