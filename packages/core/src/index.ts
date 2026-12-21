@@ -21,6 +21,7 @@ export {
   defaultAccount,
   profileAccount,
   runInAccount,
+  scopeSessionKey,
   type AccountScope,
 } from "./account-scope.js";
 

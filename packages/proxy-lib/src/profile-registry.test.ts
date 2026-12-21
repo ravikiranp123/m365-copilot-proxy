@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { currentAccount } from "@m365-copilot/core";
+import {
+  currentAccount,
+  DAILY_TURN_LIMIT_KEY,
+  notePriorityAccessExhausted,
+  profileAccount,
+  resetPriorityAccessState,
+  runInAccount,
+  type PriorityAccessExhaustion,
+} from "@m365-copilot/core";
 import {
   ProfileRegistry,
   loadProfilesConfig,
@@ -80,6 +88,46 @@ describe("ProfileRegistry routing", () => {
     writeConfig({ default: "ato", profiles: { ato: { enabled: true, nativeMcpAgentId: "T_x.copilotHarnessAgent" } } });
     const reg = new ProfileRegistry({ profilesFile: profilesPath });
     expect(reg.resolve("conv-7", "m").scope.nativeMcpAgentId).toBe("T_x.copilotHarnessAgent");
+  });
+});
+
+describe("move on exhausted budget", () => {
+  const wall = (): PriorityAccessExhaustion => ({ window: "day", resetsAt: new Date("2099-01-01T00:00:00Z"), message: "out", scope: "account" });
+  const exhaust = (name: string) =>
+    runInAccount(profileAccount(name), () => notePriorityAccessExhausted(DAILY_TURN_LIMIT_KEY, wall()));
+
+  afterEach(() => resetPriorityAccessState());
+
+  it("moves off a walled profile to one with budget and re-pins", () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    exhaust("ato");
+    const routed = reg.resolveWithBudget("conv-m", "claude-opus-4.8");
+    expect(routed.name).toBe("beta");
+    expect(routed.model).toBe("claude-opus-4.8");
+    expect(reg.pinnedProfile("conv-m")).toBe("beta");
+  });
+
+  it("keeps the intended profile while it has budget", () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    exhaust("beta");
+    expect(reg.resolveWithBudget("conv-m2", "m").name).toBe("ato");
+  });
+
+  it("stays put (handler 429s) when no profile has budget", () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    exhaust("ato");
+    exhaust("beta");
+    expect(reg.resolveWithBudget("conv-m3", "m").name).toBe("ato");
+  });
+
+  it("never moves an explicit <profile>/ prefix", () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    exhaust("beta");
+    expect(reg.resolveWithBudget("conv-m4", "beta/m").name).toBe("beta");
   });
 });
 

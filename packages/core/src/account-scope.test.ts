@@ -77,4 +77,21 @@ describe("account-scope", () => {
     expect(na).toBe("a");
     expect(nb).toBe("b");
   });
+
+  it("scopeSessionKey is a no-op on the default account and for an absent key", async () => {
+    const { scopeSessionKey, runInAccount, profileAccount } = await import("./account-scope.js");
+    expect(scopeSessionKey("k")).toBe("k"); // outside any scope = default
+    expect(scopeSessionKey(undefined)).toBeUndefined();
+    const def = runInAccount(profileAccount("default"), () => scopeSessionKey("k"));
+    expect(def).toBe("k");
+  });
+
+  it("scopeSessionKey namespaces a key per profile so a move yields a fresh one", async () => {
+    const { scopeSessionKey, runInAccount, profileAccount } = await import("./account-scope.js");
+    const a = runInAccount(profileAccount("a"), () => scopeSessionKey("k"));
+    const b = runInAccount(profileAccount("b"), () => scopeSessionKey("k"));
+    expect(a).not.toBe(b);
+    expect(a).toContain("k");
+    expect(b).toContain("k");
+  });
 });

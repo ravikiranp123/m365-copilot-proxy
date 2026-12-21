@@ -18,7 +18,10 @@ import { existsSync, readFileSync, writeFileSync, renameSync, statSync, mkdirSyn
 import { dirname, join } from "node:path";
 import {
   CONFIG_DIR,
+  DAILY_TURN_LIMIT_KEY,
+  activePriorityAccessExhaustion,
   envFlag,
+  meteredBudgetOf,
   profileAccount,
   runInAccount,
   type AccountScope,
@@ -187,6 +190,33 @@ export class ProfileRegistry {
     return { name, model, scope: this.scopeFor(name) };
   }
 
+  /** Whether `name`'s priority-access budget for `model` is used up right now
+   *  (the account daily limit, the model's metered budget, or a remembered
+   *  model-id wall), checked inside that profile's own scope. */
+  exhaustedFor(name: string, model: string): boolean {
+    return runInAccount(this.scopeFor(name), () => {
+      if (activePriorityAccessExhaustion(DAILY_TURN_LIMIT_KEY)) return true;
+      return activePriorityAccessExhaustion(meteredBudgetOf(model) ?? model) !== null;
+    });
+  }
+
+  /**
+   * Like `resolve`, but moves off a profile whose budget for `model` is used up.
+   * The intended profile (pin/default) is kept when it still has budget; when it
+   * is walled and another enabled profile has budget, the conversation moves there
+   * and is re-pinned. With no alternative it stays, so the handler 429s as today.
+   * An explicit `<profile>/` prefix is never moved.
+   */
+  resolveWithBudget(conversationKey: string | undefined, model: string): RoutedProfile {
+    if (model.indexOf("/") > 0) return this.resolve(conversationKey, model);
+    const intended = this.resolve(conversationKey, model);
+    if (!this.exhaustedFor(intended.name, intended.model)) return intended;
+    const withBudget = this.enabledProfiles().find((n) => !this.exhaustedFor(n, intended.model));
+    if (!withBudget || withBudget === intended.name) return intended;
+    if (conversationKey) this.pin(conversationKey, withBudget);
+    return { name: withBudget, model: intended.model, scope: this.scopeFor(withBudget) };
+  }
+
   /** Pin `conversationKey` to `name` and persist (used on assignment and on move). */
   pin(conversationKey: string, name: string): void {
     if (this.conversations.get(conversationKey) === name) return;
@@ -257,7 +287,7 @@ export function withProfile<T>(
   fn: () => T,
 ): T {
   if (!registry) return fn();
-  const routed = registry.resolve(conversationKey, body.model);
+  const routed = registry.resolveWithBudget(conversationKey, body.model);
   if (routed.model !== body.model) body.model = routed.model;
   return runInAccount(routed.scope, fn);
 }

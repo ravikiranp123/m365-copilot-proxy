@@ -6,6 +6,7 @@ import {
   type CopilotStream,
   type Backend,
   resolveModelRoute,
+  scopeSessionKey,
   createLogger,
   trunc,
   envFlag,
@@ -1196,7 +1197,7 @@ export async function handleChatCompletion(
   // Chat's throttle, priority-access budgets, tool agent and Bing plugin don't apply to the agent runtime.
   const chat = route.backend === "chat";
   const noteOutcome = (throttled: boolean, cid: string) => { if (chat) noteRequestOutcome(throttled, cid); };
-  const sessionKey = opts.sessionKey ?? body.prompt_cache_key ?? body.user ?? undefined;
+  const sessionKey = scopeSessionKey(opts.sessionKey ?? body.prompt_cache_key ?? body.user ?? undefined);
   const sessionKeySource = opts.sessionKeySource ?? (body.prompt_cache_key ? "body:prompt_cache_key" : body.user ? "body:user" : "none");
   const conv = pool.resolve(body.messages, body.tools, sessionKey, route.backend, sessionKeySource);
   const { session } = conv;

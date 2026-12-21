@@ -118,3 +118,16 @@ export function currentAccount(): AccountScope {
 export function runInAccount<T>(scope: AccountScope, fn: () => T): T {
   return storage.run(scope, fn);
 }
+
+/**
+ * Scope a pool session key by the current profile so two profiles never share a
+ * pooled conversation, and a profile move yields a fresh one (full-history
+ * replay). A no-op on the default account (profiles off, or the default profile)
+ * and for an absent key, so today's single-account keying is byte-for-byte
+ * unchanged.
+ */
+export function scopeSessionKey(key: string | undefined): string | undefined {
+  const { name } = currentAccount();
+  if (key === undefined || name === "default") return key;
+  return `${name}\u0000${key}`;
+}
