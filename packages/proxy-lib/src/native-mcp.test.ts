@@ -375,4 +375,41 @@ describe("handleNativeMcpCompletion", () => {
     expect(run2).toHaveBeenCalledTimes(1);
     await readSse(res2);
   });
+
+  // Restart / lost-turn replay: after a proxy restart the pool is empty, so the
+  // ConversationState is brand new (no nativeTurn, sentMessageCount 0, no native
+  // turns yet). A request whose trailing message is a tool result for a call this
+  // process never parked must start a FRESH conversation, replay the WHOLE history
+  // (firstTurn path), and not error.
+  it("replays the full history on a fresh conversation when a tool result has no parked call (proxy restart)", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const run = vi.fn(async (_text: string) => fakeStream(["answer after replay"]));
+    // A freshly-resolved conversation from an empty pool: nothing held, nothing sent.
+    const state: NativeConvState = {
+      session: { conversationId: "cid-restart", turnCount: 0, nativeTurnCount: 0, runNative: run },
+      sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
+    };
+    const messages = [
+      { role: "user" as const, content: "open sentinel.txt and read it" },
+      { role: "assistant" as const, content: "", tool_calls: [{ id: "call_lost", function: { name: "read", arguments: "{}" } }] },
+      { role: "tool" as const, tool_call_id: "call_lost", content: "file contents" },
+    ];
+    const res = await handleNativeMcpCompletion(
+      { messages, tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }] },
+      state,
+      { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" },
+    );
+    const chunks = await readSse(res);
+    // It ran a fresh turn (no held turn existed to resolve), streaming the answer.
+    expect(run).toHaveBeenCalledTimes(1);
+    const prompt = run.mock.calls[0][0] as string;
+    // The WHOLE history is replayed (firstTurn), including the opener and the tool result.
+    expect(prompt).toContain("open sentinel.txt");
+    expect(prompt).toContain("file contents");
+    const content = chunks.map((c) => (c.choices as any)?.[0]?.delta?.content).filter(Boolean).join("");
+    expect(content).toContain("answer after replay");
+    // No error: the stream finished on stop, not an upstream error.
+    expect((chunks[chunks.length - 1].choices as any)[0].finish_reason).toBe("stop");
+    expect(state.nativeTurn).toBeNull();
+  });
 });
