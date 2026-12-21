@@ -14,9 +14,18 @@ describe("model input capabilities", () => {
     vi.stubEnv("M365_BACKENDS", "chat,cowork,code");
     vi.stubEnv("M365_DEFAULT_BACKEND", "chat");
     const { data } = await buildModelsPayload();
-    for (const id of ["gpt-6.2-astra", "claude-sonnet-5.5", "gpt-6.2-astra(chat)_272k_credit"]) {
+    for (const id of ["gpt-6.2-astra", "claude-sonnet-5.5"]) {
       expect(data.find((m) => m.id === id)?.input_modalities).toEqual(["text", "image"]);
     }
+  });
+
+  it("doesn't list (chat) IDs that duplicate the bare Chat IDs", async () => {
+    vi.stubEnv("M365_BACKENDS", "chat,cowork,code");
+    vi.stubEnv("M365_DEFAULT_BACKEND", "chat");
+    const ids = (await buildModelsPayload()).data.map((m) => m.id);
+    expect(ids.filter((id) => id.includes("(chat)"))).toEqual([]);
+    expect(ids).toContain("gpt-6.2-sol");
+    expect(ids).toContain("gpt-6.2-astra(cowork)_885k_credit");
   });
 
   it("keeps Cowork and Code models text-only without changing their windows", async () => {

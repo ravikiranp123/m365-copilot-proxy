@@ -54,7 +54,9 @@ const MAX_OUTPUT_TOKENS = Number(process.env.M365_MAX_OUTPUT_TOKENS) || 1_000_00
 /** Build the OpenAI-compatible `GET /v1/models` payload: every Chat model ID, as
  *  before, then one ID per model on each enabled backend (M365_BACKENDS), named
  *  `<model>(<backend>)[_<window>][_credit]` (core backends.ts). A suffixed ID
- *  advertises the window it names, when measured. Cowork and Code list what the
+ *  advertises the window it names, when measured. When the bare IDs already
+ *  route to Chat (the default backend), the `(chat)` IDs duplicate them and
+ *  aren't listed; they still route when sent. Cowork and Code list what the
  *  agent runtime's catalog has now (kept 10 min; the built-in table when it
  *  can't be read). */
 export async function buildModelsPayload() {
@@ -83,7 +85,7 @@ export async function buildModelsPayload() {
     object: "list",
     data: [
       ...getAvailableModels().map((id) => entry(id, CONTEXT_WINDOW_TOKENS, resolveModelRoute(id, bareBackend).backend)),
-      ...listModelEntries(backends, catalog).map((m) =>
+      ...listModelEntries(backends, catalog).filter((m) => !(m.backend === "chat" && bareBackend === "chat")).map((m) =>
         entry(formatModelId(m), m.window ?? CONTEXT_WINDOW_TOKENS, m.backend, {
           x_m365_backend: m.backend,
           x_m365_model: m.base,
