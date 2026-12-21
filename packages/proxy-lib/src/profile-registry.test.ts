@@ -135,6 +135,17 @@ describe("move on exhausted budget", () => {
     expect(reg.resolveWithBudget("conv-m3", "m").name).toBe("ato");
   });
 
+  it("does not move a conversation whose native call is parked on the pinned profile", () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    exhaust("ato");
+    // A parked native call holds the conversation on ato even though beta has budget.
+    expect(reg.resolveWithBudget("conv-park", "claude-opus-4.8", () => true).name).toBe("ato");
+    expect(reg.pinnedProfile("conv-park")).toBe("ato");
+    // Control: with nothing parked the same setup moves to beta.
+    expect(reg.resolveWithBudget("conv-park2", "claude-opus-4.8", () => false).name).toBe("beta");
+  });
+
   it("never moves an explicit <profile>/ prefix", () => {
     writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
     const reg = new ProfileRegistry({ profilesFile: profilesPath });

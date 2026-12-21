@@ -127,6 +127,12 @@ export class McpToolBridge {
     return this.cids.has(cid);
   }
 
+  /** Whether `callId` is a tool call parked (held) in any conversation right now. */
+  isCallParked(callId: string): boolean {
+    for (const s of this.cids.values()) if (s.pending.has(callId)) return true;
+    return false;
+  }
+
   /** Begin a turn: clear any pending calls and queued events from before it. */
   startTurn(cid: string): void {
     const s = this.state(cid);

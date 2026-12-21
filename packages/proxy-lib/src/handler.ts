@@ -366,6 +366,15 @@ export class SessionPool {
     this.mcpBridge = agentId ? new McpToolBridge() : null;
   }
 
+  /** Whether any of `callIds` names a native tool call still parked (a held M365
+   *  turn awaiting its result). The profile budget move uses this to refuse to
+   *  move a conversation whose native call is parked. */
+  isNativeCallParked(callIds: string[]): boolean {
+    const bridge = this.mcpBridge;
+    if (!bridge) return false;
+    return callIds.some((id) => bridge.isCallParked(id));
+  }
+
   /** The longest turn M365 has been seen not to keep for `model` (§46 F125).
    *  Turns are then cut under it (turnLimit, replay.ts), and a conversation that
    *  opened with a turn this long is replayed (in parts) instead of continued: a

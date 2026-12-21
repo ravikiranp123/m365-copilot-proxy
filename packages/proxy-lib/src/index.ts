@@ -158,6 +158,27 @@ export interface FetchApp {
  * openclaw-plugin. The standalone server is the Nitro app in `@m365-copilot/proxy`,
  * whose routes reuse the same `handleChatCompletion` / `buildModelsPayload` helpers.
  */
+/** The tool-call ids a request returns results for (chat `role:tool`, Anthropic
+ *  `tool_result` blocks, Responses `function_call_output`). Used to spot a native
+ *  continuation so the profile budget move never strands a parked call. */
+function returnedToolCallIds(body: unknown): string[] {
+  const ids: string[] = [];
+  const b = body as { messages?: unknown[]; input?: unknown[] };
+  for (const m of Array.isArray(b?.messages) ? b.messages : []) {
+    const msg = m as { role?: string; tool_call_id?: unknown; content?: unknown[] };
+    if (msg?.role === "tool" && typeof msg.tool_call_id === "string") ids.push(msg.tool_call_id);
+    for (const c of Array.isArray(msg?.content) ? msg.content : []) {
+      const block = c as { type?: string; tool_use_id?: unknown };
+      if (block?.type === "tool_result" && typeof block.tool_use_id === "string") ids.push(block.tool_use_id);
+    }
+  }
+  for (const it of Array.isArray(b?.input) ? b.input : []) {
+    const item = it as { type?: string; call_id?: unknown };
+    if (item?.type === "function_call_output" && typeof item.call_id === "string") ids.push(item.call_id);
+  }
+  return ids;
+}
+
 export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
   const pool = new SessionPool(sessionOptions);
   const mcpHandler = pool.mcpBridge ? createNativeMcpHandler(pool.mcpBridge) : null;
@@ -218,7 +239,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
         );
       }
       const id = clientSessionIdentity(req.headers, body as IdentityBody);
-      return withCors(await withProfile(profiles, id.key, body, () => handleResponses(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.source })));
+      return withCors(await withProfile(profiles, id.key, body, () => handleResponses(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.source }), () => pool.isNativeCallParked(returnedToolCallIds(body))));
     }
 
     if (method === "POST" && (pathname === "/v1/messages" || pathname === "/v1/messages/count_tokens")) {
@@ -231,7 +252,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
       if (pathname === "/v1/messages/count_tokens") return withCors(json(200, { input_tokens: countTokens(body) }));
       // The Messages body carries no prompt_cache_key; a header is the only id here (metadata.user_id is read inside).
       const id = clientSessionIdentity(req.headers);
-      return withCors(await withProfile(profiles, id.key, body, () => handleMessages(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined })));
+      return withCors(await withProfile(profiles, id.key, body, () => handleMessages(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined }), () => pool.isNativeCallParked(returnedToolCallIds(body))));
     }
 
     if (method === "POST" && pathname === "/v1/chat/completions") {
@@ -250,7 +271,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
         userAgent: req.headers.get("user-agent"),
         sessionKey: id.key,
         sessionKeySource: id.source,
-      })));
+      }), () => pool.isNativeCallParked(returnedToolCallIds(body))));
     }
 
     if (method === "POST" && pathname === "/v1/images/generations") {

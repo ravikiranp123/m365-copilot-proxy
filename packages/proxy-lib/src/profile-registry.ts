@@ -211,10 +211,18 @@ export class ProfileRegistry {
    * and is re-pinned. With no alternative it stays, so the handler 429s as today.
    * An explicit `<profile>/` prefix is never moved.
    */
-  resolveWithBudget(conversationKey: string | undefined, model: string): RoutedProfile {
+  resolveWithBudget(
+    conversationKey: string | undefined,
+    model: string,
+    isNativeCallParked?: () => boolean,
+  ): RoutedProfile {
     if (model.indexOf("/") > 0) return this.resolve(conversationKey, model);
     const intended = this.resolve(conversationKey, model);
     if (!this.exhaustedFor(intended.name, intended.model)) return intended;
+    // Never move a conversation whose native tool call is parked: its held M365
+    // turn lives on the pinned profile, so a move would strand the parked call
+    // until it times out. Stay put (the handler then 429s / serves a fallback).
+    if (isNativeCallParked?.()) return intended;
     const withBudget = this.enabledProfiles().find((n) => !this.exhaustedFor(n, intended.model));
     if (!withBudget || withBudget === intended.name) return intended;
     if (conversationKey) this.pin(conversationKey, withBudget);
@@ -289,9 +297,10 @@ export function withProfile<T>(
   conversationKey: string | undefined,
   body: { model: string },
   fn: () => T,
+  isNativeCallParked?: () => boolean,
 ): T {
   if (!registry) return fn();
-  const routed = registry.resolveWithBudget(conversationKey, body.model);
+  const routed = registry.resolveWithBudget(conversationKey, body.model, isNativeCallParked);
   if (routed.model !== body.model) body.model = routed.model;
   return runInAccount(routed.scope, fn);
 }
