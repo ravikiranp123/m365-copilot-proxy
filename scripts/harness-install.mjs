@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+// Install flow for the Copilot Harness declarative agent.
+//
+//   pnpm harness:install <dev|prod> --origin <https url> --env-file <path> [--name <display name>]
+//
+// It builds the ZIP (scripts/da-app/build-copilot-harness.mjs), prints the
+// admin-center upload steps, then prompts for the full agent id Microsoft's
+// registry assigns (T_<guid>.copilotHarnessAgent, read from the agent's detail
+// page in Copilot), validates its shape, and writes M365_NATIVE_MCP_AGENT_ID to
+// the env file named by --env-file.
+//
+// Out of scope for now (decided live, plan step 9.2): the priming turn and 7b
+// tool-permissions browser automation. Until measured, tool permissions are
+// granted by hand in Settings → Data controls (see docs/native-mcp.md).
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+import { createInterface } from "node:readline";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = join(HERE, "..");
+
+/** The registry agent id shape: T_<guid>.copilotHarnessAgent. */
+const AGENT_ID_RE = /^T_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.copilotHarnessAgent$/i;
+
+export function isValidAgentId(value) {
+  return AGENT_ID_RE.test(String(value ?? "").trim());
+}
+
+/** The admin-center upload steps, as a list of lines. */
+export function uploadSteps(zipRel) {
+  return [
+    "Upload the package in the Microsoft 365 admin center:",
+    "  1. Microsoft 365 admin center → Settings → Integrated apps → (or Copilot → Agents)",
+    "  2. Agents → All agents → Registry → Add agent → Choose file",
+    `  3. Choose file: ${zipRel}`,
+    "  4. Publish, then Deploy to \"Just me\"",
+    "  5. Open the deployed agent in Copilot and copy its full id (T_<guid>.copilotHarnessAgent)",
+  ];
+}
+
+/** Write (or replace) M365_NATIVE_MCP_AGENT_ID in an env file, keeping the rest. */
+export function writeAgentIdToEnvFile(file, agentId) {
+  const line = `M365_NATIVE_MCP_AGENT_ID=${agentId}`;
+  const existing = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const lines = existing.split("\n");
+  let replaced = false;
+  const next = lines.map((l) => {
+    if (/^\s*M365_NATIVE_MCP_AGENT_ID=/.test(l)) {
+      replaced = true;
+      return line;
+    }
+    return l;
+  });
+  if (!replaced) {
+    if (next.length && next[next.length - 1] === "") next.splice(next.length - 1, 0, line);
+    else next.push(line);
+  }
+  let text = next.join("\n");
+  if (!text.endsWith("\n")) text += "\n";
+  writeFileSync(file, text);
+}
+
+function parseArgs(argv) {
+  const args = { env: argv[0], origin: undefined, envFile: undefined, name: undefined, appId: undefined, newAppId: false };
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--origin") args.origin = argv[++i];
+    else if (a === "--env-file") args.envFile = argv[++i];
+    else if (a === "--name") args.name = argv[++i];
+    else if (a === "--app-id") args.appId = argv[++i];
+    else if (a === "--new-app-id") args.newAppId = true;
+    else { console.error(`unknown argument: ${a}`); process.exit(2); }
+  }
+  return args;
+}
+
+function prompt(question) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((resolve) => rl.question(question, (answer) => { rl.close(); resolve(answer); }));
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.env !== "dev" && args.env !== "prod") { console.error("[install] the first argument must be dev or prod"); process.exit(1); }
+  if (!args.origin) { console.error("[install] pass --origin <https url>"); process.exit(1); }
+  if (!args.envFile) { console.error("[install] pass --env-file <path> for M365_NATIVE_MCP_AGENT_ID"); process.exit(1); }
+
+  // Build the ZIP.
+  const buildArgs = ["scripts/da-app/build-copilot-harness.mjs", args.env, "--origin", args.origin];
+  if (args.name) buildArgs.push("--name", args.name);
+  if (args.appId) buildArgs.push("--app-id", args.appId);
+  if (args.newAppId) buildArgs.push("--new-app-id");
+  execFileSync("node", buildArgs, { cwd: REPO, stdio: "inherit" });
+
+  const zipRel = `scripts/da-app/out/copilot-harness-${args.env}.zip`;
+  console.log("");
+  for (const line of uploadSteps(zipRel)) console.log(line);
+  console.log("");
+
+  let agentId = "";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    agentId = (await prompt("Paste the full agent id (T_<guid>.copilotHarnessAgent): ")).trim();
+    if (isValidAgentId(agentId)) break;
+    console.error("[install] that does not look like T_<guid>.copilotHarnessAgent; try again.");
+    agentId = "";
+  }
+  if (!agentId) { console.error("[install] no valid agent id entered; nothing written."); process.exit(1); }
+
+  writeAgentIdToEnvFile(args.envFile, agentId);
+  console.log(`[install] wrote M365_NATIVE_MCP_AGENT_ID to ${relative(REPO, args.envFile)}`);
+  console.log("[install] grant tool permissions by hand in Settings → Data controls until the live step measures the layout (docs/native-mcp.md).");
+}
+
+// Only run the CLI when invoked directly, not when imported by the test.
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main();
+}
