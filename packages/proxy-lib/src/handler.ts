@@ -83,6 +83,7 @@ import { estimateTokens, reportsUsage } from "./usage.js";
 import { McpToolBridge } from "./mcp-bridge.js";
 import { tryNativeTurn, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
 import { PRIORITY_ACCESS_EXHAUSTED_HEADER } from "./profile-registry.js";
+import { isSideChannelRequest } from "./side-channel.js";
 import {
   cleanHarnessMessages,
   harnessPromptMode,
@@ -417,10 +418,10 @@ export class SessionPool {
    * that rewrites old replies still continues; with several, guessing would put
    * one session's turn into another's thread.
    */
-  resolve(messages: ParsedMessage[], tools?: ChatBody["tools"], sessionKey?: string, backend: Backend = "chat", sessionKeySource: string = sessionKey ? "body" : "none"): ConversationState {
+  resolve(messages: ParsedMessage[], tools?: ChatBody["tools"], sessionKey?: string, backend: Backend = "chat", sessionKeySource: string = sessionKey ? "body" : "none", sideChannel = false): ConversationState {
     this.evictStale();
 
-    const fingerprint = this.fingerprint(messages, tools, sessionKey, backend);
+    const fingerprint = this.fingerprint(messages, tools, sessionKey, backend, sideChannel);
     const bucket = this.conversations.get(fingerprint) ?? [];
     const candidates = bucket.filter((s) => s.activeRequests === 0 && messages.length > s.sentMessageCount);
     const own = candidates.find((s) => s.lastReply !== null && s.lastReply === replyKey(messages[s.sentMessageCount]))
@@ -483,13 +484,18 @@ export class SessionPool {
   // without it they'd share one M365 conversation. Subagents share the parent's
   // session key, so the first message and the tool names still have to be part
   // of the key.
-  private fingerprint(messages: ParsedMessage[], tools?: ChatBody["tools"], sessionKey?: string, backend: Backend = "chat"): string {
+  private fingerprint(messages: ParsedMessage[], tools?: ChatBody["tools"], sessionKey?: string, backend: Backend = "chat", sideChannel = false): string {
     const firstUser = messages.find(m => m.role === "user");
     const text = firstUser ? getMessageContent(firstUser) : "";
     const toolNames = [...new Set((tools ?? []).map(t => t.function.name))].sort().join(",");
     const key = `${toolNames}\n${text}`;
     const scoped = sessionKey ? `${sessionKey}\u0000${key}` : key;
-    const payload = backend === "chat" ? scoped : `${backend}\u0001${scoped}`;
+    // A side-channel request (omp cache-warm / prediction, side-channel.ts) shares
+    // the opener + tools + session key of the main conversation, so without this
+    // it would land in the main conversation's family and advance its state. Key
+    // it into its own throwaway family so the real turns keep continuing cleanly.
+    const scopedChannel = sideChannel ? `\u0002side-channel\u0002${scoped}` : scoped;
+    const payload = backend === "chat" ? scopedChannel : `${backend}\u0001${scopedChannel}`;
     // With a session key, collisions across sessions must be negligible, so use a
     // sha256 prefix; without one, keep the cheap 32-bit hash (its space is fine for
     // opener + tools alone, and the id stays stable for anything that logged it).
@@ -1217,7 +1223,12 @@ export async function handleChatCompletion(
   const noteOutcome = (throttled: boolean, cid: string) => { if (chat) noteRequestOutcome(throttled, cid); };
   const sessionKey = scopeSessionKey(opts.sessionKey ?? body.prompt_cache_key ?? body.user ?? undefined);
   const sessionKeySource = opts.sessionKeySource ?? (body.prompt_cache_key ? "body:prompt_cache_key" : body.user ? "body:user" : "none");
-  const conv = pool.resolve(body.messages, body.tools, sessionKey, route.backend, sessionKeySource);
+  // omp's cache-warm / prediction side-channel turns reuse the session but are not
+  // real history (side-channel.ts); route them into their own conversation family
+  // so they never advance the main conversation's state and break the next turn.
+  const sideChannel = isSideChannelRequest(body.messages);
+  if (sideChannel) log.debug("Side-channel request (cache-warm / prediction): keyed apart from the main conversation");
+  const conv = pool.resolve(body.messages, body.tools, sessionKey, route.backend, sessionKeySource, sideChannel);
   const { session } = conv;
   // The harness saved a long command to a script (longCommandAsScript); run it.
   const last = body.messages[body.messages.length - 1];
