@@ -14,6 +14,19 @@
 import { getScenarioForModel, getTransport, getTurnRouting, type Transport } from "./copilot.js";
 import { nativeSettings } from "./native-models.js";
 
+/**
+ * Whether a native-MCP agent is configured for this account (M365_NATIVE_MCP_AGENT_ID;
+ * the account scope derives its agent id from the same env). When it is, even an
+ * agent-less turn — a tool-less chat, a title or a side-channel turn — must route
+ * by the model's own scenario, not StreamHub's paid `officeweb`: under
+ * M365_TRANSPORT=streamhub getTurnRouting sends an included model (Opus 4.8)
+ * under `officeweb`, which selects Opus 5.5 and meters it (a 429 once its budget
+ * is spent). With no native agent configured, routing is unchanged.
+ */
+function nativeMcpConfigured(env: Record<string, string | undefined> = process.env): boolean {
+  return !!env.M365_NATIVE_MCP_AGENT_ID?.trim();
+}
+
 /** The routing and variants a turn goes out under. */
 export interface NativeTurnRouting {
   nativeMcpAgent: boolean;
@@ -31,7 +44,13 @@ export interface NativeTurnRouting {
  */
 export function nativeTurnRouting(model: string, agentId: string | undefined, nativeMcp: boolean): NativeTurnRouting {
   const nativeMcpAgent = nativeMcp && !!agentId;
-  const base = nativeMcpAgent
+  // Route by the model's own scenario (getScenarioForModel) whenever the agent is
+  // attached this turn OR a native agent is configured for the account — so an
+  // included model (Opus 4.8) is never sent under StreamHub's paid `officeweb`
+  // scenario on an agent-less turn. With no native agent configured, behaviour is
+  // unchanged (getTurnRouting).
+  const byModelScenario = nativeMcpAgent || nativeMcpConfigured();
+  const base = byModelScenario
     ? { transport: getTransport(), ...getScenarioForModel(model) }
     : getTurnRouting(model);
   const extraVariants = nativeMcpAgent ? nativeSettings(model, base.transport).streamHubVariants : [];
