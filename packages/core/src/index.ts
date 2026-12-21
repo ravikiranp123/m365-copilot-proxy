@@ -17,6 +17,8 @@ export { CachePersistenceError } from "./storage.js";
 export {
   CONFIG_DIR,
   PROFILES_DIR,
+  configDir,
+  profilesDir,
   currentAccount,
   defaultAccount,
   profileAccount,
@@ -24,6 +26,8 @@ export {
   scopeSessionKey,
   type AccountScope,
 } from "./account-scope.js";
+
+export { recordMetering, readMetering, type MeteringSnapshot } from "./metering-store.js";
 
 export {
   generateImage,

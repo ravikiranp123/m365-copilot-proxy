@@ -40,6 +40,7 @@ import {
 import { createLogger, trunc, FRAME_DIR } from "./log.js";
 import { recordThrottle, recordTurn } from "./turn-budget.js";
 import { parseMetering, meteredAllowance, METERED_BUDGETS, type MeteredBudget } from "./priority-access.js";
+import { recordMetering } from "./metering-store.js";
 
 const RS = "\x1E";
 const log = createLogger("session");
@@ -1304,6 +1305,7 @@ export class CopilotSession {
       const noteThrottling = (t: any) => {
         throttleInfo = { current: t.numUserMessagesInConversation, max: t.maxNumUserMessagesInConversation };
         metering = parseMetering(t.metering);
+        recordMetering(metering);
         for (const [budget, { label }] of Object.entries(METERED_BUDGETS)) {
           const left = meteredAllowance(metering, budget as MeteredBudget);
           if (left) log.info(`${label} priority access left: ${left.daily ?? "?"} today, ${left.weekly ?? "?"} this week`);

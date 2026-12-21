@@ -17,9 +17,9 @@
 import { existsSync, readFileSync, writeFileSync, renameSync, statSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-  CONFIG_DIR,
   DAILY_TURN_LIMIT_KEY,
   activePriorityAccessExhaustion,
+  configDir,
   envFlag,
   meteredBudgetOf,
   profileAccount,
@@ -50,7 +50,7 @@ export function profilesEnabled(env: EnvLike = process.env): boolean {
 
 /** Path to profiles.json: M365_PROFILES_FILE, else <config>/profiles.json. */
 export function profilesFile(env: EnvLike = process.env): string {
-  return env.M365_PROFILES_FILE || join(CONFIG_DIR, "profiles.json");
+  return env.M365_PROFILES_FILE || join(configDir(), "profiles.json");
 }
 
 function conversationsFile(profilesPath: string): string {

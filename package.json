@@ -10,6 +10,7 @@
     "pi": "bash scripts/pi-local.sh",
     "harness:install": "node scripts/harness-install.mjs",
     "harness:grant": "node scripts/harness-grant.mjs",
+    "profiles": "node scripts/profiles.mjs",
     "test": "pnpm test:unit",
     "test:unit": "pnpm build && npx vitest run",
     "test:live": "pnpm build && M365_LIVE=1 npx vitest run"

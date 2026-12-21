@@ -33,9 +33,19 @@ export interface AccountScope {
   readonly nativeMcpAgentId?: string;
 }
 
-/** The legacy single-account config dir. Kept named `opencode-m365` (AGENTS.md). */
-export const CONFIG_DIR = join(homedir(), ".config", "opencode-m365");
-/** Where named profiles live: `~/.config/opencode-m365/profiles/<name>/`. */
+/** The config dir, resolved live: `M365_CONFIG_DIR` when set (tests, non-standard
+ *  installs), else `~/.config/opencode-m365`. Kept named `opencode-m365` (AGENTS.md). */
+export function configDir(): string {
+  return process.env.M365_CONFIG_DIR || join(homedir(), ".config", "opencode-m365");
+}
+/** The config dir at module load; back-compat for callers that read it as a const
+ *  (auth.ts wam-account / login-debug). Profile paths use the live `configDir()`. */
+export const CONFIG_DIR = configDir();
+/** Where named profiles live: `<configDir>/profiles/<name>/`. */
+export function profilesDir(): string {
+  return join(configDir(), "profiles");
+}
+/** The profiles dir at module load; back-compat const. */
 export const PROFILES_DIR = join(CONFIG_DIR, "profiles");
 
 const madeDirs = new Set<string>();
@@ -59,7 +69,9 @@ let cachedDefaultSig: string | undefined;
 
 /** Today's single-account paths; identical to the pre-profile behaviour. */
 export function defaultAccount(): AccountScope {
+  const dir = configDir();
   const sig = [
+    dir,
     process.env.M365_CACHE_FILE,
     process.env.M365_SECRETS_FILE,
     process.env.M365_BROWSER_PROFILE,
@@ -68,11 +80,11 @@ export function defaultAccount(): AccountScope {
   if (!cachedDefault || cachedDefaultSig !== sig) {
     cachedDefault = {
       name: "default",
-      dir: CONFIG_DIR,
-      cacheFile: envPath("M365_CACHE_FILE", CONFIG_DIR, "msal-cache.json"),
-      secretsFile: envPath("M365_SECRETS_FILE", CONFIG_DIR, "secrets.json"),
-      browserProfileDir: envPath("M365_BROWSER_PROFILE", CONFIG_DIR, "browser-profile"),
-      agentCacheFile: join(CONFIG_DIR, "agent-id.json"),
+      dir,
+      cacheFile: envPath("M365_CACHE_FILE", dir, "msal-cache.json"),
+      secretsFile: envPath("M365_SECRETS_FILE", dir, "secrets.json"),
+      browserProfileDir: envPath("M365_BROWSER_PROFILE", dir, "browser-profile"),
+      agentCacheFile: join(dir, "agent-id.json"),
       nativeMcpAgentId: process.env.M365_NATIVE_MCP_AGENT_ID?.trim() || undefined,
     };
     cachedDefaultSig = sig;
@@ -88,10 +100,10 @@ export function profileAccount(
   opts: { nativeMcpAgentId?: string } = {},
 ): AccountScope {
   const nativeMcpAgentId = opts.nativeMcpAgentId?.trim() || undefined;
-  const key = `${name}\u0000${nativeMcpAgentId ?? ""}`;
+  const dir = join(profilesDir(), name);
+  const key = `${dir}\u0000${nativeMcpAgentId ?? ""}`;
   let scope = profileCache.get(key);
   if (!scope) {
-    const dir = join(PROFILES_DIR, name);
     ensureDir(dir);
     scope = {
       name,
