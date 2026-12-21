@@ -3918,6 +3918,40 @@ describe("a PowerShell command that lost a [Type]: to M365's post-processing (§
     expect(scripted.runs).toBe(1);
   });
 });
+
+describe("omp side-channel requests don't break the next turn's continuation", () => {
+  const opener = { role: "user", content: "run the native tools" };
+  const CACHE_WARM = "<system-reminder>\nEphemeral side-channel turn; reuses current conversation context.\nTool catalog attached only to keep prompt cache warm; tools NOT available this turn.\nDo NOT emit tool calls; reply plain text only.\n</system-reminder>";
+  const PREDICTION = "<composer-prediction>\nPredict the user's next message. Reply with that message only.\n</composer-prediction>";
+  const ask = (pool: InstanceType<typeof SessionPool>, messages: unknown[]) =>
+    handleChatCompletion(ChatCompletionRequest.parse({ model: "claude-sonnet", messages }), pool, { sessionKey: "sid", sessionKeySource: "header:x-session-affinity" });
+
+  it("keeps the main conversation when a cache-warm and a prediction request share the session id", async () => {
+    const pool = new SessionPool();
+    scripted.queue = [{ fullText: "one" }, { fullText: "warm" }, { fullText: "pred" }, { fullText: "two" }];
+    scripted.texts = [];
+    servedBy.length = 0;
+
+    // Turn 1: the real native-shaped turn opens the conversation.
+    await ask(pool, [opener]);
+    // Two omp side-channel turns on the SAME session id: cache-warm, then prediction.
+    // They reuse the opener and would look like continuations, but must not touch
+    // the main conversation's state.
+    await ask(pool, [opener, { role: "assistant", content: "one" }, { role: "user", content: CACHE_WARM }]);
+    await ask(pool, [opener, { role: "assistant", content: "one" }, { role: "user", content: PREDICTION }]);
+    // Turn 2: the real next turn. It must continue turn 1's conversation (same
+    // served session, delta only), not open a fresh one.
+    await ask(pool, [opener, { role: "assistant", content: "one" }, { role: "user", content: "now count the lines" }]);
+    scripted.queue = [];
+
+    expect(servedBy[1]).not.toBe(servedBy[0]); // the cache-warm ran on its own conversation
+    expect(servedBy[2]).not.toBe(servedBy[0]); // the prediction too
+    expect(servedBy[3]).toBe(servedBy[0]); // the real next turn continued turn 1's conversation
+    expect(scripted.texts[3]).toContain("now count the lines");
+    expect(scripted.texts[3]).not.toContain("run the native tools"); // a delta, not a replay
+  });
+});
+
 describe("a conversation M365 has lost (§46)", () => {
   type Msg = { role: string; content: string };
   const ask = (pool: InstanceType<typeof SessionPool>, messages: Msg[], stream = false) =>
