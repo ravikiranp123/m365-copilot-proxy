@@ -72,20 +72,19 @@ export function baseNativeModelId(model: string): string {
   return base.replace(/-substrate$/, "");
 }
 
-/** The tracked shipped-defaults path. Found by walking up from this module (or
- *  the cwd) for `config/native-models.json`, so it resolves from `src` (tests),
- *  the per-package `dist`, and the bundled proxy `.output` alike. */
+/** The tracked shipped-defaults path. Found by walking up from THIS MODULE's dir
+ *  (never the cwd, so the proxy started from any directory holding a stray
+ *  `config/native-models.json` can't load it, F22) for `config/native-models.json`,
+ *  stopping at the filesystem root. Resolves from `src` (tests), the per-package
+ *  `dist`, and the bundled proxy `.output` alike. */
 export function shippedNativeModelsPath(): string {
   const rel = join("config", "native-models.json");
-  const starts = [dirname(fileURLToPath(import.meta.url)), process.cwd()];
-  for (const start of starts) {
-    for (let dir = start; ; ) {
-      const candidate = join(dir, rel);
-      if (existsSync(candidate)) return candidate;
-      const parent = dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
+  for (let dir = dirname(fileURLToPath(import.meta.url)); ; ) {
+    const candidate = join(dir, rel);
+    if (existsSync(candidate)) return candidate;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
   }
   // Not found anywhere: return the module-relative guess so the error names a path.
   return fileURLToPath(new URL("../../../config/native-models.json", import.meta.url));
@@ -130,10 +129,20 @@ export interface LoadNativeModelsOptions {
 }
 
 function mergeOverlay(shipped: z.infer<typeof OverlaySchema> = {}, user: z.infer<typeof OverlaySchema> = {}): Map<string, NativeSettings> {
+  // Key every row by its base model id (lower-cased, suffix-stripped) so a user
+  // row written as "GPT-6-Sol" or "gpt-6-sol-substrate" merges over the shipped
+  // "gpt-6-sol" and is found by the same lookup, instead of being silently
+  // ignored (F21). On a collision the later (user) write wins per field.
+  const rows = new Map<string, z.infer<typeof OverlayRowSchema>>();
+  for (const overlay of [shipped, user]) {
+    for (const [model, row] of Object.entries(overlay)) {
+      const key = baseNativeModelId(model);
+      rows.set(key, { ...rows.get(key), ...row });
+    }
+  }
   const out = new Map<string, NativeSettings>();
-  for (const model of new Set([...Object.keys(shipped), ...Object.keys(user)])) {
-    const row = { ...shipped[model], ...user[model] };
-    out.set(model, {
+  for (const [key, row] of rows) {
+    out.set(key, {
       streamHubVariants: row.streamHubVariants ?? CODE_DEFAULT.streamHubVariants,
       continuationHint: row.continuationHint ?? CODE_DEFAULT.continuationHint,
     });

@@ -2,7 +2,7 @@
 // manifest/plugin/agent shaping, URL + key injection, validDomains, and the
 // refuses-tracked-output guard. No network, no admin center.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,6 +10,7 @@ import {
   buildHarnessManifest,
   buildHarnessPackage,
   buildHarnessPlugin,
+  computeAppId,
   harnessStatePath,
   hostOf,
   resolveAppId,
@@ -21,7 +22,7 @@ beforeEach(() => {
   HOME = mkdtempSync(join(tmpdir(), "harness-home-"));
 });
 afterEach(() => {
-  // temp dirs left for the OS to reap
+  rmSync(HOME, { recursive: true, force: true });
 });
 
 describe("hostOf", () => {
@@ -67,6 +68,28 @@ describe("resolveAppId", () => {
     expect(replaced.appId).not.toBe(first.appId);
     expect(replaced.version).toBe("1.0.0");
   });
+
+  it("rejects a non-GUID --app-id (F18)", () => {
+    expect(() => computeAppId("dev", { home: HOME, seedAppId: "not-a-guid" })).toThrow(/GUID/);
+  });
+
+  it("throws when --app-id differs from the stored id (F18)", () => {
+    const seed = "12345678-1234-1234-1234-1234567890ab";
+    resolveAppId("dev", { home: HOME, seedAppId: seed });
+    const other = "87654321-4321-4321-4321-0987654321ba";
+    expect(() => computeAppId("dev", { home: HOME, seedAppId: other })).toThrow(/differs from the stored id/);
+    // The SAME id is accepted (adopts, bumps).
+    expect(computeAppId("dev", { home: HOME, seedAppId: seed }).version).toBe("1.0.1");
+    // --new-app-id with a given --app-id adopts the new one at 1.0.0.
+    expect(computeAppId("dev", { home: HOME, seedAppId: other, newAppId: true }).appId).toBe(other);
+  });
+
+  it("computeAppId does not write state until persisted (F19)", () => {
+    const { appId } = computeAppId("dev", { home: HOME });
+    // No state file yet.
+    expect(() => statSync(harnessStatePath("dev", HOME))).toThrow();
+    void appId;
+  });
 });
 
 describe("buildHarnessManifest", () => {
@@ -86,6 +109,16 @@ describe("buildHarnessManifest", () => {
   });
   it("uses the display name", () => {
     expect(manifest.name.short).toBe("Copilot Harness Dev");
+  });
+  it("escapes a name with quotes/backslashes so the JSON stays valid (F26)", () => {
+    const m = buildHarnessManifest({
+      appId: "a",
+      version: "1.0.0",
+      origin: "https://h.example",
+      name: 'Weird "Name" \\ end',
+    });
+    // Round-trips through fillTemplate's JSON.parse: the value is intact, not broken.
+    expect(m.name.short).toBe('Weird "Name" \\ end');
   });
 });
 

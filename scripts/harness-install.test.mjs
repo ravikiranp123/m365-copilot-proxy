@@ -1,9 +1,9 @@
 // The offline parts of the harness installer: agent-id validation and writing
-// M365_NATIVE_MCP_AGENT_ID to an env file (the upload and prompt are interactive
-// and live-only). 7b tool-permissions and the priming turn are out of scope for
-// this dispatch.
+// M365_NATIVE_MCP_AGENT_ID to an env file. The upload, the agent-id prompt, and
+// the 7b tool-permission grant (run after the id is written) are interactive /
+// live-only, so they are not covered here.
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isValidAgentId, uploadSteps, writeAgentIdToEnvFile } from "./harness-install.mjs";
@@ -43,6 +43,23 @@ describe("writeAgentIdToEnvFile", () => {
     expect(text).toContain("M365_TRANSPORT=streamhub");
     // Exactly one agent-id line.
     expect(text.match(/M365_NATIVE_MCP_AGENT_ID=/g)).toHaveLength(1);
+  });
+  it("appends on its own line to a file with no trailing newline (F26)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "harness-env-"));
+    const file = join(dir, "dev.env");
+    writeFileSync(file, "M365_PROXY_KEY=abc");
+    writeAgentIdToEnvFile(file, "T_guid.copilotHarnessAgent");
+    const text = readFileSync(file, "utf8");
+    expect(text).toContain("M365_PROXY_KEY=abc\n");
+    expect(text).toContain("M365_NATIVE_MCP_AGENT_ID=T_guid.copilotHarnessAgent\n");
+    // The key line wasn't joined to the new line.
+    expect(text).not.toContain("M365_PROXY_KEY=abcM365_NATIVE_MCP_AGENT_ID");
+  });
+  it("writes the env file 0600 (F26)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "harness-env-"));
+    const file = join(dir, "dev.env");
+    writeAgentIdToEnvFile(file, "T_guid.copilotHarnessAgent");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 });
 

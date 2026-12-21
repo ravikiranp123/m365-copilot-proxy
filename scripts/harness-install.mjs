@@ -11,10 +11,10 @@
 // Not --env-file: Node 24 reads that flag anywhere in argv, even after the script
 // path, and exits with "node: <path>: not found" before this script runs.
 //
-// Out of scope for now (decided live, plan step 9.2): the priming turn and 7b
-// tool-permissions browser automation. Until measured, tool permissions are
-// granted by hand in Settings → Data controls (see docs/native-mcp.md).
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+// After writing the agent id it grants the agent's tools "Always allow" (step 7b,
+// scripts/harness-grant.mjs → core grantToolPermissions); a priming turn is not
+// run. See docs/native-mcp.md.
+import { readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,6 +66,9 @@ export function writeAgentIdToEnvFile(file, agentId) {
   if (!text.endsWith("\n")) text += "\n";
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text, { mode: 0o600 });
+  // writeFileSync's mode only applies on create; chmod so an existing env file
+  // is locked down too (it names the agent).
+  chmodSync(file, 0o600);
 }
 
 function parseArgs(argv) {

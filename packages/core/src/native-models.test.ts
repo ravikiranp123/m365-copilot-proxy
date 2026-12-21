@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { baseNativeModelId, loadNativeModels, nativeSettings, resetNativeModelsCache, shippedNativeModelsPath } from "./native-models.js";
 
+// The temp file is named user.json, NOT native-models.json, so a /user.json/
+// error-message match can tell it apart from the shipped file (F24).
 function tmpFile(content: string): string {
   const dir = mkdtempSync(join(tmpdir(), "native-models-"));
-  const path = join(dir, "native-models.json");
+  const path = join(dir, "user.json");
   writeFileSync(path, content);
   return path;
 }
@@ -77,9 +79,9 @@ describe("nativeSettings — precedence (code default < shipped < user), per tra
 });
 
 describe("loadNativeModels — fail closed", () => {
-  it("throws naming the file on invalid JSON", () => {
+  it("throws naming the user file on invalid JSON", () => {
     const user = tmpFile("{ not json");
-    expect(() => loadNativeModels({ env: {}, overridePath: user })).toThrow(/native-models.json/);
+    expect(() => loadNativeModels({ env: {}, overridePath: user })).toThrow(/user\.json/);
   });
 
   it("throws naming the field on an unknown overlay field", () => {
@@ -98,7 +100,25 @@ describe("loadNativeModels — fail closed", () => {
 });
 
 describe("shippedNativeModelsPath", () => {
-  it("points at the tracked config/native-models.json", () => {
-    expect(shippedNativeModelsPath()).toMatch(/config[/\\]native-models\.json$/);
+  it("resolves to an existing config/native-models.json", () => {
+    const path = shippedNativeModelsPath();
+    expect(path).toMatch(/config[/\\]native-models\.json$/);
+    // Not the fallback guess: the file actually exists (F23).
+    expect(existsSync(path)).toBe(true);
+  });
+});
+
+describe("overlay key normalization (F21)", () => {
+  it("merges a user row written with a route/case variant over the shipped base id", () => {
+    const user = tmpFile(JSON.stringify({ streamhub: { "GPT-6-Sol": { continuationHint: true } } }));
+    const s = nativeSettings("gpt-6-sol", "streamhub", { env: {}, overridePath: user });
+    // continuationHint from the (normalized) user row, FluxV4 variant from shipped.
+    expect(s.continuationHint).toBe(true);
+    expect(s.streamHubVariants).toEqual(["feature.enableFluxV4"]);
+  });
+
+  it("looks up a model with a -substrate suffix via the normalized key", () => {
+    const user = tmpFile(JSON.stringify({ streamhub: { "gpt-6-sol-substrate": { streamHubVariants: ["x"] } } }));
+    expect(nativeSettings("gpt-6-sol", "streamhub", { env: {}, overridePath: user }).streamHubVariants).toEqual(["x"]);
   });
 });

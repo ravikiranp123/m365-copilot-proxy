@@ -12,11 +12,11 @@
 // into the keyed /mcp url — never written to a git-tracked file. The ZIP goes to
 // scripts/da-app/out/copilot-harness-<env>.zip (0600, git-ignored); the build
 // refuses to write an output path that git tracks or does not ignore.
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { buildHarnessPackage, defaultHarnessName, resolveAppId, zipBytes } from "./copilot-harness.mjs";
+import { buildHarnessPackage, computeAppId, defaultHarnessName, persistAppId, zipBytes } from "./copilot-harness.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..");
@@ -60,7 +60,14 @@ function assertOutputIgnored(outPath) {
   } catch {
     // Not tracked: good.
   }
-  const ignored = execFileSync("git", ["check-ignore", rel], { cwd: REPO, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  // git check-ignore exits 1 (throws) when the path is NOT ignored; treat that as
+  // the not-ignored failure with a friendly message, not a raw stack trace.
+  let ignored = "";
+  try {
+    ignored = execFileSync("git", ["check-ignore", rel], { cwd: REPO, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  } catch {
+    ignored = "";
+  }
   if (!ignored) fail(`${rel} is not git-ignored; add it to .gitignore before building`);
 }
 
@@ -70,7 +77,9 @@ function main() {
   if (!args.origin || !/^https:\/\//.test(args.origin)) fail("pass --origin <https url>");
 
   const key = proxyKey();
-  const { appId, version } = resolveAppId(args.env, { seedAppId: args.seedAppId, newAppId: args.newAppId });
+  // Compute the id/version but don't persist yet: a failed build must not consume
+  // a patch version (F19).
+  const { appId, version } = computeAppId(args.env, { seedAppId: args.seedAppId, newAppId: args.newAppId });
   const name = args.name ?? defaultHarnessName(args.env);
 
   const outDir = join(HERE, "out");
@@ -80,6 +89,11 @@ function main() {
 
   const pkg = buildHarnessPackage({ appId, version, origin: args.origin, name, key });
   writeFileSync(outPath, zipBytes(pkg), { mode: 0o600 });
+  // writeFileSync's mode only applies on create; chmod so a rebuilt ZIP (which
+  // carries the proxy key) stays 0600.
+  chmodSync(outPath, 0o600);
+  // The build succeeded: now persist the bumped version.
+  persistAppId(args.env, { appId, version });
 
   const host = new URL(args.origin).hostname;
   console.log(`[harness] built ${relative(REPO, outPath)}`);
