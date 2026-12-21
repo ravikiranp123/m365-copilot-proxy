@@ -1224,7 +1224,12 @@ export async function handleChatCompletion(
   const run = conv.chain && last?.role === "tool" && last.tool_call_id === conv.chain.writeId ? conv.chain.run : null;
   if (conv.chain && !run) conv.pendingNote = null; // its note says the script ran
   conv.chain = null;
-  const hasTools = body.tools && body.tools.length > 0 && body.tool_choice !== "none";
+  // A side-channel request (omp cache-warm / prediction) explicitly declares its
+  // tools unavailable ("reply plain text only"), so serve it as a plain agent-less
+  // chat turn: ignoring its tool catalog keeps it off the native path, so it never
+  // opens a competing native-MCP conversation whose discovery races the real
+  // turn's /mcp callbacks (which starved them and returned "NO CONTENT AVAILABLE").
+  const hasTools = !sideChannel && body.tools && body.tools.length > 0 && body.tool_choice !== "none";
   const requestedModel = route.model;
   const turnOptions = { reasoningEffort: body.reasoning_effort };
 
