@@ -1,6 +1,12 @@
 import WebSocket from "ws";
 import { envFlag } from "./env-flags.js";
-import { nativeSettings } from "./native-models.js";
+import {
+  declaresTriggerTypes,
+  nativeTurnRouting,
+  streamHubGpts,
+  streamHubPlugins,
+  streamHubThreadLevelGptId,
+} from "./native-request.js";
 import type { ImageAnnotation } from "./image-input.js";
 import type { FileAnnotation } from "./file-upload.js";
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -19,9 +25,6 @@ import {
 import {
   decodeJwt,
   getToneForModel,
-  getScenarioForModel,
-  getTransport,
-  getTurnRouting,
   thinkingLevelFor,
   toneUsesWebSearch,
   workIqEnabled,
@@ -648,19 +651,11 @@ export class CopilotSession {
     // See getScenarioForModel / docs §5.
     const tone = getToneForModel(model);
     const thinkingLevel = thinkingLevelFor(tone, opts?.reasoningEffort);
-    // Native MCP (the declarative-agent path): transport comes from M365_TRANSPORT
-    // (getTransport) and scenario/licenseType from the upstream per-model routing
-    // (getScenarioForModel, which honours M365_SCENARIO / M365_LICENSE_TYPE); the
-    // config only adds this transport's streamHubVariants and continuationHint.
-    // Agent-less turns keep getTurnRouting unchanged.
-    const nativeMcpAgent = this.nativeMcp && !!this.agentId;
-    const { transport, scenario, licenseType } = nativeMcpAgent
-      ? { transport: getTransport(), ...getScenarioForModel(model) }
-      : getTurnRouting(model);
+    // Native MCP shapes routing and the StreamHub request (native-request.ts);
+    // agent-less turns are unchanged.
+    const { nativeMcpAgent, transport, scenario, licenseType, extraVariants } = nativeTurnRouting(model, this.agentId, this.nativeMcp);
     const streamHub = transport === "streamhub";
     log.info(`Routing: tone=${tone}${thinkingLevel ? `, thinkingLevel=${thinkingLevel}` : ""}, scenario=${scenario}, licenseType=${licenseType}, transport=${transport}`);
-
-    const extraVariants = nativeMcpAgent ? nativeSettings(model, transport).streamHubVariants : [];
     const params = streamHub
       ? buildStreamHubParams({
           requestId,
@@ -1106,10 +1101,8 @@ export class CopilotSession {
                 ...(wantImages ? ["GenerateGraphicArt"] : []),
                 // Native custom-action vocabulary (H-NATIVE-6): the server only
                 // SENDS these trigger frames if the client says it can handle them.
-                // Native MCP needs them too — without TriggerPlugin/HintInvocation
-                // the server never initiates RemoteMCPServer discovery (no
-                // server/discover → tools/list), so turn 0 makes zero /mcp calls.
-                ...(nativeActions || nativeMcpAgent ? ACTION_ALLOWED_MESSAGE_TYPES : []),
+                // Declare-to-receive (native actions or native MCP): native-request.ts.
+                ...(declaresTriggerTypes(!!nativeActions, nativeMcpAgent) ? ACTION_ALLOWED_MESSAGE_TYPES : []),
               ],
               sliceIds: [] as string[],
               threadLevelGptId: agentId
@@ -1257,24 +1250,17 @@ export class CopilotSession {
           extraExtensionParameters: {},
           allowedMessageTypes: args.allowedMessageTypes,
           sliceIds: [] as string[],
-          // Native MCP attaches the declarative agent so the RemoteMCPServer tools
-          // bind; every other StreamHub turn stays agent-less, exactly as before.
-          threadLevelGptId: agentId ? { id: agentId, source: "MOS3" } : {},
+          // The agent attachment (threadLevelGptId / gpts) and plugins shape come
+          // from native-request.ts; agent-less turns are unchanged.
+          threadLevelGptId: streamHubThreadLevelGptId(agentId),
           conversationId,
           requestId,
           traceId: requestId,
           isStartOfSession: isFirst,
           clientInfo,
           message: { ...message, locale: "en-us", clientInfo },
-          // The native-MCP agent rides in `gpts` the way the web GUI sends a
-          // declarative agent; otherwise the built-in BizChat entry the web
-          // client's Work IQ switch adds (§64 F182).
-          ...(agentId
-            ? { gpts: [{ id: agentId, source: "MOS3", version: "1.0.0", clientOverrides: { capabilities: [] } }] }
-            : workIqEnabled() ? { gpts: [{ id: "bizchat-as-gpt-scenario", source: "BuiltInAgents" }] } : {}),
-          // Native MCP omits `plugins` entirely (the web GUI does, and a `[]` can
-          // suppress the RemoteMCPServer trigger); agent-less turns keep today's `[]`.
-          ...(nativeMcpAgent ? {} : { plugins: args.plugins ?? [] }),
+          ...streamHubGpts(agentId, workIqEnabled()),
+          ...streamHubPlugins(nativeMcpAgent, args.plugins),
           tone,
           ...(thinkingLevel ? { thinkingLevel } : {}),
           disconnectBehavior: "continue",
