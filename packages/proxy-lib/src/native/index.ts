@@ -7,6 +7,7 @@
 export { classifyMcpPath, checkMcpAccessForPath, type McpPathKind } from "../mcp-access.js";
 export {
   McpToolBridge,
+  nativeMcpKeepaliveMs,
   nativeMcpReadonlyHint,
   nativeMcpTimeoutMs,
   type BridgeEvent,

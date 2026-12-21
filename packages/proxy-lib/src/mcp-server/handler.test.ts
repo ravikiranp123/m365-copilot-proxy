@@ -9,7 +9,7 @@ const CID = "cid-123";
 function connect(
   bridge: McpToolBridge,
   headers: Record<string, string> = { "x-microsoft-ai-conversationid": CID },
-  options: { readonlyHint?: boolean; onEvent?: (m: string) => void } = {},
+  options: { readonlyHint?: boolean; onEvent?: (m: string) => void; keepAliveMs?: number } = {},
 ) {
   const handler = createNativeMcpHandler(bridge, options);
   const transport = new StreamableHTTPClientTransport(new URL("http://proxy.local/mcp"), {
@@ -108,5 +108,37 @@ describe("native MCP handler", () => {
     await client.connect(transport);
     await expect(client.callTool({ name: "read", arguments: {} })).rejects.toThrow();
     await client.close();
+  });
+
+  it("keeps a parked call alive with SSE keepalive comments until the result arrives", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    bridge.registerTools(CID, [{ name: "read", description: "r", inputSchema: { type: "object", properties: {} } }]);
+    bridge.startTurn(CID);
+    const handler = createNativeMcpHandler(bridge, { keepAliveMs: 20 });
+
+    // Microsoft's raw tools/call POST (not the SDK client): read the SSE stream.
+    const res = await handler.fetch(new Request("http://proxy.local/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "accept": "application/json, text/event-stream",
+        "x-microsoft-ai-conversationid": CID,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read", arguments: {} } }),
+    }));
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let seen = "";
+    // Read until a keepalive comment frame (a line starting with ':') appears.
+    while (!/^:/m.test(seen)) seen += decoder.decode((await reader.read()).value, { stream: true });
+
+    // The client now returns the tool result; it must follow on the same stream.
+    const parked = await bridge.awaitNextEvent(CID);
+    expect(parked.type).toBe("call");
+    if (parked.type === "call") bridge.resolveToolResult(CID, parked.call.callId, [{ type: "text", text: "late result" }]);
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) seen += decoder.decode(chunk.value, { stream: true });
+    expect(seen).toContain("late result");
   });
 });

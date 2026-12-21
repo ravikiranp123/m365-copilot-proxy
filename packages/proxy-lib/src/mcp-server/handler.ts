@@ -16,7 +16,7 @@
 
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createLogger } from "@m365-copilot/core";
-import { McpToolBridge, nativeMcpReadonlyHint, type NativeTool, type ToolCallResult } from "../mcp-bridge.js";
+import { McpToolBridge, nativeMcpKeepaliveMs, nativeMcpReadonlyHint, type NativeTool, type ToolCallResult } from "../mcp-bridge.js";
 
 const log = createLogger("mcp");
 
@@ -32,6 +32,9 @@ export interface NativeMcpHandlerOptions {
   /** Sink for the MCP callback sequence (tools/list, tools/call); defaults to
    *  the debug log, so a live run shows whether M365 called /mcp at all. */
   onEvent?: (message: string) => void;
+  /** SSE comment-frame keepalive interval (ms) while a tools/call is parked;
+   *  default M365_NATIVE_MCP_KEEPALIVE_MS (15 s), `0` disables. */
+  keepAliveMs?: number;
 }
 
 /** The conversation id header Microsoft sends on every MCP callback. */
@@ -62,6 +65,7 @@ export function createNativeMcpHandler(
 ): NativeMcpHandler {
   const readonly = options.readonlyHint ?? nativeMcpReadonlyHint();
   const onEvent = options.onEvent ?? ((m: string) => log.info(m));
+  const keepAliveMs = options.keepAliveMs ?? nativeMcpKeepaliveMs();
 
   return createMcpHandler((ctx) => {
     const cid = conversationIdOf(ctx);
@@ -93,7 +97,10 @@ export function createNativeMcpHandler(
     });
 
     return server;
-  });
+    // SSE response mode so a parked tools/call streams keepalive comment frames
+    // (keepAliveMs, default 15 s) until the client returns the result; otherwise a
+    // long-held call would idle out on Microsoft's side with no bytes on the wire.
+  }, { responseMode: "sse", keepAliveMs });
 }
 
 function listedTool(tool: NativeTool, readonly: boolean): Record<string, unknown> {

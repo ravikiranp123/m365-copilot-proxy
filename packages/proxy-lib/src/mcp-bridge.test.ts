@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { McpToolBridge, nativeMcpTimeoutMs, type NativeTool } from "./mcp-bridge.js";
+import { McpToolBridge, nativeMcpKeepaliveMs, nativeMcpTimeoutMs, type NativeTool } from "./mcp-bridge.js";
 
 const tool = (name: string): NativeTool => ({
   name,
@@ -21,6 +21,22 @@ describe("nativeMcpTimeoutMs", () => {
   });
   it("falls back to the default on an unreadable value", () => {
     expect(nativeMcpTimeoutMs({ M365_NATIVE_MCP_TIMEOUT_MS: "nope" })).toBe(3_600_000);
+  });
+});
+
+describe("nativeMcpKeepaliveMs", () => {
+  it("defaults to 15 seconds", () => {
+    expect(nativeMcpKeepaliveMs({})).toBe(15_000);
+  });
+  it("reads a positive override", () => {
+    expect(nativeMcpKeepaliveMs({ M365_NATIVE_MCP_KEEPALIVE_MS: "5000" })).toBe(5_000);
+  });
+  it("allows 0 to disable the keepalive", () => {
+    expect(nativeMcpKeepaliveMs({ M365_NATIVE_MCP_KEEPALIVE_MS: "0" })).toBe(0);
+  });
+  it("falls back to the default on an unreadable or negative value", () => {
+    expect(nativeMcpKeepaliveMs({ M365_NATIVE_MCP_KEEPALIVE_MS: "nope" })).toBe(15_000);
+    expect(nativeMcpKeepaliveMs({ M365_NATIVE_MCP_KEEPALIVE_MS: "-1" })).toBe(15_000);
   });
 });
 
