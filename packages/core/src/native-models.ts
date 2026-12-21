@@ -54,6 +54,24 @@ const FileSchema = z.object({
 });
 type ConfigFile = z.infer<typeof FileSchema>;
 
+/**
+ * The shipped defaults, embedded so they load from any cwd and from the bundled
+ * proxy (whose Nitro bundle stubs `import.meta.url` to `file:///_entry.js`, so a
+ * module-relative file walk can't find `config/native-models.json`). The tracked
+ * `config/native-models.json` is the user-facing copy; a test asserts the two are
+ * identical so they can't drift.
+ */
+export const SHIPPED_NATIVE_MODELS: ConfigFile = {
+  streamhub: {
+    "gpt-6-sol": { streamHubVariants: ["feature.enableFluxV4"] },
+    "gpt-6.1-sol": { streamHubVariants: ["feature.enableFluxV4"] },
+    "gpt-6.2-sol": { streamHubVariants: ["feature.enableFluxV4"] },
+    "claude-opus-4.8": { continuationHint: true },
+    "claude-opus-5.5": { continuationHint: true },
+  },
+  chathub: {},
+};
+
 /** The two transports, loaded: for each, model base id → resolved settings. */
 export interface LoadedNativeModels {
   streamhub: Map<string, NativeSettings>;
@@ -115,8 +133,14 @@ function readJson(path: string): unknown {
 }
 
 function parseFile(path: string): ConfigFile {
-  const parsed = FileSchema.safeParse(readJson(path));
-  if (!parsed.success) throw new Error(`native model config: ${path} is invalid at ${firstIssue(parsed.error)}`);
+  return parseConfig(readJson(path), path);
+}
+
+/** Validate an already-parsed config object (a file's JSON, or the embedded
+ *  shipped defaults), naming `source` in any error. */
+function parseConfig(value: unknown, source: string): ConfigFile {
+  const parsed = FileSchema.safeParse(value);
+  if (!parsed.success) throw new Error(`native model config: ${source} is invalid at ${firstIssue(parsed.error)}`);
   return parsed.data;
 }
 
@@ -157,7 +181,9 @@ function mergeOverlay(shipped: z.infer<typeof OverlaySchema> = {}, user: z.infer
  */
 export function loadNativeModels(options: LoadNativeModelsOptions = {}): LoadedNativeModels {
   const env = options.env ?? process.env;
-  const shipped = parseFile(options.defaultsPath ?? shippedNativeModelsPath());
+  // The shipped defaults are embedded (SHIPPED_NATIVE_MODELS), so they load from
+  // any cwd / the bundled proxy. A test's `defaultsPath` reads a file instead.
+  const shipped = options.defaultsPath !== undefined ? parseFile(options.defaultsPath) : parseConfig(SHIPPED_NATIVE_MODELS, "shipped defaults");
   const overridePath = options.overridePath ?? userOverridePath(env);
   const user: ConfigFile = existsSync(overridePath) ? parseFile(overridePath) : {};
   return {

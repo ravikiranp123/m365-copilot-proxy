@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { baseNativeModelId, loadNativeModels, nativeSettings, resetNativeModelsCache, shippedNativeModelsPath } from "./native-models.js";
+import { SHIPPED_NATIVE_MODELS, baseNativeModelId, loadNativeModels, nativeSettings, resetNativeModelsCache, shippedNativeModelsPath } from "./native-models.js";
 
 // The temp file is named user.json, NOT native-models.json, so a /user.json/
 // error-message match can tell it apart from the shipped file (F24).
@@ -105,6 +105,24 @@ describe("shippedNativeModelsPath", () => {
     expect(path).toMatch(/config[/\\]native-models\.json$/);
     // Not the fallback guess: the file actually exists (F23).
     expect(existsSync(path)).toBe(true);
+  });
+});
+
+describe("embedded shipped defaults (bundle-safe)", () => {
+  it("loads the shipped defaults without reading any file (any cwd / bundled proxy)", () => {
+    // No defaultsPath and no user override: the shipped defaults come from the
+    // embedded constant, so this works even when no config/ file is reachable
+    // (the Nitro bundle stubs import.meta.url to file:///_entry.js).
+    const models = loadNativeModels({ env: {}, overridePath: "/definitely/not/here.json" });
+    expect(models.streamhub.get("claude-opus-4.8")).toEqual({ streamHubVariants: [], continuationHint: true });
+    expect(models.streamhub.get("gpt-6-sol")?.streamHubVariants).toEqual(["feature.enableFluxV4"]);
+  });
+
+  it("the embedded constant matches the tracked config/native-models.json (no drift)", () => {
+    const tracked = JSON.parse(readFileSync(shippedNativeModelsPath(), "utf8"));
+    // The tracked file carries a `$schema` pointer the constant omits; compare the overlays.
+    expect(tracked.streamhub).toEqual(SHIPPED_NATIVE_MODELS.streamhub);
+    expect(tracked.chathub ?? {}).toEqual(SHIPPED_NATIVE_MODELS.chathub ?? {});
   });
 });
 

@@ -26,6 +26,7 @@ export {
 } from "../tool-permissions.js";
 
 export {
+  SHIPPED_NATIVE_MODELS,
   baseNativeModelId,
   loadNativeModels,
   nativeSettings,
