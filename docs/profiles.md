@@ -104,4 +104,4 @@ ports or worker processes.
 |---|---|
 | `M365_PROFILES` | off. `1` turns on the profiles layer |
 | `M365_PROFILES_FILE` | `<config>/profiles.json`. Overrides where the registry reads/writes profiles.json |
-| `M365_CONFIG_DIR` | `~/.config/opencode-m365`. The config dir profiles nest under |
+| `M365_CONFIG_DIR` | `~/.config/opencode-m365`. The base config dir: the single-account files, the default `profiles.json`, and the `profiles/<name>/` tree all live under it (used with profiles off too) |
