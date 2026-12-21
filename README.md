@@ -405,61 +405,10 @@ on Chat, `-m gpt-5.5-think-deeper` costs nothing extra.
 
 ### 5c. Native tool calling (optional)
 
-Off by default. With it, Microsoft's own orchestrator calls your client's tools through a
-declarative agent (the *Copilot Harness*) that you upload to your tenant; the agent calls back
-to the proxy's `/mcp` endpoint. Full reference: [docs/native-mcp.md](docs/native-mcp.md).
-
-You need:
-
-- the proxy already working for chat (steps 1–3);
-- an account that can add agents in the Microsoft 365 admin center;
-- a public **HTTPS** URL that forwards to the proxy's port (a Cloudflare tunnel, ngrok, a
-  reverse proxy). Microsoft calls it from the internet; `localhost` doesn't work.
-
-Steps:
-
-1. Create a proxy key (URL-safe, 32+ characters). It protects the API and is the secret part
-   of the `/mcp` URL baked into the agent package:
-
-   ```sh
-   mkdir -p ~/.config/opencode-m365/harness
-   openssl rand -base64 48 | tr '+/' '-_' | tr -d '=\n' > ~/.config/opencode-m365/harness/proxy.key
-   chmod 600 ~/.config/opencode-m365/harness/proxy.key
-   ```
-
-2. Build the package and record the agent id:
-
-   ```sh
-   M365_PROXY_KEY_FILE=~/.config/opencode-m365/harness/proxy.key \
-   pnpm harness:install dev --origin https://your-tunnel.example.com
-   ```
-
-   This writes `scripts/da-app/out/copilot-harness-dev.zip`, prints the upload steps and waits
-   for the agent id (`--agent-env <path>` changes where it is saved; default
-   `~/.config/opencode-m365/harness/dev.env`).
-3. Upload the ZIP: Microsoft 365 admin center → Agents → All agents → Registry → Add agent →
-   Choose file → Publish and Deploy to "Just me".
-4. Open the agent ("Copilot Harness Dev") in Copilot, copy its full id
-   (`T_<guid>.copilotHarnessAgent`) and paste it at the prompt. It is written to `dev.env`.
-5. Start the proxy with the key and the agent id (the proxy doesn't read `dev.env` itself):
-
-   ```sh
-   set -a; . ~/.config/opencode-m365/harness/dev.env; set +a
-   M365_PROXY_KEY_FILE=~/.config/opencode-m365/harness/proxy.key \
-   M365_TRANSPORT=streamhub PORT=4141 pnpm proxy
-   curl https://your-tunnel.example.com/health   # must answer through the tunnel
-   ```
-
-6. The key now also guards the API: set your client's `apiKey` (pi `models.json`, openclaw) to
-   the key's contents; it is sent as `Authorization: Bearer <key>`.
-7. Send one prompt that uses a tool. The first time, Copilot asks to connect to Workspace Tools:
-   allow it. Then in Copilot → Settings → Data controls → Tool Permissions → your agent, set the
-   group row (or the `* (Workspace Tools)` row) to "Always allow", so calls don't stop at a
-   confirmation card.
-
-Re-running step 2 later rebuilds the same app with a higher version (upload it as an update);
-`--new-app-id` makes a separate app. Use `prod` and another origin for a second, production
-agent.
+Off by default. Microsoft's own orchestrator can call your client's tools through a sideloaded
+declarative agent that calls back to the proxy's `/mcp` endpoint, instead of the prompt-emulated
+fenced contract. Setup, env vars, the per-model config and the live findings are in
+**[docs/native-mcp.md](docs/native-mcp.md)**.
 
 ### 6. Run on NixOS (systemd service)
 
@@ -1170,10 +1119,7 @@ three on unless turned off), and three that other sections describe:
 | `M365_SCENARIO` / `M365_LICENSE_TYPE` | Override the entitlement the WebSocket is opened under (defaults: `OfficeWebIncludedCopilot` / `Starter`, switching to `OfficeWebPaidCopilot` / `Premium` for the entitlement-gated or scenario-split models — `claude-opus`, `gpt-6-think-deeper`, `gpt-6-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `claude-sonnet-5`, `claude-sonnet-5.5`, `claude-auto`, `gpt-6.2` and `gpt-6.3-astra`; `claude-opus-4.8` and `gpt-6.1-sol` stay on the included one). `scenario` is what gates the model list (and picks Sonnet 4.6 vs 5.5 for the `Claude_Sonnet` tone, Sonnet 4.6 vs 5 for `Claude_Sonnet_5`, Opus 4.8 vs 5.5 for `Claude_Opus`, the 2026 models vs downgraded models for `Gpt_62_Chat`, `Gpt_62_Sol_Reasoning` and `Gpt_62_Astra_Reasoning`, and the reasoning model vs non-reasoning model for `Gpt_63_Astra_Reasoning` on credit-billed accounts); `licenseType` is sent with it and unlocks nothing by itself. Forcing the paid scenario on `gpt-6.1-sol` spends its separate GPT-6.1 Sol allowance (40 turns a day, 75 a week), which the proxy doesn't track. |
 | `M365_WORK_IQ` | `0` (or `false`/`off`/`no`) sends StreamHub turns as the web client does with its Work IQ switch off: under `OfficeWebPaidCopilot` (unless `M365_SCENARIO` says otherwise) and without the built-in BizChat entry (`bizchat-as-gpt-scenario`). On by default, the client's default too: M365 then searches your work files (OneDrive, SharePoint) on its own and answers from them, other people's documents included, alongside what the harness reads locally. With it off GPT-6.2 Sol and Sonnet 5 used the harness's shell instead (3 of 3 probes). Premium accounts only (the paid scenario serves a non-premium one nothing), and the paid scenario may spend a metered model's allowance (GPT-6.1 Sol's, as above), which isn't measured ([hypotheses §64 F182](docs/hypotheses.md)). |
 | `M365_TRANSPORT` | `streamhub` sends every model over StreamHub, the new web client's WebSocket (`copilot.cloud.microsoft`), under its `officeweb` scenario and without the tool agent; unset, every model uses Chathub. It doesn't apply to `claude-auto`, which is always sent over StreamHub, under the paid scenario. For accounts whose Chathub refuses GPT-6 (`InputTokenLimitExceeded` on any prompt). Under it the scenario no longer picks between models: `claude-sonnet` is Sonnet 5.5 there. A non-premium account needs `M365_SCENARIO=OfficeWebIncludedCopilot` with it: `officeweb` gives it no answer on any model (the proxy returns a 502 `scenario_not_served` that names this setting), and the included scenario serves it no more models than Chathub does. See [StreamHub](#streamhub-the-new-web-clients-transport). |
-| `M365_NATIVE_MCP_AGENT_ID` | The id of a sideloaded Copilot Harness declarative agent (`T_<guid>.copilotHarnessAgent`). When set, a tool-bearing chat request runs the native MCP path: the agent's tools reach the model through Microsoft's own discovery, which calls back to the proxy's `/mcp` endpoint, and the model calls them directly instead of the prompt-emulated fenced contract. Unset (the default), tool calling stays prompt-emulated and behaviour is unchanged. Built and installed with `pnpm harness:install` (see [docs/native-mcp.md](docs/native-mcp.md)). |
-| `M365_NATIVE_MCP_TIMEOUT_MS` | How long a parked `/mcp` tool call waits for the client's result before it resolves with an error (default `3600000`, 60 minutes). A value below 60 minutes is raised to it with one warning. Only used on the native MCP path. |
-| `M365_NATIVE_MCP_READONLY_HINT` | Annotate every listed native tool with `readOnlyHint: true`. **On by default**; set to `0` to turn off. Without the annotation Microsoft treats the tools as consequential and returns the call inline as `InputRequired` instead of calling `/mcp` (on Chathub and StreamHub), so it is on. Microsoft decides from its cached copy of the tool list, so the first conversation after the list changes can still be gated. See [docs/native-mcp.md](docs/native-mcp.md). |
-| `M365_NATIVE_MODELS_FILE` | Path to the per-transport native MCP settings overlay file (defaults to `~/.config/opencode-m365/native-models.json`, deep-merged over the shipped `config/native-models.json`). The file holds two overlays, `streamhub` and `chathub`, each mapping a model id to `streamHubVariants` / `continuationHint` for the native path only. Transport comes from `M365_TRANSPORT`, and scenario/licenseType from the upstream per-model routing — not this file. Validated at startup; an invalid file fails boot with one error naming the file and field. See [docs/native-mcp.md](docs/native-mcp.md). |
+| `M365_NATIVE_MCP_AGENT_ID` and the other `M365_NATIVE_MCP_*` / `M365_NATIVE_MODELS_FILE` native tool-calling vars | Documented in [docs/native-mcp.md](docs/native-mcp.md) (off by default). |
 | `M365_BACKENDS` | Comma list of the backends whose models `/v1/models` lists and requests may name: `chat`, `cowork`, `code` (default: all three). Cowork and Code run on Copilot's agent runtime and **charge every turn to your Copilot credits**; `M365_BACKENDS=chat` keeps a proxy off them, and a request naming one that isn't listed then gets a 400. Chat requests are always served. See [Backends](#backends-chat-cowork-and-code). |
 | `M365_DEFAULT_BACKEND` | Where a model ID without a `(backend)` goes when that backend is in `M365_BACKENDS` and serves the model (default `chat`). `cowork` moves `claude-sonnet-5.5` and the other runtime models there; every other ID stays on Chat. |
 | `M365_AETHER_ENDPOINT` | The agent runtime's endpoint for `cowork` and `code`. Unset, the proxy asks the runtime's routing service once per process. |
