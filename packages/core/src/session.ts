@@ -461,8 +461,10 @@ export interface ChatTurnOptions {
    *  file-upload.ts). */
   images?: (ImageAnnotation | FileAnnotation)[];
   /** Called with each piece of the model's chain of thought as it arrives
-   *  (ChainOfThoughtComposer); the whole of it is `stream.reasoning`. */
-  onReasoning?: (delta: string) => void;
+   *  (ChainOfThoughtComposer); the whole of it is `stream.reasoning`. The optional
+   *  second argument is the chain-of-thought message id, so a consumer can count
+   *  distinct thinking blocks rather than streamed deltas. */
+  onReasoning?: (delta: string, messageId?: string) => void;
   /** The request's `reasoning_effort`, sent as the turn's `thinkingLevel` when
    *  the tone takes one (copilot.ts `thinkingLevelFor`). */
   reasoningEffort?: string;
@@ -1315,9 +1317,10 @@ export class CopilotSession {
       // A chain-of-thought snapshot (an update's, or the final item's restatement).
       const noteThought = (m: { contentOrigin?: unknown; messageId?: unknown; text?: unknown }) => {
         if (m.contentOrigin !== "ChainOfThoughtSummary" || typeof m.text !== "string") return;
-        const piece = thoughts.add(typeof m.messageId === "string" ? m.messageId : "", m.text);
+        const mid = typeof m.messageId === "string" ? m.messageId : "";
+        const piece = thoughts.add(mid, m.text);
         if (!piece || !onReasoning) return;
-        try { onReasoning(piece); } catch (e) { log.error("onReasoning failed:", (e as Error).message); }
+        try { onReasoning(piece, mid || undefined); } catch (e) { log.error("onReasoning failed:", (e as Error).message); }
       };
 
       const noteResult = (value: string, errorCode?: string, message?: string) => {

@@ -145,6 +145,7 @@ const runtimeClosed: string[] = [];
 const servedBy: number[] = [];
 
 const { handleChatCompletion, SessionPool, ChatCompletionRequest } = await import("./index.js");
+const { NativeTurn } = await import("./native-mcp.js");
 const { resetAgentRoutes, resetPriorityAccessState, noteRequestOutcome, isDegradationBackoff, TurnBudgetHold, noteWebSearchOverflow, toneUsesWebSearch, resetWebSearchOverflow } = await import("@m365-copilot/core");
 
 // The proxy remembers a priority-access wall and degradation backoff for the
@@ -3826,26 +3827,37 @@ describe("client session identity from a header (opts.sessionKey)", () => {
 
   // --- Replay paths, keyed by a header id (the pool is empty on a restart) ---
 
-  it("replays the whole history in one prompt after a restart (new pool, known id)", async () => {
+  it("replays the whole history under its own id after a restart, even when another session shares the opener", async () => {
     const pool = new SessionPool(); // the previous process's in-memory conversations are gone
     scripted.result = null;
+    servedBy.length = 0;
+    // Another live session opened with the same prompt and gave the same reply, so
+    // the reply-echo alone cannot tell the two apart — only the session key can.
+    scripted.queue = [{ fullText: "earlier reply" }];
+    await ask(pool, "other-session", [opener]);
     scripted.queue = [{ fullText: "resumed" }];
     scripted.texts = [];
     const history = [opener, { role: "assistant", content: "earlier reply" }, { role: "user", content: "continue please" }];
     await ask(pool, "sid", history);
     scripted.queue = [];
-    expect(pool.size).toBe(1);
-    expect(scripted.texts[0]).toContain("same first message"); // the opener
-    expect(scripted.texts[0]).toContain("continue please"); // and the latest turn: the whole history
+    expect(pool.size).toBe(2); // its own conversation, not the other session's
+    expect(servedBy[1]).not.toBe(servedBy[0]);
+    expect(scripted.texts[0]).toContain("same first message"); // the opener, replayed in full
+    expect(scripted.texts[0]).toContain("continue please"); // the whole history, not a bare delta
   });
 
-  it("re-sends the whole history under a known id when M365 loses it mid-turn (conversationLost)", async () => {
+  it("re-sends the whole history under its own id when M365 loses it mid-turn (conversationLost)", async () => {
     const pool = new SessionPool();
     scripted.result = null;
-    scripted.newConversations = 0;
+    servedBy.length = 0;
+    // Another live session with the same opener AND the same reply: the reply-echo
+    // matches both, so only the session key keeps this turn on its own thread.
     scripted.queue = [{ fullText: "Noted." }];
-    scripted.texts = [];
+    await ask(pool, "other-session", [opener]);
+    scripted.queue = [{ fullText: "Noted." }];
     await ask(pool, "sid", [opener]);
+    scripted.newConversations = 0;
+    scripted.texts = [];
     // Turn 2's conversation is gone (throttle.current===1): the proxy reseeds the whole
     // history in a fresh conversation within the same request and answers from it.
     scripted.queue = [{ fullText: "I don't see the setup here.", throttle: { current: 1, max: 600 } }, { fullText: "Real answer." }];
@@ -3853,6 +3865,8 @@ describe("client session identity from a header (opts.sessionKey)", () => {
     const res = await ask(pool, "sid", history2);
     scripted.queue = [];
     expect((await res.json()).choices[0].message.content).toBe("Real answer.");
+    expect(servedBy.at(-1)).toBe(servedBy[1]); // its own conversation, not the other session's
+    expect(servedBy.at(-1)).not.toBe(servedBy[0]);
     expect(scripted.newConversations).toBe(1);
     expect(scripted.texts.at(-1)).toContain("same first message"); // the whole history, re-sent
     expect(scripted.texts.at(-1)).toContain("Question 2");
@@ -4114,6 +4128,40 @@ describe("a conversation M365 has lost (§46)", () => {
     expect(pool.size).toBe(1000);
     pool.resolve(messages("conversation 1000"));
     expect(pool.size).toBe(1000);
+  });
+
+  // A native conversation parked on a tool call keeps the bridge's cid pinned
+  // (forget() no-ops while a call is parked). Eviction must cancel the held turn
+  // first, or the bridge leaks a tool catalog + queue per evicted cid.
+  it("forgets the bridge cid of a held native conversation it evicts (idle)", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const pool = new SessionPool({ nativeMcpAgentId: "T_guid.copilotHarnessAgent" });
+      const bridge = pool.mcpBridge!;
+      expect(bridge).not.toBeNull();
+      const messages = (content: string) => ChatCompletionRequest.parse({ model: "claude-sonnet", messages: [{ role: "user", content }] }).messages;
+      const start = Date.parse("2026-11-18T12:00:00Z");
+      vi.setSystemTime(start);
+      const state = pool.resolve(messages("held conversation"));
+      const cid = state.session.conversationId;
+      // Park a call so the bridge pins the cid, and hold the native turn on it.
+      const idle = (async function* () { yield "working"; await new Promise<void>(() => {}); })();
+      (idle as { result?: { value?: string } }).result = { value: "Success" };
+      bridge.registerTools(cid, []);
+      void bridge.parkCall(cid, { callId: "call_x", name: "read", arguments: {} });
+      const turn = new NativeTurn(idle as never, bridge, cid, new AbortController());
+      turn.pendingCall = { callId: "call_x", name: "read", arguments: {} };
+      state.nativeTurn = turn;
+      expect(bridge.hasConversation(cid)).toBe(true);
+
+      // 25 h idle, then a request for another conversation runs evictStale.
+      vi.setSystemTime(start + 25 * 3600_000);
+      pool.resolve(messages("some other conversation"));
+      expect(bridge.hasConversation(cid)).toBe(false); // not leaked
+      expect(turn.isFinished).toBe(true); // the held turn was cancelled
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

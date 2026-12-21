@@ -69,6 +69,25 @@ export type PumpOutcome =
   | { kind: "cancel"; reason: string }
   | { kind: "error"; message: string };
 
+/** A CoT-block counter for the thinking-block steering rule. It counts one block
+ *  per distinct chain-of-thought message id, not per streamed delta: on Chat the
+ *  model restates one thinking message across many deltas (same id), which must
+ *  count once. A delta with no id (a StreamHub tool-step line) is its own block. */
+function newReasoningCounter(): { reasoning: { blocks: number }; onReasoning: (delta: string, messageId?: string) => void } {
+  const reasoning = { blocks: 0 };
+  const seen = new Set<string>();
+  let anon = 0;
+  return {
+    reasoning,
+    onReasoning: (_delta: string, messageId?: string) => {
+      const key = messageId ?? `\u0000anon:${anon++}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      reasoning.blocks++;
+    },
+  };
+}
+
 /**
  * One held M365 turn. Two producers feed a single queue: the model's text
  * stream, and the bridge's call/cancel events. A response pump drains the queue
@@ -214,7 +233,7 @@ export interface NativeConvState {
     readonly turnCount?: number;
     /** Native turns run since the current conversation opened; 0 = this turn opens it. */
     readonly nativeTurnCount?: number;
-    runNative?(text: string, model: string, signal?: AbortSignal, turn?: { reasoningEffort?: string; onReasoning?: (d: string) => void }): Promise<CopilotStream>;
+    runNative?(text: string, model: string, signal?: AbortSignal, turn?: { reasoningEffort?: string; onReasoning?: (d: string, messageId?: string) => void }): Promise<CopilotStream>;
   };
   nativeTurn?: NativeTurn | null;
   sentMessageCount: number;
@@ -439,6 +458,12 @@ export async function handleNativeMcpCompletion(
     if (!conv.session.runNative) {
       return jsonError(500, "the session cannot run the native MCP path");
     }
+    // A cancelled held turn may have left queued interjections (steer state). Carry
+    // them into this fresh turn's messages so the steering isn't lost, then clear
+    // the held state (endNativeTurn) so it can't replay after a later, unrelated
+    // answer.
+    const carried = conv.heldInterjections ?? [];
+    endNativeTurn(conv);
     const tools = toNativeTools(body.tools);
     bridge.registerTools(cid, tools);
     bridge.startTurn(cid);
@@ -448,18 +473,20 @@ export async function handleNativeMcpCompletion(
     // sentMessageCount stale).
     const firstTurn = conv.sentMessageCount === 0 && (conv.session.nativeTurnCount ?? 0) === 0;
     // A fresh turn in an existing conversation sends only the new messages; a new
-    // or restarted conversation replays the whole history (F4).
-    const toSend = firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount);
+    // or restarted conversation replays the whole history (F4). Carried
+    // interjections are prepended so the model reads them this turn.
+    const toSend = [...carried, ...(firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount))];
     const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
-    // Count CoT blocks for the thinking-block release rule (steering rule b).
-    const reasoning = { blocks: 0 };
+    // Count CoT blocks for the thinking-block release rule (steering rule b): once
+    // per new thinking message id, not per streamed delta.
+    const { reasoning, onReasoning } = newReasoningCounter();
     let stream: CopilotStream;
     try {
       stream = await conv.session.runNative(prompt, model, upstreamSignal, {
         reasoningEffort: body.reasoning_effort,
-        onReasoning: () => { reasoning.blocks++; },
+        onReasoning,
       });
     } catch (err) {
       return jsonError(502, err instanceof Error ? err.message : String(err));
@@ -469,32 +496,29 @@ export async function handleNativeMcpCompletion(
     conv.sentMessageCount = body.messages.length;
   }
 
-  if (signal) {
-    const onAbort = () => {
-      const graceMs = steerResendGraceMs();
-      // A held turn parked on a call: omp may abort the SSE and resend with the
-      // queued interjection. Defer the cancel for a grace window so the parked
-      // call survives the gap (step 2). A resend clears it (findHeldToolResult /
-      // the resend branch below). On expiry, cancel + forget (step 4).
-      const parked = conv.nativeTurn === turn && !turn.isFinished && !!turn.pendingCall;
-      if (parked && graceMs > 0) {
-        const timer = setTimeout(() => {
-          conv.awaitingResend = null;
-          turn.cancel("the client disconnected (no resend within the grace window)");
-          if (conv.nativeTurn === turn) endNativeTurn(conv);
-          bridge.forget(cid);
-        }, graceMs);
-        (timer as { unref?: () => void }).unref?.();
-        conv.awaitingResend = { clear: () => clearTimeout(timer) };
-        return;
-      }
-      // No parked call (nothing to resume) or grace disabled: cancel now (step 4).
-      turn.cancel("the client disconnected");
-      if (conv.nativeTurn === turn) endNativeTurn(conv);
-      bridge.forget(cid);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  }
+  // The client-abort handler for a turn `t`: a parked call gets a grace window for
+  // omp's abort+resend (step 2); otherwise cancel and forget (step 4). Built per
+  // turn so a sub-turn (rule c) gets the same grace handling, not a bare cancel.
+  const makeOnAbort = (t: NativeTurn) => () => {
+    const graceMs = steerResendGraceMs();
+    const parked = conv.nativeTurn === t && !t.isFinished && !!t.pendingCall;
+    if (parked && graceMs > 0) {
+      const timer = setTimeout(() => {
+        conv.awaitingResend = null;
+        t.cancel("the client disconnected (no resend within the grace window)");
+        if (conv.nativeTurn === t) endNativeTurn(conv);
+        bridge.forget(cid);
+      }, graceMs);
+      (timer as { unref?: () => void }).unref?.();
+      conv.awaitingResend = { clear: () => clearTimeout(timer) };
+      return;
+    }
+    // No parked call (nothing to resume) or grace disabled: cancel now (step 4).
+    t.cancel("the client disconnected");
+    if (conv.nativeTurn === t) endNativeTurn(conv);
+    bridge.forget(cid);
+  };
+  if (signal) signal.addEventListener("abort", makeOnAbort(turn), { once: true });
 
   // The request is in flight for the whole streamed response, not just until the
   // Response object returns — hold activeRequests up across the pump (F1).
@@ -523,16 +547,16 @@ export async function handleNativeMcpCompletion(
     const prompt = nativeTurnPrompt(subMessages, tools, false, model);
     const subAbort = new AbortController();
     const subSignal = signal ? AbortSignal.any([signal, subAbort.signal]) : subAbort.signal;
-    const reasoning = { blocks: 0 };
+    const { reasoning, onReasoning } = newReasoningCounter();
     let stream: CopilotStream;
     try {
-      stream = await conv.session.runNative(prompt, model, subSignal, { reasoningEffort: body.reasoning_effort, onReasoning: () => { reasoning.blocks++; } });
+      stream = await conv.session.runNative(prompt, model, subSignal, { reasoningEffort: body.reasoning_effort, onReasoning });
     } catch {
       return null;
     }
     const sub = new NativeTurn(stream, bridge, cid, subAbort, reasoning);
     conv.nativeTurn = sub;
-    if (signal) signal.addEventListener("abort", () => sub.cancel("the client disconnected"), { once: true });
+    if (signal) signal.addEventListener("abort", makeOnAbort(sub), { once: true });
     return sub;
   };
 
@@ -574,6 +598,10 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
       const send = (obj: unknown) => controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`));
       send({ ...base, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] });
       let current: NativeTurn = turn;
+      // Whether any sub-turn on this SSE has streamed content. Once something has
+      // been sent, a later empty sub-turn is a normal end (finish_reason stop),
+      // not an empty-upstream-reply error.
+      let streamedAny = false;
       try {
         // One or more turns stream onto this single SSE: the held turn, then, when
         // it ends with a queued interjection, a sub-turn for the interjection.
@@ -581,6 +609,7 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
           let text = "";
           const outcome = await current.pump((delta) => {
             text += delta;
+            streamedAny = true;
             send({ ...base, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] });
           });
           if (outcome.kind === "tool_calls") {
@@ -591,9 +620,11 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
             noteReply(conv, { callId: outcome.call.callId });
             break;
           }
-          if (outcome.kind === "done" && text.length === 0 && (conv.heldInterjections?.length ?? 0) === 0) {
+          if (outcome.kind === "done" && text.length === 0 && !streamedAny && (conv.heldInterjections?.length ?? 0) === 0) {
             // A turn that produced no text and no tool call is an empty upstream
-            // reply, like the prompt path's: surface it per streamErrors mode.
+            // reply, like the prompt path's: surface it per streamErrors mode. Only
+            // when nothing streamed on this SSE at all — an empty sub-turn after a
+            // streamed answer just ends normally below.
             if (errorsAsText) {
               const reason = streamErrorText({ message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE });
               send({ ...base, choices: [{ index: 0, delta: { content: reason }, finish_reason: null }] });

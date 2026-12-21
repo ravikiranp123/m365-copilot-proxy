@@ -51,8 +51,10 @@ export interface TurnOptions {
    *  `thinkingLevel` of a tone that takes one (copilot.ts `thinkingLevelFor`). */
   reasoningEffort?: string;
   /** Called with each piece of the model's chain of thought as it arrives (Chat), and on the agent
-   *  runtime (Cowork, Code) with a line for each tool call its agent starts. */
-  onReasoning?: (delta: string) => void;
+   *  runtime (Cowork, Code) with a line for each tool call its agent starts. The optional second
+   *  argument is the chain-of-thought message id, so a consumer can count distinct thinking blocks
+   *  rather than streamed deltas. */
+  onReasoning?: (delta: string, messageId?: string) => void;
 }
 
 /**

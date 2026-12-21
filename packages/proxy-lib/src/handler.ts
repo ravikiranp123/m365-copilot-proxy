@@ -506,6 +506,10 @@ export class SessionPool {
         if (s.activeRequests > 0 || now - s.lastAccessedAt <= (s.runtime ? runtimeTtl : ttl)) {
           live.push(s);
         } else {
+          // Cancel a held native turn first: its parked call keeps the bridge's
+          // cid pinned, so forget() would no-op and leak it (old finding 5).
+          s.nativeTurn?.cancel("the conversation was evicted (idle)");
+          s.nativeTurn = null;
           this.mcpBridge?.forget(s.session.conversationId);
           s.session.close?.();
         }
@@ -548,6 +552,10 @@ export class SessionPool {
       const next = bucket.filter((s) => s !== state);
       if (next.length) this.conversations.set(key, next);
       else this.conversations.delete(key);
+      // Cancel a held native turn first: its parked call keeps the bridge's cid
+      // pinned, so forget() would no-op and leak it (old finding 5).
+      state.nativeTurn?.cancel("the conversation was evicted (pool full)");
+      state.nativeTurn = null;
       this.mcpBridge?.forget(state.session.conversationId);
       state.session.close?.();
     }
@@ -2480,8 +2488,10 @@ export async function handleChatCompletion(
     calls.map((c) => `${c.function.name} ${c.function.arguments}`).join("\n");
 
   // The upstream M365 conversation id, surfaced so a client (and phase 2's MCP
-  // bridge) can correlate a turn with its thread. Read at render time so a replay
-  // that rotated the conversation reports the one that answered.
+  // bridge) can correlate a turn with its thread. Read at render time: the
+  // non-streaming path reports the conversation that answered (a replay may have
+  // rotated it); a streamed response fixes the header at stream start, before any
+  // mid-turn rotation.
   const convIdHeader = (): Record<string, string> => ({ "X-M365-Conversation-ID": session.conversationId });
 
   if (!body.stream) {
