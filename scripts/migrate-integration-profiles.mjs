@@ -122,7 +122,7 @@ export function notCarriedTable(integration) {
     setting: "modelPolicy.routes/rules",
     value: `${Object.keys(policy.routes ?? {}).length} route(s)`,
     sameBehaviour: true,
-    note: "streamhub+native per model is reproduced by M365_TRANSPORT=streamhub + the native agent id; scenario (included/paid) comes from the model itself",
+    note: "per-route transport+scenario is reproduced by M365_TRANSPORT=streamhub plus the native agent id: nativeTurnRouting routes every turn (agent-attached AND agent-less) by getScenarioForModel when M365_NATIVE_MCP_AGENT_ID is set (prod.env sets it), so an included model (Opus 4.8) stays on OfficeWebIncludedCopilot and a paid one (Opus 5.5) on OfficeWebPaidCopilot — NOT StreamHub's default `officeweb`, which would meter Opus 4.8",
   });
   const variants = integration.defaults?.env?.M365_STREAMHUB_MODEL_VARIANTS;
   rows.push({
