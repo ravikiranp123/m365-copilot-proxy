@@ -182,13 +182,6 @@ allow" grants every tool; the grant reads back as `scope: "wildcard"`. The row
 label is matched by its `*` prefix, so it works whatever the plugin is called. A
 priming turn was **not** needed: the `*` row is present before any chat.
 
-> StreamHub `InputRequired` gate (open item): with a row set to `transport:
-> streamhub`, M365 does the `/mcp` discovery (`tools/list`) but returns the tool
-> call inline as a native-action `InputRequired`/`isConsequential` frame rather
-> than an HTTP `tools/call`, so the turn produces no tool execution. This is not
-> yet handled; Chathub is the working native path. See the StreamHub diagnosis
-> report for the frames.
-
 ## The read-only decision
 
 `readOnlyHint` is an MCP tool annotation meaning "does not modify its
@@ -211,26 +204,30 @@ list, so the first conversation after the list changes can still be gated.
   next request) is unaffected; this caps calls the model fires within one open
   M365 turn.
 - **One harness per account + agent.** Cross-harness routing is phase-3 work.
-- **StreamHub native MCP (open item).** With a native turn on StreamHub (set a
-  model's transport with `M365_TRANSPORT=streamhub`), M365 does the `/mcp`
-  discovery (`tools/list`) but still returns the tool call inline as an
-  `InputRequired`/`isConsequential` frame rather than an HTTP `tools/call`, so no
-  tool runs. This is not yet handled; Chathub is the working native path. Routing
-  (the included scenario) is now correct on StreamHub, so it no longer spends the
-  paid budget.
+- **StreamHub native MCP (open item).** With a native turn on StreamHub
+  (`M365_TRANSPORT=streamhub`, which is global — it sets the transport for every
+  turn, not per model), M365 does the `/mcp` discovery (`tools/list`) but still
+  returns the tool call inline as an `InputRequired`/`isConsequential` frame
+  rather than an HTTP `tools/call`, so no tool runs. This is not yet handled;
+  **Chathub is the working native path.** Routing (the included scenario) is now
+  correct on StreamHub, so it no longer spends the paid budget.
 
 ## Live verification (dev, `:4241`, sequential)
 
 Run one thread at a time (AGENTS.md rule 1), on the dev agent, against the dev
-origin. The exact env and commands:
+origin. Native tool calling works on **Chathub** (the default — leave
+`M365_TRANSPORT` unset); StreamHub is the open item above. The exact env and
+commands for the working (Chathub) path:
 
 ```sh
 HOME=/tmp/m365-ato-home \
 M365_PROXY_KEY_FILE=<harness key file> \
 M365_NATIVE_MCP_AGENT_ID=<dev agent id> \
-M365_TRANSPORT=streamhub \
 PORT=4241 pnpm proxy   # m365-proxy reads PORT (or argv[1]); binds 127.0.0.1 unless HOST is set
 ```
+
+To reproduce the StreamHub open item instead, add `M365_TRANSPORT=streamhub`
+(global).
 
 Then drive pi against it per plan step 9 (install from a fresh app id, Data
 controls before/after, read-only A/B, Opus 4.8 + GPT-6 Sol + Sonnet resumed-turn

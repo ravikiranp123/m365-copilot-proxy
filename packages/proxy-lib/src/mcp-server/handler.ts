@@ -10,8 +10,8 @@
  *     naming the conversation's tools.
  *
  * Tools are listed with the client's own `name`, `description` and
- * `inputSchema`; a read-only annotation is added only when the hint is on (off
- * by default — see docs/native-mcp.md).
+ * `inputSchema`; a read-only annotation is added when the hint is on (on by
+ * default; `M365_NATIVE_MCP_READONLY_HINT=0` turns it off — see docs/native-mcp.md).
  */
 
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
