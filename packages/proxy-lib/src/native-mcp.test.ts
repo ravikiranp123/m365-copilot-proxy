@@ -536,6 +536,36 @@ describe("native MCP steering (queued interjections)", () => {
     }
   });
 
+  // P2-3: a sub-turn (rule c) that streams NOTHING, after the main turn already
+  // streamed its answer, must end the response with finish_reason stop — not an
+  // empty-upstream-reply error, since content was already delivered on this SSE.
+  it("ends with stop (no empty-response error) when a sub-turn after streamed content is empty", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const held = await openHeld(bridge); // first turn parked on call_held, gated
+    // The sub-turn produces no text and no tool call: an empty upstream reply.
+    const emptySub = (async function* () { /* nothing */ })() as unknown as CopilotStream;
+    (emptySub as { result?: { value?: string } }).result = { value: "Success" };
+    const subRun = vi.fn(async (_t: string) => emptySub);
+    (held.state.session as { runNative?: unknown }).runNative = subRun;
+    const old = process.env.M365_NATIVE_STEER_HOLD_MS;
+    process.env.M365_NATIVE_STEER_HOLD_MS = "999999";
+    try {
+      const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+      const res2P = handleNativeMcpCompletion({ messages: [userMsg("x"), toolResult("call_held", "contents"), userMsg("You have 1 orchestration message.")], tools }, held.state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+      held.release(); // the held turn streams "done" then ends, opening the empty sub-turn
+      const chunks = await readSse(await res2P);
+      const content = chunks.map((c) => (c.choices as Array<{ delta?: { content?: string } }>)?.[0]?.delta?.content).filter(Boolean).join("");
+      expect(content).toContain("done"); // the main turn's streamed answer, preserved
+      // No empty-response error chunk was emitted.
+      expect(chunks.some((c) => "error" in c)).toBe(false);
+      const last = chunks[chunks.length - 1].choices as Array<{ finish_reason?: string }>;
+      expect(last[0].finish_reason).toBe("stop");
+      expect(held.state.nativeTurn).toBeNull();
+    } finally {
+      if (old === undefined) delete process.env.M365_NATIVE_STEER_HOLD_MS; else process.env.M365_NATIVE_STEER_HOLD_MS = old;
+    }
+  });
+
   // Rule b: release after the thinking-block threshold (default 3) accumulates
   // since the interjection was queued. A thinking block is one distinct CoT
   // message id: the model restates one block across many deltas (same id), which

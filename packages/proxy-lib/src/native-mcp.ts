@@ -594,6 +594,10 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
       const send = (obj: unknown) => controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`));
       send({ ...base, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] });
       let current: NativeTurn = turn;
+      // Whether any sub-turn on this SSE has streamed content. Once something has
+      // been sent, a later empty sub-turn is a normal end (finish_reason stop),
+      // not an empty-upstream-reply error.
+      let streamedAny = false;
       try {
         // One or more turns stream onto this single SSE: the held turn, then, when
         // it ends with a queued interjection, a sub-turn for the interjection.
@@ -601,6 +605,7 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
           let text = "";
           const outcome = await current.pump((delta) => {
             text += delta;
+            streamedAny = true;
             send({ ...base, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] });
           });
           if (outcome.kind === "tool_calls") {
@@ -611,9 +616,11 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
             noteReply(conv, { callId: outcome.call.callId });
             break;
           }
-          if (outcome.kind === "done" && text.length === 0 && (conv.heldInterjections?.length ?? 0) === 0) {
+          if (outcome.kind === "done" && text.length === 0 && !streamedAny && (conv.heldInterjections?.length ?? 0) === 0) {
             // A turn that produced no text and no tool call is an empty upstream
-            // reply, like the prompt path's: surface it per streamErrors mode.
+            // reply, like the prompt path's: surface it per streamErrors mode. Only
+            // when nothing streamed on this SSE at all — an empty sub-turn after a
+            // streamed answer just ends normally below.
             if (errorsAsText) {
               const reason = streamErrorText({ message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE });
               send({ ...base, choices: [{ index: 0, delta: { content: reason }, finish_reason: null }] });
