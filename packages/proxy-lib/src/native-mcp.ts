@@ -288,12 +288,16 @@ export function trailingUserRun(messages: Message[]): Message[] {
   return run;
 }
 
+/** The descriptive prefix on a folded-in interjection (steering). Exported for
+ *  the disengage-gate wording guard. */
+export const STEER_INTERJECTION_PREFIX = "The user sent this message while the tool was running:";
+
 /** Fold a released interjection into a tool result's content: the model reads the
  *  tool's real result, then the user's steering note, in one continuation. */
 export function appendInterjection(content: unknown, interjections: Message[]): unknown {
   const note = joinInterjections(interjections);
   if (!note) return content;
-  const steer = { type: "text", text: `The user sent this message while the tool was running; take it into account:\n${note}` };
+  const steer = { type: "text", text: `${STEER_INTERJECTION_PREFIX}\n${note}` };
   return Array.isArray(content) ? [...content, steer] : [{ type: "text", text: String(content ?? "") }, steer];
 }
 

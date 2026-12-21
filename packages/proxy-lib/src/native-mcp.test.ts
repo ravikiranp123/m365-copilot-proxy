@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { McpToolBridge } from "./mcp-bridge.js";
 import {
+  STEER_INTERJECTION_PREFIX,
   handleNativeMcpCompletion,
   isNativeMcpEnabled,
   nativeMcpAgentId,
+  nativeTurnPrompt,
   toNativeTools,
   trailingToolResults,
   type NativeConvState,
@@ -679,5 +681,27 @@ describe("native MCP steering (queued interjections)", () => {
     } finally {
       if (old === undefined) delete process.env.M365_NATIVE_STEER_HOLD_MS; else process.env.M365_NATIVE_STEER_HOLD_MS = old;
     }
+  });
+});
+
+describe("disengage gate: steering wording stays soft", () => {
+  const banned = /\b(only|never|must|always)\b/i;
+  const imperativeVerbs = ["call", "run", "use", "read", "do", "emit", "write", "send", "list", "make", "stop", "report", "return", "find", "take"];
+  const sentenceInitialImperative = new RegExp(`(^|[.!?]\\s+)(${imperativeVerbs.join("|")})\\b`, "i");
+
+  it("the interjection prefix is descriptive, not imperative", () => {
+    expect(STEER_INTERJECTION_PREFIX).not.toMatch(banned);
+    expect(STEER_INTERJECTION_PREFIX).not.toMatch(/\b[A-Z]{2,}\b/);
+    expect(STEER_INTERJECTION_PREFIX).not.toMatch(sentenceInitialImperative);
+  });
+
+  it("the sub-turn prompt (finished answer + interjection) carries no imperative framing", () => {
+    // The sub-turn renders the finished answer and the interjection as a normal
+    // conversation; the native path adds no imperative wrapper around them.
+    const tools: any[] = [];
+    const prompt = nativeTurnPrompt([{ role: "assistant", content: "I read the file." }, { role: "user", content: "and now?" }] as any, tools, false, "claude-opus-4.8");
+    expect(prompt).not.toMatch(/\bMANDATORY\b/);
+    expect(prompt).not.toMatch(/\bNEVER\b/);
+    expect(prompt).not.toMatch(/\bMUST\b/);
   });
 });
