@@ -275,9 +275,9 @@ describe("McpToolBridge turn state", () => {
     if (event.kind === "error") expect(event.error.name).toBe("AbortError");
   });
 
-  it("defaults to a 15s keepalive and 60m timeout", () => {
+  it("defaults to a 15s keepalive and 3h timeout", () => {
     expect(nativeMcpKeepaliveMs({})).toBe(15_000);
-    expect(nativeMcpTimeoutMs({})).toBe(3_600_000);
+    expect(nativeMcpTimeoutMs({})).toBe(10_800_000);
   });
 });
 

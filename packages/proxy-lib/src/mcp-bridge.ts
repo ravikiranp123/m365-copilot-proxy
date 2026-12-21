@@ -131,7 +131,7 @@ export function nativeMcpAgentId(env: NodeJS.ProcessEnv = process.env): string |
 
 export function nativeMcpTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   const raw = Number(env.M365_NATIVE_MCP_TIMEOUT_MS);
-  return Number.isFinite(raw) && raw > 0 ? raw : 3_600_000;
+  return Number.isFinite(raw) && raw > 0 ? raw : 10_800_000;
 }
 
 export function nativeMcpKeepaliveMs(env: NodeJS.ProcessEnv = process.env): number {

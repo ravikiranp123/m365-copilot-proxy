@@ -25,7 +25,7 @@ M365_NATIVE_MCP_AGENT_ID=T_d1b6d42b-f628-706a-ccfb-19ad2931e6d5.sentinelMcpAgent
 pnpm proxy
 ```
 
-Optional: `M365_NATIVE_MCP_TIMEOUT_MS` (default `120000` ms) controls how long `/mcp` waits for the client's tool result before failing the tool call.
+Optional: `M365_NATIVE_MCP_TIMEOUT_MS` (default `10800000` ms, 3 h) controls how long `/mcp` waits for the client's tool result before failing the tool call.
 
 ### 2. Multi-profile gateway (`config/profiles.json`)
 
