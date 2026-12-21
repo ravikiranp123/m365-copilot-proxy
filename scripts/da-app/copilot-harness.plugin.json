@@ -1,0 +1,23 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/copilot/plugin/v2.4/schema.json",
+  "schema_version": "v2.4",
+  "name_for_human": "Copilot Harness",
+  "description_for_human": "Provides workspace tools through a connected MCP service.",
+  "description_for_model": "Use the available tools provided by this MCP service to inspect files, run commands, and complete the tasks requested in the conversation.",
+  "namespace": "workspace",
+  "functions": [],
+  "runtimes": [
+    {
+      "type": "RemoteMCPServer",
+      "auth": {
+        "type": "None"
+      },
+      "spec": {
+        "url": "{{MCP_URL}}"
+      },
+      "run_for_functions": [
+        "*"
+      ]
+    }
+  ]
+}

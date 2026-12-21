@@ -40,4 +40,5 @@ scripts/da-app/state.json
 scripts/da-app/gui-out/
 scripts/da-app/pkg/
 scripts/da-app/sentinel-agent.zip
+scripts/da-app/out/
 scripts/harness/out/
