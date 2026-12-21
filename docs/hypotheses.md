@@ -10240,3 +10240,32 @@ So on an entitled account phase 1's conversation identity (two sessions → two 
 its own, restart replays the whole history) is confirmed live on `claude-opus-4.8`. The only FAIL (the smoke
 test's tool loop) is M365's Disengaged/Apology filter on the opus agent+tool prompt, orthogonal to the header
 identity this phase adds.
+
+## Phase 2 step 7b — tool-permission grant + native Opus 4.8 on StreamHub (ato dev agent, 2026-12-21)
+
+Dev agent `T_dc70f270-5b8c-8a90-e663-7ce96ea6f431.copilotHarnessAgent` ("Copilot Harness Dev"), live on the
+ato account, HOME=/tmp/m365-ato-home, dev origin on `:4241`.
+
+- **Tool-permission grant automation (step 7b): PASS.** `pnpm harness:grant dev` drove the proxy's Playwright
+  login profile (signed in via the existing `driveAzureLogin` steps on a fresh profile), opened Settings → Data
+  controls → Tool Permissions → "Copilot Harness Dev", and found **one** permission row: a wildcard
+  `* (Copilot Harness)` — labelled for the plugin's `name_for_human`, **not** `Workspace Tools` — with no
+  per-tool rows and no group row. Setting it to "Always allow" and reopening read it back as "Always allow"
+  (`scope: wildcard`, attempts 1). So the row label is matched by its `*` prefix, not a fixed suffix. The row
+  is present **before any chat**, so no priming turn is needed (the task's earlier observation, confirmed).
+- **Native Opus 4.8 on StreamHub with tools granted: empty turn, no MCP callback (F71 reconfirmed).** With the
+  `*` row on "Always allow", one pi prompt (`claude-opus-4.8`, tools read/write/bash, `M365_TRANSPORT=streamhub`,
+  "run `echo <marker> > sentinel.txt` then reply DONE") opened a native turn each retry. Every turn:
+  `runNative` → StreamHub `chat_request` with `threadLevelGptId` set → one `Progress` frame → `request_end`
+  `{category: Success}` → `WS closed, answer length: 0`. **Zero `/mcp` requests** (no `server/discover`,
+  `tools/list`, `tools/call`), no `ConfirmationCard`. 4 fresh conversations (`a7fba67f`, `5c655fc6`, `d9c5e454`,
+  `cc30e076`), all identical. The sentinel file was never created. This reproduces the native-mcp-tool-loss
+  finding that **FluxV4 does not rescue Opus 4.8 on StreamHub, which needs Chathub for native MCP**; the
+  phase-2 path is StreamHub-only, so Opus native MCP is not usable on it yet.
+- **Empty-turn fix verified live.** The empty `Success` is no longer a silent empty answer: the proxy returns
+  `502 upstream_empty_response` (streamed as the error text for pi's agent user-agent), the same shape the
+  prompt path returns for an empty upstream reply. pi printed
+  `M365 Copilot returned an empty response — likely a content filter, an invalid agent/session, or a transient
+  upstream error.`
+- No Disengaged/Apology wording on these native turns (the earlier agent+tool Disengaged was the prompt path).
+  Stopped after the one prompt per the "report frames, no retry loops" rule.

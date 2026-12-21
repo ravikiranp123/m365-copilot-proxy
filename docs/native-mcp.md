@@ -100,6 +100,8 @@ pnpm harness:install dev \
    `~/.config/opencode-m365/harness/<env>.env`; not `--env-file`, which Node itself grabs from
    argv). The proxy does not read that file;
    export it before starting (`set -a; . dev.env; set +a`).
+4. Grants the agent's tools "Always allow" (step 7b, below), then reads the saved
+   state back.
 
 ### App id lifecycle
 
@@ -116,12 +118,41 @@ The proxy key is read from `M365_PROXY_KEY_FILE` at build time and injected into
 the keyed `/mcp` url; it is never written to a tracked file, and the build
 refuses an output path git tracks or does not ignore.
 
-### Tool permissions
+### Tool permissions (step 7b, automated)
 
-Granting the agent's tools "Always allow" is done **by hand** in Settings → Data
-controls → Tool Permissions until the live step (plan 9.2) measures the page
-layout. The automated consent flow and a priming agent turn are deliberately not
-built yet; whether they are needed is decided by that measurement.
+A native agent's tools default to "Needs approval" in Microsoft 365 Copilot's
+Data controls, which (live, F71) makes the model reason about discovering tools
+and then end the turn with an empty answer and no `/mcp` callback. They must be
+set to "Always allow" first.
+
+`harness:install` does this automatically after writing the agent id, and
+`pnpm harness:grant <dev|prod>` re-runs it on its own:
+
+```sh
+pnpm harness:grant dev            # same HOME as the proxy (secrets + msal cache)
+```
+
+It drives the proxy's existing Playwright login browser profile
+(`packages/core/src/tool-permissions.ts` → `grantToolPermissions`): a signed-out
+profile logs in first with the same `driveAzureLogin` steps the token flow uses
+(`secrets.json` + TOTP), then it opens Settings → Data controls → Tool
+Permissions → the agent, sets every row to "Always allow", reopens the saved
+list and reads it back — only a read-back counts as granted. On failure it saves
+the page HTML + a screenshot next to the browser profile (0600) and returns
+`scope: "none"`.
+
+**The `*` row.** Live on a fresh dev agent (ato, Dec 21), the dialog carried a
+single wildcard row labelled `* (Copilot Harness)` — named for the plugin, not
+`Workspace Tools` — with no per-tool rows and no group row. Setting it to "Always
+allow" grants every tool; the grant reads back as `scope: "wildcard"`. The row
+label is matched by its `*` prefix, so it works whatever the plugin is called. A
+priming turn was **not** needed: the `*` row is present before any chat.
+
+> Opus 4.8 note: even with the tools granted, a native turn on `claude-opus-4.8`
+> over StreamHub returns an empty `Success` with zero `/mcp` callbacks (F71;
+> confirmed live Dec 21). The empty turn surfaces as a `502 upstream_empty_response`
+> rather than a silent empty answer. Opus native MCP needs Chathub, which the
+> phase-2 StreamHub-only path does not provide.
 
 ## The read-only decision
 
