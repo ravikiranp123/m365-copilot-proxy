@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { nativeTurnRouting } from "./native-request.js";
+import { profileAccount, runInAccount } from "./account-scope.js";
 
 // The env keys that steer routing; saved and cleared per test so one test's
 // transport/agent can't leak into the next.
@@ -60,5 +61,27 @@ describe("nativeTurnRouting", () => {
     expect(r.nativeMcpAgent).toBe(true);
     expect(r.scenario).toBe("OfficeWebIncludedCopilot");
     expect(r.licenseType).toBe("Starter");
+  });
+
+  // A profile whose native agent id is only in profiles.json (not the env) must
+  // also keep Opus 4.8 on the included scenario: nativeMcpConfigured reads
+  // currentAccount().nativeMcpAgentId, so the profile scope's agent counts.
+  it("routes an agent-less Opus 4.8 turn by the included scenario when the account scope carries the agent id (env unset)", () => {
+    process.env.M365_TRANSPORT = "streamhub";
+    // M365_NATIVE_MCP_AGENT_ID is unset (cleared in beforeEach); the agent comes
+    // only from the profile's account scope.
+    const scope = profileAccount("tu10", { nativeMcpAgentId: AGENT });
+    const r = runInAccount(scope, () => nativeTurnRouting("claude-opus-4.8", undefined, false));
+    expect(r.transport).toBe("streamhub");
+    expect(r.scenario).toBe("OfficeWebIncludedCopilot");
+    expect(r.licenseType).toBe("Starter");
+  });
+
+  it("leaves routing unchanged when no agent is in the env or the account scope", () => {
+    process.env.M365_TRANSPORT = "streamhub";
+    const scope = profileAccount("noagent"); // no nativeMcpAgentId
+    const r = runInAccount(scope, () => nativeTurnRouting("claude-opus-4.8", undefined, false));
+    expect(r.scenario).toBe("officeweb"); // getStreamHubScenario, as before
+    expect(r.licenseType).toBe("Premium");
   });
 });
