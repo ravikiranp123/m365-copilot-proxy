@@ -12,7 +12,7 @@
 // Out of scope for now (decided live, plan step 9.2): the priming turn and 7b
 // tool-permissions browser automation. Until measured, tool permissions are
 // granted by hand in Settings → Data controls (see docs/native-mcp.md).
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -59,7 +59,8 @@ export function writeAgentIdToEnvFile(file, agentId) {
   }
   let text = next.join("\n");
   if (!text.endsWith("\n")) text += "\n";
-  writeFileSync(file, text);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text, { mode: 0o600 });
 }
 
 function parseArgs(argv) {
