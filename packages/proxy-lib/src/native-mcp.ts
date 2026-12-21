@@ -19,6 +19,7 @@
 import { type CopilotStream, type Message, getTransport, ModelSession } from "@m365-copilot/core";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
 import { formatNativeMcpPrompt } from "./mcp-prompt.js";
+import { paidTurnDirective } from "./native-turn-directive.js";
 import { streamErrorsAsText, streamErrorText } from "./harness.js";
 import { joinInterjections, shouldReleaseOpenTurn, steerResendGraceMs, type SteerState } from "./native-steer.js";
 import type { NativeTool } from "./mcp-bridge.js";
@@ -196,9 +197,12 @@ export function trailingToolResults(messages: Message[]): Message[] {
 }
 
 /** Build the prompt text for a fresh native turn. The transport decides the
- *  continuation hint (per-transport config overlay). */
+ *  continuation hint (per-transport config overlay); a paid/metered model gets
+ *  the turn-budget directive when M365_PAID_TURN_PROMPT is on (off by default). */
 export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string): string {
-  return formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransport());
+  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransport());
+  const directive = paidTurnDirective(model, tools);
+  return directive ? `${base}\n\n${directive}` : base;
 }
 
 /** The minimum a native turn needs from the surrounding conversation state.

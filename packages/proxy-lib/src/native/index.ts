@@ -18,4 +18,5 @@ export {
 } from "../mcp-bridge.js";
 export { createNativeMcpHandler, type NativeMcpHandler, type NativeMcpHandlerOptions } from "../mcp-server/handler.js";
 export { isNativeMcpEnabled, nativeMcpAgentId } from "../native-mcp.js";
+export { paidTurnDirective, PAID_DIRECTIVE_STRINGS } from "../native-turn-directive.js";
 export { steerToolCalls, steerThinkingBlocks, steerHoldMs, shouldReleaseOpenTurn, joinInterjections, type SteerState, type SteerCounters } from "../native-steer.js";

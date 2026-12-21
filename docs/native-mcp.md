@@ -58,6 +58,8 @@ A header key never opens `/mcp`.
 | `M365_NATIVE_STEER_THINKING_BLOCKS` | `3` | Thinking (CoT) blocks to wait for before releasing a queued interjection. |
 | `M365_NATIVE_STEER_HOLD_MS` | `120000` | Maximum hold before a queued interjection is released at the next boundary (never mid-stream). |
 | `M365_NATIVE_STEER_RESEND_GRACE_MS` | `10000` | Grace window after a client abort of a held turn before cancelling it, so an abort+resend (omp) keeps the parked call alive. `0` cancels immediately. |
+| `M365_PAID_TURN_PROMPT` | off | Set to `1` to append a turn-budget directive to a paid/metered model's native prompt (each metered turn spends priority-access budget, so the reply does as much as it can and batches tool calls). Off by default; only applies when `meteredBudgetOf(model)` is non-null. |
+| `M365_PAID_ASK_DIRECTIVE` | on | With the paid directive on, each reply is asked to end with an `ask` tool call (or a short open question when there is no `ask` tool). Set to `0` to keep only the turn-budget sentence and drop the closing-question part (headless runs). |
 | `M365_TRANSPORT` | unset (upstream default) | The native turn's transport is this, globally (`chathub`/`streamhub`), the same as every other turn. |
 | `M365_NATIVE_MODELS_FILE` | `~/.config/opencode-m365/native-models.json` | Path to the per-transport native settings overlay file (see below). |
 
