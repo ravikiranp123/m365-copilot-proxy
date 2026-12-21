@@ -1,4 +1,5 @@
-import { enabledBackends, getToken, trackRuntimeConversations } from "@m365-copilot/core";
+import { enabledBackends, getToken, trackRuntimeConversations, validateNativeModels } from "@m365-copilot/core";
+import { isNativeMcpEnabled } from "@m365-copilot/proxy-lib";
 
 /**
  * Authenticate against M365 once, at server startup. A failure here throws and
@@ -10,6 +11,10 @@ import { enabledBackends, getToken, trackRuntimeConversations } from "@m365-copi
  * user's Copilot sidebar (core aether.ts), in the background.
  */
 export default defineNitroPlugin(async () => {
+  // Native MCP reads per-model routing from config/native-models.json; validate
+  // it here so an invalid file fails boot cleanly (fail closed) instead of
+  // throwing on the first native turn.
+  if (isNativeMcpEnabled()) validateNativeModels();
   console.log("Authenticating...");
   try {
     await getToken();

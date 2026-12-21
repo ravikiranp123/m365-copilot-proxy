@@ -14,7 +14,7 @@
  * strings.
  */
 
-import { formatMessages, nativeModelSettings, type Message } from "@m365-copilot/core";
+import { formatMessages, nativeModelConfig, type Message } from "@m365-copilot/core";
 import type { NativeTool } from "./mcp-bridge.js";
 
 /** Turn-0 sentence; `{tools}` is replaced with the `workspace_<name>` list. */
@@ -46,7 +46,7 @@ export function formatNativeMcpPrompt(
 ): string {
   const sentence = isFirstTurn
     ? firstTurnSentence(tools)
-    : nativeModelSettings(model).continuationHint
+    : (nativeModelConfig(model)?.continuationHint ?? false)
       ? NATIVE_MCP_CONTINUATION_SENTENCE
       : null;
 

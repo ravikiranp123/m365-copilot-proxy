@@ -1,0 +1,47 @@
+{
+  "$schema": "./native-models.schema.json",
+  "models": {
+    "gpt-6-sol": {
+      "transport": "chathub",
+      "scenario": "OfficeWebIncludedCopilot",
+      "licenseType": "Starter",
+      "streamHubVariants": ["feature.enableFluxV4"],
+      "continuationHint": false
+    },
+    "gpt-6.1-sol": {
+      "transport": "chathub",
+      "scenario": "OfficeWebIncludedCopilot",
+      "licenseType": "Starter",
+      "streamHubVariants": ["feature.enableFluxV4"],
+      "continuationHint": false
+    },
+    "gpt-6.2-sol": {
+      "transport": "chathub",
+      "scenario": "OfficeWebPaidCopilot",
+      "licenseType": "Premium",
+      "streamHubVariants": ["feature.enableFluxV4"],
+      "continuationHint": false
+    },
+    "claude-opus-4.8": {
+      "transport": "chathub",
+      "scenario": "OfficeWebIncludedCopilot",
+      "licenseType": "Starter",
+      "streamHubVariants": [],
+      "continuationHint": true
+    },
+    "claude-opus-5.5": {
+      "transport": "chathub",
+      "scenario": "OfficeWebPaidCopilot",
+      "licenseType": "Premium",
+      "streamHubVariants": [],
+      "continuationHint": true
+    },
+    "claude-sonnet-4.6": {
+      "transport": "chathub",
+      "scenario": "OfficeWebIncludedCopilot",
+      "licenseType": "Starter",
+      "streamHubVariants": [],
+      "continuationHint": false
+    }
+  }
+}

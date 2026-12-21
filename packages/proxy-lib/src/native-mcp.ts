@@ -16,7 +16,7 @@
  * events into one queue a response pump drains.
  */
 
-import { type CopilotStream, type Message, nativeModelSettings } from "@m365-copilot/core";
+import { type CopilotStream, type Message, nativeModelConfig } from "@m365-copilot/core";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
 import { formatNativeMcpPrompt } from "./mcp-prompt.js";
 import { streamErrorsAsText, streamErrorText } from "./harness.js";
@@ -184,7 +184,7 @@ export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFir
 
 /** Whether a model's follow-up turns get the continuation hint. */
 export function nativeContinuationHint(model: string): boolean {
-  return nativeModelSettings(model).continuationHint;
+  return nativeModelConfig(model)?.continuationHint ?? false;
 }
 
 /** The minimum a native turn needs from the surrounding conversation state. */

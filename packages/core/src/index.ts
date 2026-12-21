@@ -229,10 +229,15 @@ export {
 export { createLogger, trunc, LOG_PATH, FRAME_DIR, fileLoggingEnabled } from "./log.js";
 export {
   baseNativeModelId,
-  nativeModelSettings,
-  resetNativeModelSettings,
-  type NativeModelSettings,
-} from "./native-model-settings.js";
+  loadNativeModels,
+  nativeModelConfig,
+  resetNativeModelsCache,
+  shippedNativeModelsPath,
+  validateNativeModels,
+  type LoadNativeModelsOptions,
+  type NativeModelRow,
+  type NativeTransport,
+} from "./native-models.js";
 export {
   envFlag,
   optionalEnvFlag,

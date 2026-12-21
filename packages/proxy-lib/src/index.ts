@@ -36,6 +36,7 @@ export {
   type ToolCallResult,
 } from "./mcp-bridge.js";
 export { createNativeMcpHandler, type NativeMcpHandler, type NativeMcpHandlerOptions } from "./mcp-server/handler.js";
+export { isNativeMcpEnabled, nativeMcpAgentId } from "./native-mcp.js";
 export {
   formatNativeMcpPrompt,
   nativeMcpToolNames,

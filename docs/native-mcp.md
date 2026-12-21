@@ -54,22 +54,48 @@ A header key never opens `/mcp`.
 | `M365_NATIVE_MCP_TIMEOUT_MS` | `3600000` (60 min) | How long a parked tool call waits for the client's result. A lower value is raised to 60 min with one warning. |
 | `M365_NATIVE_MCP_KEEPALIVE_MS` | `15000` | SSE keepalive interval on `/mcp`. |
 | `M365_NATIVE_MCP_READONLY_HINT` | off | Annotate every listed tool with `readOnlyHint: true`. See the read-only decision below. |
-| `M365_STREAMHUB_MODEL_VARIANTS` | unset | Inline JSON overriding a model's StreamHub `variants`, e.g. `{"gpt-6-sol":["feature.enableFluxV4"]}`. `[]` clears a row; invalid JSON is ignored with one warning. |
+| `M365_NATIVE_MODELS_FILE` | `~/.config/opencode-m365/native-models.json` | Path to the per-model native settings override file (see below). |
 
-## Per-model settings
+## Per-model settings (`config/native-models.json`)
 
-The native path appends per-model StreamHub `variants` and decides whether a
-follow-up turn carries a continuation hint. The table
-(`packages/core/src/native-model-settings.ts`):
+The native path reads each model's routing and settings from a config file, not
+from code. The shipped defaults are the tracked `config/native-models.json`
+(validated by `config/native-models.schema.json`); an optional user file at
+`~/.config/opencode-m365/native-models.json` (or the path in
+`M365_NATIVE_MODELS_FILE`) is **deep-merged per model** over the defaults. Only
+the native MCP path (the declarative-agent turn) reads this; agent-less routing
+is unchanged.
 
-| Model | `streamHubVariants` | Continuation hint | Evidence |
-|---|---|---|---|
-| `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.2-sol` | `feature.enableFluxV4` | off | F71.24/F71.25 |
-| `claude-opus-4.8`, `claude-opus-5.5` | — | on | F71.24/F71.25 |
-| Sonnet rows | — | off | Sonnet breaks with FluxV4 |
-| anything else | — | off | — |
+Each model row:
 
-`M365_STREAMHUB_MODEL_VARIANTS` overrides a row's variants without a code change.
+| Field | Meaning |
+|---|---|
+| `transport` | `chathub` or `streamhub` — which M365 WebSocket the native turn uses. Chathub is the proven working native path; StreamHub is not yet (the `InputRequired` gate, below). |
+| `scenario` / `licenseType` | The entitlement pair the turn is served under, e.g. `OfficeWebIncludedCopilot` / `Starter` (unmetered) for an included model. `M365_SCENARIO` / `M365_LICENSE_TYPE` still override these. |
+| `streamHubVariants` | Extra StreamHub `variants` appended for this model (e.g. `feature.enableFluxV4`). |
+| `continuationHint` | Whether a turn ≥1 gets the "tools can be called again directly" sentence. |
+
+Shipped defaults: every native model is `transport: chathub` until StreamHub is
+proven; `claude-opus-4.8` and `claude-sonnet-4.6` get the included pair
+(`OfficeWebIncludedCopilot` / `Starter`), the paid pair only for models that need
+it. A model with no row leaves routing to the normal path and adds no variants or
+hint.
+
+A model whose row sets `transport: streamhub` with the included pair is how you
+try a model on StreamHub without a code change:
+
+```json
+{
+  "models": {
+    "gpt-6-sol": { "transport": "streamhub", "scenario": "OfficeWebIncludedCopilot", "licenseType": "Starter", "streamHubVariants": ["feature.enableFluxV4"], "continuationHint": false }
+  }
+}
+```
+
+The file is validated with zod at startup (when native MCP is enabled); an
+invalid or unreadable file fails boot with one error naming the file and the
+offending field — it is never silently ignored. A user-file row may be partial;
+the merged row must still be complete (all five fields) and valid.
 
 ## Install flow
 
@@ -148,11 +174,12 @@ allow" grants every tool; the grant reads back as `scope: "wildcard"`. The row
 label is matched by its `*` prefix, so it works whatever the plugin is called. A
 priming turn was **not** needed: the `*` row is present before any chat.
 
-> Opus 4.8 note: even with the tools granted, a native turn on `claude-opus-4.8`
-> over StreamHub returns an empty `Success` with zero `/mcp` callbacks (F71;
-> confirmed live Dec 21). The empty turn surfaces as a `502 upstream_empty_response`
-> rather than a silent empty answer. Opus native MCP needs Chathub, which the
-> phase-2 StreamHub-only path does not provide.
+> StreamHub `InputRequired` gate (open item): with a row set to `transport:
+> streamhub`, M365 does the `/mcp` discovery (`tools/list`) but returns the tool
+> call inline as a native-action `InputRequired`/`isConsequential` frame rather
+> than an HTTP `tools/call`, so the turn produces no tool execution. This is not
+> yet handled; Chathub is the working native path. See the StreamHub diagnosis
+> report for the frames.
 
 ## The read-only decision
 

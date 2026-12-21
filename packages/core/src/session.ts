@@ -1,6 +1,6 @@
 import WebSocket from "ws";
 import { envFlag } from "./env-flags.js";
-import { nativeModelSettings } from "./native-model-settings.js";
+import { nativeModelConfig } from "./native-models.js";
 import type { ImageAnnotation } from "./image-input.js";
 import type { FileAnnotation } from "./file-upload.js";
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -646,15 +646,20 @@ export class CopilotSession {
     // See getScenarioForModel / docs §5.
     const tone = getToneForModel(model);
     const thinkingLevel = thinkingLevelFor(tone, opts?.reasoningEffort);
-    const { transport, scenario, licenseType } = getTurnRouting(model);
+    // Native MCP reads this turn's routing from config/native-models.json (the
+    // declarative-agent path only); agent-less turns keep getTurnRouting. The
+    // config's scenario/licenseType are still overridden by M365_SCENARIO /
+    // M365_LICENSE_TYPE, the way getTurnRouting honours them.
+    const nativeMcpAgent = this.nativeMcp && !!this.agentId;
+    const nativeRow = nativeMcpAgent ? nativeModelConfig(model) : undefined;
+    const base = getTurnRouting(model);
+    const transport = nativeRow ? nativeRow.transport : base.transport;
+    const scenario = nativeRow ? (process.env.M365_SCENARIO ?? nativeRow.scenario) : base.scenario;
+    const licenseType = nativeRow ? (process.env.M365_LICENSE_TYPE ?? nativeRow.licenseType) : base.licenseType;
     const streamHub = transport === "streamhub";
     log.info(`Routing: tone=${tone}${thinkingLevel ? `, thinkingLevel=${thinkingLevel}` : ""}, scenario=${scenario}, licenseType=${licenseType}, transport=${transport}`);
 
-    // Native MCP: the declarative agent stays attached on StreamHub, and the
-    // turn carries the model's per-model variants (F71.24/F71.25). Agent-less
-    // turns are untouched.
-    const nativeMcpAgent = this.nativeMcp && !!this.agentId;
-    const extraVariants = nativeMcpAgent ? nativeModelSettings(model).streamHubVariants : [];
+    const extraVariants = nativeRow?.streamHubVariants ?? [];
     const params = streamHub
       ? buildStreamHubParams({
           requestId,
