@@ -12,6 +12,7 @@ import {
   type PriorityAccessExhaustion,
 } from "@m365-copilot/core";
 import {
+  PRIORITY_ACCESS_EXHAUSTED_HEADER,
   ProfileRegistry,
   loadProfilesConfig,
   saveProfilesConfig,
@@ -174,6 +175,65 @@ describe("withProfile hook", () => {
     const seen = withProfile(reg, "conv-8", body, () => currentAccount().name);
     expect(seen).toBe("beta");
     expect(body.model).toBe("claude-opus-4.8");
+  });
+});
+
+describe("withProfile replays a refused turn on another profile", () => {
+  const wall = (): PriorityAccessExhaustion => ({ window: "day", resetsAt: new Date("2099-01-01T00:00:00Z"), message: "out", scope: "account" });
+  afterEach(() => resetPriorityAccessState());
+
+  /** fn: refuses (and records the wall) while in `walledName`'s scope, serving a
+   *  header-marked 429; serves 200 anywhere else. Records the profiles it ran in. */
+  function refusingOn(walledName: string, ran: string[]) {
+    return async () => {
+      const name = currentAccount().name;
+      ran.push(name);
+      if (name === walledName) {
+        runInAccount(profileAccount(walledName), () => notePriorityAccessExhausted(DAILY_TURN_LIMIT_KEY, wall()));
+        return new Response("{}", { status: 429, headers: { [PRIORITY_ACCESS_EXHAUSTED_HEADER]: "account" } });
+      }
+      return new Response("{}", { status: 200 });
+    };
+  }
+
+  it("re-resolves after the wall is recorded and replays on a profile with budget", async () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    const ran: string[] = [];
+    const body = { model: "claude-opus-4.8" };
+    const res = await withProfile(reg, "conv-r", body, refusingOn("ato", ran));
+    expect(res.status).toBe(200);
+    expect(ran).toEqual(["ato", "beta"]); // refused on ato, replayed on beta
+    expect(reg.pinnedProfile("conv-r")).toBe("beta");
+  });
+
+  it("returns the 429 when a native call is parked (never moves a parked turn)", async () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    const ran: string[] = [];
+    const res = await withProfile(reg, "conv-r2", { model: "claude-opus-4.8" }, refusingOn("ato", ran), () => true);
+    expect(res.status).toBe(429);
+    expect(ran).toEqual(["ato"]);
+  });
+
+  it("does not replay an explicit <profile>/ prefix", async () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    const ran: string[] = [];
+    const res = await withProfile(reg, "conv-r3", { model: "ato/claude-opus-4.8" }, refusingOn("ato", ran));
+    expect(res.status).toBe(429);
+    expect(ran).toEqual(["ato"]);
+  });
+
+  it("returns the 429 when no other profile has budget", async () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    // beta already walled, ato walls itself on refusal → nowhere to replay.
+    runInAccount(profileAccount("beta"), () => notePriorityAccessExhausted(DAILY_TURN_LIMIT_KEY, wall()));
+    const ran: string[] = [];
+    const res = await withProfile(reg, "conv-r4", { model: "claude-opus-4.8" }, refusingOn("ato", ran));
+    expect(res.status).toBe(429);
+    expect(ran).toEqual(["ato"]);
   });
 });
 

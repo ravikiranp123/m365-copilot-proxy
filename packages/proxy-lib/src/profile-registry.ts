@@ -43,6 +43,11 @@ export interface ProfilesConfig {
 
 const DEFAULT_PROFILE = "default";
 
+/** Set by the handler on a priority-access 429 returned whole, before any byte
+ *  streams to the client (non-stream path). `withProfile` reads it to replay the
+ *  refused turn on another profile; a streaming turn never carries it. */
+export const PRIORITY_ACCESS_EXHAUSTED_HEADER = "x-m365-priority-access-exhausted";
+
 /** Whether the profile layer is on. */
 export function profilesEnabled(env: EnvLike = process.env): boolean {
   return envFlag("M365_PROFILES", false, env);
@@ -115,6 +120,12 @@ export class ProfileRegistry {
   /** The default profile name. */
   get defaultProfile(): string {
     return this.config.default;
+  }
+
+  /** Whether `name` is a profile listed in profiles.json (an explicit
+   *  `<profile>/` prefix must name one). */
+  isListedProfile(name: string): boolean {
+    return !!this.config.profiles[name];
   }
 
   /** Profiles as listed, each with its enabled flag. */
@@ -300,7 +311,42 @@ export function withProfile<T>(
   isNativeCallParked?: () => boolean,
 ): T {
   if (!registry) return fn();
+  const originalModel = body.model;
   const routed = registry.resolveWithBudget(conversationKey, body.model, isNativeCallParked);
   if (routed.model !== body.model) body.model = routed.model;
-  return runInAccount(routed.scope, fn);
+  const first = runInAccount(routed.scope, fn);
+  // The replay (item 5) only applies to an awaited Response; a synchronous
+  // (test) fn is returned unchanged.
+  if (!(first instanceof Promise)) return first;
+  return replayRefusedTurn(registry, conversationKey, body, fn, routed, originalModel, isNativeCallParked, first) as unknown as T;
+}
+
+/**
+ * Replay a turn that the pinned profile refused for an exhausted priority-access
+ * budget BEFORE anything streamed to the client (a whole 429, marked with
+ * PRIORITY_ACCESS_EXHAUSTED_HEADER). The refusal has now recorded the wall, so a
+ * re-resolve moves to another enabled profile with budget and runs the same
+ * request there (fresh conversation, full-history replay, via the new account
+ * scope's session key). Never for an explicit `<profile>/` prefix, and never
+ * while a native tool call is parked. A streaming refusal (HTTP 200 already
+ * committed) never carries the header, so it is left as today.
+ */
+async function replayRefusedTurn(
+  registry: ProfileRegistry,
+  conversationKey: string | undefined,
+  body: { model: string },
+  fn: () => unknown,
+  routed: RoutedProfile,
+  originalModel: string,
+  isNativeCallParked: (() => boolean) | undefined,
+  firstResult: Promise<unknown>,
+): Promise<unknown> {
+  const res = await firstResult;
+  if (!(res instanceof Response) || !res.headers.get(PRIORITY_ACCESS_EXHAUSTED_HEADER)) return res;
+  if (isNativeCallParked?.()) return res;
+  const slash = originalModel.indexOf("/");
+  if (slash > 0 && registry.isListedProfile(originalModel.slice(0, slash))) return res;
+  const next = registry.resolveWithBudget(conversationKey, routed.model, isNativeCallParked);
+  if (next.name === routed.name) return res;
+  return runInAccount(next.scope, fn);
 }

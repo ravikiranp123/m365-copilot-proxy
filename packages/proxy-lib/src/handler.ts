@@ -82,6 +82,7 @@ import { maxTurnParts, planFullPrompt, planText, turnChunkBytes } from "./replay
 import { estimateTokens, reportsUsage } from "./usage.js";
 import { McpToolBridge } from "./mcp-bridge.js";
 import { tryNativeTurn, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
+import { PRIORITY_ACCESS_EXHAUSTED_HEADER } from "./profile-registry.js";
 import {
   cleanHarnessMessages,
   harnessPromptMode,
@@ -2707,7 +2708,7 @@ function priorityAccessResponse(exhaustion: PriorityAccessExhaustion, model: str
           param: "day",
         },
       },
-      { "Retry-After": String(retryAfter) },
+      { "Retry-After": String(retryAfter), [PRIORITY_ACCESS_EXHAUSTED_HEADER]: "account" },
     );
   }
   const label = exhaustion.model ?? model;
@@ -2727,7 +2728,7 @@ function priorityAccessResponse(exhaustion: PriorityAccessExhaustion, model: str
         param: exhaustion.window,
       },
     },
-    { "Retry-After": String(retryAfter) },
+    { "Retry-After": String(retryAfter), [PRIORITY_ACCESS_EXHAUSTED_HEADER]: exhaustion.window },
   );
 }
 
