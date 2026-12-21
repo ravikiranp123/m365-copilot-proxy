@@ -5,7 +5,7 @@
     "env": {
       "M365_NATIVE_MCP_AGENT_ID": "T_eaf7f8e8-e5a1-d046-5581-b06c4a59ff5e.copilotHarnessAgent",
       "M365_DIRECT_TOOL_HINT": "1",
-      "M365_STREAMHUB_MODEL_VARIANTS": "gpt-6-sol=feature.enableFluxV4; gpt-6.1-sol=feature.enableFluxV4; gpt-6.2-sol=feature.enableFluxV4;gpt-6.1-sol=feature.enableFluxV4"
+      "M365_STREAMHUB_MODEL_VARIANTS": "gpt-6-sol=feature.enableFluxV4;gpt-6.1-sol=feature.enableFluxV4;gpt-6.2-sol=feature.enableFluxV4"
     },
     "observe": {
       "accessLog": true
