@@ -9,9 +9,11 @@ let home: string;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "metering-store-"));
   process.env.M365_CONFIG_DIR = join(home, "cfg");
+  process.env.M365_PROFILES = "1";
 });
 afterEach(() => {
   delete process.env.M365_CONFIG_DIR;
+  delete process.env.M365_PROFILES;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -38,5 +40,12 @@ describe("metering-store", () => {
     runInAccount(a, () => recordMetering({}));
     expect(readMetering(a)).toBeNull();
     expect(readMetering(defaultAccount())).toBeNull();
+  });
+
+  it("writes nothing with the profile layer off (profiles-off matches upstream)", () => {
+    delete process.env.M365_PROFILES;
+    const a = profileAccount("a");
+    runInAccount(a, () => recordMetering({ ClaudeOpusQueryDaily: 1 }));
+    expect(readMetering(a)).toBeNull();
   });
 });

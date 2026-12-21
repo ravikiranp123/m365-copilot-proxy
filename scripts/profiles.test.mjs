@@ -23,10 +23,14 @@ let profilesFile;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "profiles-cli-"));
   process.env.HOME = home;
+  process.env.M365_PROFILES = "1";
   profilesFile = join(home, ".config", "opencode-m365", "profiles.json");
   mkdirSync(join(home, ".config", "opencode-m365"), { recursive: true });
 });
-afterEach(() => rmSync(home, { recursive: true, force: true }));
+afterEach(() => {
+  delete process.env.M365_PROFILES;
+  rmSync(home, { recursive: true, force: true });
+});
 
 function config() {
   return JSON.parse(readFileSync(profilesFile, "utf-8"));

@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWritePrivate } from "./storage.js";
+import { envFlag } from "./env-flags.js";
 import { currentAccount, type AccountScope } from "./account-scope.js";
 
 /** A stored metering snapshot. */
@@ -23,8 +24,11 @@ function meteringFile(scope: AccountScope): string {
   return join(scope.dir, "metering.json");
 }
 
-/** Save the current account's latest metering map. Never throws (best-effort). */
+/** Save the current account's latest metering map. Never throws (best-effort).
+ *  A no-op with the profile layer off (M365_PROFILES unset): the per-profile
+ *  usage snapshot is a profiles-only feature, so profiles-off matches upstream. */
 export function recordMetering(metering: Record<string, number> | null | undefined): void {
+  if (!envFlag("M365_PROFILES")) return;
   if (!metering || Object.keys(metering).length === 0) return;
   try {
     atomicWritePrivate(
