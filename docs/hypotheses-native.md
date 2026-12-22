@@ -138,8 +138,10 @@ hint from Dec 21.
 
 Turn 0 has calls on every model on StreamHub (e.g. Opus 4.8 14/18 and GPT-6.1 Sol 6/6 on Dec 22).
 
-- **H-N1 "Chathub is the only working native path" — DISPROVED.** StreamHub works on every model above once the
-  model has its setting.
+- **Chathub remains the working native path** (no settings needed). StreamHub also works on the models above, but
+  only with each model's setting, and continuation turns are the weak point. Not a replacement for Chathub.
+- **Counts here are not clean evidence.** Turn ≥ 1 rows mix in omp composer predictions (see method note), and the
+  integration-era per-profile logs were aggregated, not re-parsed with the prediction confound removed.
 - **H-N2 "Opus 4.8 native on StreamHub returns an empty turn" — DISPROVED.** The five Dec 21 turns behind it
   predate the hint; with it Opus 4.8 has the highest continuation rate in the table.
 - **F71.24 "Opus on StreamHub has no fix; keep it on Chathub" — superseded** by F71.25 (the hint), as above.
@@ -150,8 +152,13 @@ Turn 0 has calls on every model on StreamHub (e.g. Opus 4.8 14/18 and GPT-6.1 So
 - **The softened continuation hint (`475bb76`) is not shown to fail.** A Dec 22 count of 0 of 8 Opus 5.5 turn-1 calls
   was misread: all 8 were composer predictions, which need no tool. The user sees second-turn tool calls working on
   it, so it stays.
-- **H-N3 "StreamHub reports no metering" (AGENTS.md, §72) — DISPROVED as stated.** 4 StreamHub turns carried
-  `throttling.metering`, all `Claude_Opus`; no other StreamHub tone did in ~600 turns. Intermittent, Opus-only so far.
+- **StreamHub metering is rare, not absent.** 4 StreamHub turns carried `throttling.metering`, all `Claude_Opus`; no
+  other StreamHub tone did in ~600 turns. For accounting, treat StreamHub as unmetered (AGENTS.md §72 stands).
+- **GPT-6.3 Astra is a paid-scenario, credit-billed model** (m365-copilot-api.md; hypotheses §70, §73 F212): on the
+  included scenario it is a downgraded, non-reasoning model, and on the credit-billed account (ato) its siblings
+  `gpt-6.2-astra` / `gpt-6-astra` returned `OutOfCredits` (debug.log, Dec 13). A native setting for it is moot until
+  it is served at all. Self-ID label of the downgrade is unresolved: docs record "GPT-6 reasoning; 2025-12", the
+  user observed a GPT-5 model.
 - **F71.27 "20 tool calls per M365 turn"** — consistent: the single-process log's Opus 5.5 turns stop at 19–20.
 - **Open:** `claude-fable-5.1` (0/6 continuation turns on StreamHub, pre-hint) and `claude-auto` have no setting and
   too few turns; Fable is a Claude model and may need the hint.
