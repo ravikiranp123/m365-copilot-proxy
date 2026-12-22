@@ -79,7 +79,9 @@ Hard-won defaults for working on this proxy. Internalize these before touching a
 - **Native tool-calling is permanently OUT OF SCOPE.** MCP / a full Dataverse bot need a
   Copilot Studio license, which breaks the zero-cost premise (§8.11). Tangents (#2) are
   great — but don't re-open this one; it's a closed dead-end. Tool calling stays
-  prompt-emulated.
+  prompt-emulated. (This fork's native path is different: a declarative Copilot Harness agent that
+  calls the proxy's own `/mcp`, no Copilot Studio licence; it is off unless `M365_NATIVE_MCP_AGENT_ID`
+  is set. See docs/native-mcp.md.)
 
 ## How we work — hypothesis-driven (default)
 
@@ -273,7 +275,8 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
   StreamHub it lowered nothing (0 of 47 turns on Nov 23, 37 of them through the proxy, and 0 of 8 on Dec 15,
   §72 F209), while StreamHub's `Claude_Opus` and `Claude_Sonnet` turns still spent their budgets (7 of 7,
   3 of 3; re-confirmed Dec 15: 4/4 `Claude_Opus` StreamHub turns and 1/1 `Claude_Sonnet` `officeweb` turn).
-  StreamHub reports no `metering`, so the allowances were read with Chathub paid-scenario turns before
+  StreamHub carries no `metering` on almost every turn (4 `Claude_Opus` turns of about 600 did, Dec 22,
+  hypotheses-native §79 F231), so the allowances were read with Chathub paid-scenario turns before
   and after (E-METER repeats it with `scripts/metering.mjs`). So `claude-auto` is sent over StreamHub whatever
   `M365_TRANSPORT` says (`STREAMHUB_MODELS`, `getTransportForModel`), under the paid scenario
   (`PAID_SCENARIO_TONES`), agent-less, and isn't in `meteredBudgetOf`. Don't route it over Chathub.

@@ -1151,7 +1151,7 @@ The on/off variables are the ones described below as "Set to `1` …", and
 | `CHROMIUM_PATH` | Path to Chromium binary for automated login |
 | `M365_AUX_RULES_FILE` | Where the auxiliary-request rules are read from (default `~/.config/opencode-m365/aux-rules.json`). The file recognises a harness's auxiliary requests — omp composer predictions and prompt-cache warms, another harness's title or suggestion calls — so they are served on the shared aux pool instead of opening a thread per session on the session's model. Edits apply without a restart (reloaded on mtime change); without the file the feature is dormant. See [Aux requests](#aux-requests). |
 | `M365_AUX_POOL` | On by default. `0` (or `false`/`off`/`no`) sends a rule-matched aux request back to the normal path, still with no tools and still keyed apart from the main conversation (never advancing it). On, matched requests are served on the shared aux pool. |
-| `M365_AUX_MODEL` | The cheap model the aux pool runs on (default `claude-opus-4.8`). Any model ID. |
+| `M365_AUX_MODEL` | The model the aux pool runs on (default `claude-opus-4.8`: included scenario, unmetered, premium accounts only). Any model ID; a non-premium account needs another one. |
 | `M365_AUX_THREADS` | How many shared M365 threads the aux pool uses at most (default `2`, at least `1`). Created lazily; lowering it never closes an open thread. |
 | `M365_AUX_WINDOW` | How many trailing messages of the conversation each aux turn sees (default `6`, at least `1`). |
 | `M365_AUX_MESSAGE_CHARS` | Per-message character cap on each window message except the final one (default `2000`, at least `0`; `0` disables the cap). |
@@ -1159,6 +1159,8 @@ The on/off variables are the ones described below as "Set to `1` …", and
 | `M365_AUX_WAIT_MS` | How long to wait for a free aux thread when all are busy (default `0`, at least `0`). `0` returns an empty reply at once; a positive value waits that many milliseconds for a thread before giving the empty reply. |
 | `M365_AUX_FULL_MAX_CHARS` | Total character cap on a `fullContext` rule's whole-conversation render (default `0`, at least `0`; `0` = no aux-specific cap, leaving the handler's replay chunking to size it). Over the cap, the system messages and the newest messages that fit are kept, the final message always whole. |
 | `M365_AUX_OPENER` | The sentence prefixed to every aux message, telling the model each message is an independent request and to answer only the current one. A built-in default is used when unset. |
+| `M365_METERING_WARMUP` | On by default with profiles on. At startup each enabled profile gets one `Magic` turn on Chathub under the paid scenario, which spends no allowance and returns the account's allowance map; it is saved as that profile's `metering.json` for the dashboard. One profile at a time, each once per process; a profile added or enabled later is read on the next dashboard refresh. `0` turns it off. |
+| `M365_METERING_WARMUP_GAP_MS` | Pause between two profiles' warm-up turns (default `15000`). |
 
 ### Usage / context-window % in responses
 
@@ -1264,6 +1266,28 @@ Crush's cache warming, safety classifiers) are deliberately not routed. More
 harnesses are easy to add.
 
 The pool's size and windowing are tuned with the `M365_AUX_*` variables above.
+
+## Dashboard
+
+`GET /dashboard` is a read-only page that refreshes every second. It shows:
+
+- **Capacity per metered model:** what's left today and this week across the enabled profiles, against the sum of
+  each profile's full allowance (M365's `…Word` keys). Today is capped by the week. Credit-billed models (their
+  `Word` keys are 0) are left out.
+- **Profiles:** one collapsed row each, with a status dot, conversation count and today's budget; open a row for its
+  per-model numbers and when a block resets.
+- **Conversations:** which conversation is pinned to which profile.
+- **Aux pool:** its model and each thread slot (busy, idle, not opened).
+- **Log:** the last lines of `debug.log` without DEBUG lines, filterable by level and text.
+
+It reads only files the proxy already writes, plus the aux pool's in-memory state, and makes no M365 call. The page
+holds no data; `/dashboard/state` needs the proxy key like every other route. Open `/dashboard#key=<proxy key>` once:
+the browser keeps the key.
+
+**How exact the budget is.** The numbers are M365's own counters as of the last reading. Chathub turns report them
+on every turn; StreamHub turns almost never do, so a profile used over StreamHub shows its last Chathub reading until
+the next one, a restart's warm-up turn, or an `OutOfCredits` answer (recorded at once). "Used" counts drops between
+two readings in the same UTC day or week, including spend from outside the proxy.
 
 ## Config files
 

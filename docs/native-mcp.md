@@ -99,7 +99,7 @@ Shipped overlays: `streamhub` gives the GPT models (6 Sol, 6.1 Sol, 6.2 Sol)
 `feature.enableFluxV4` and the Opus models (4.8, 5.5)
 `continuationHint: true`; the Sonnets get neither, and `chathub` is empty (every
 model gets the code default). A model with no overlay row gets the code default.
-Why, per model, from the worker logs: docs/hypotheses-native.md, *Re-evaluation*.
+Why, per model: docs/hypotheses-native.md §79.
 
 Example user file, adding a chathub variant for one model and turning a hint off:
 
@@ -248,7 +248,7 @@ resend, the queue is dropped and the turn cancelled.
   direct-call hint (`continuationHint`) for Opus 4.8 and 5.5; the Sonnets need
   neither, and FluxV4 breaks Sonnet 4.6 (`InternalError`). GPT-6.3 Astra, Fable
   and `claude-auto` have no setting and are untested. `M365_TRANSPORT` is
-  global. Per-model evidence: docs/hypotheses-native.md, *Re-evaluation*.
+  global. Per-model evidence: docs/hypotheses-native.md §79.
 
 ## Live verification (dev, `:4241`, sequential)
 

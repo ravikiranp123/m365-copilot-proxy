@@ -86,6 +86,11 @@ budget, the request gets today's 429.
 The running proxy reloads `profiles.json` on change, so these take effect without
 a restart.
 
+To see every profile's budget, conversations and the aux pool at once, open the
+proxy's `/dashboard` (README, *Dashboard*). With profiles on, each enabled profile
+gets one free `Magic` turn at startup to read its allowances
+(`M365_METERING_WARMUP`).
+
 ## Native MCP per profile
 
 Each account installs its own Copilot Harness (`pnpm harness:install` per
