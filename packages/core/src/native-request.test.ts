@@ -37,6 +37,16 @@ describe("nativeTurnRouting", () => {
     expect(r.licenseType).toBe("Starter");
   });
 
+  // claude-auto is unmetered Opus 5.5 only over StreamHub: over Chathub's paid
+  // scenario it spends Opus's budget, on the included one it is GPT 5.5 (§62, §72).
+  it("keeps claude-auto on StreamHub's paid scenario under a Chathub transport when a native agent is configured", () => {
+    process.env.M365_NATIVE_MCP_AGENT_ID = AGENT;
+    const r = nativeTurnRouting("claude-auto", undefined, false);
+    expect(r.transport).toBe("streamhub");
+    expect(r.scenario).toBe("OfficeWebPaidCopilot");
+    expect(r.licenseType).toBe("Premium");
+  });
+
   it("keeps a paid Opus (5.5) turn on the paid scenario even when a native agent is configured", () => {
     process.env.M365_TRANSPORT = "streamhub";
     process.env.M365_NATIVE_MCP_AGENT_ID = AGENT;

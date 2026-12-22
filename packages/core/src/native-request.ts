@@ -11,7 +11,7 @@
  *     the plugin-trigger message types so M365 initiates /mcp discovery.
  */
 
-import { getScenarioForModel, getTransport, getTurnRouting, type Transport } from "./copilot.js";
+import { getScenarioForModel, getTransportForModel, getTurnRouting, type Transport } from "./copilot.js";
 import { nativeSettings } from "./native-models.js";
 import { currentAccount } from "./account-scope.js";
 
@@ -55,7 +55,7 @@ export function nativeTurnRouting(model: string, agentId: string | undefined, na
   // unchanged (getTurnRouting).
   const byModelScenario = nativeMcpAgent || nativeMcpConfigured();
   const base = byModelScenario
-    ? { transport: getTransport(), ...getScenarioForModel(model) }
+    ? { transport: getTransportForModel(model), ...getScenarioForModel(model) }
     : getTurnRouting(model);
   const extraVariants = nativeMcpAgent ? nativeSettings(model, base.transport).streamHubVariants : [];
   return { nativeMcpAgent, transport: base.transport, scenario: base.scenario, licenseType: base.licenseType, extraVariants };
