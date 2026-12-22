@@ -95,9 +95,11 @@ The shipped defaults are the tracked `config/native-models.json` (validated by
 default < shipped overlay[transport] < user overlay[transport]. Only the native
 MCP path reads this; agent-less routing is unchanged.
 
-Shipped overlays: `streamhub` gives the GPT-6 Sol family `feature.enableFluxV4`
-and the Opus models `continuationHint: true`; `chathub` is empty (every model
-gets the code default). A model with no overlay row gets the code default.
+Shipped overlays: `streamhub` gives the GPT models (6 Sol, 6.1 Sol, 6.2 Sol,
+6.3 Astra) `feature.enableFluxV4` and the Opus models (4.8, 5.5)
+`continuationHint: true`; the Sonnets get neither, and `chathub` is empty (every
+model gets the code default). A model with no overlay row gets the code default.
+Why, per model, from the worker logs: docs/hypotheses-native.md, *Re-evaluation*.
 
 Example user file, adding a chathub variant for one model and turning a hint off:
 
@@ -239,21 +241,19 @@ resend, the queue is dropped and the turn cancelled.
   next request) is unaffected; this caps calls the model fires within one open
   M365 turn.
 - **One harness per account + agent.** Cross-harness routing is phase-3 work.
-- **StreamHub native MCP: works for Opus 5.5, unproven for Opus 4.8.** The
-  open item recorded here (discovery, then an inline `InputRequired` frame and no
-  `tools/call`) no longer holds for `claude-opus-5.5`: prod has run it on StreamHub
-  since Dec 22, and one turn (cid `945c9ff8…`, 15:41–15:44 UTC) sent 19 HTTP
-  `tools/call`s. `claude-opus-4.8` on StreamHub sent none in 5 native turns on
-  Dec 21, all before the Opus 4.8 routing fixes (`90b8ac0`, `3a0b975`) and under
-  `licenseType=Starter`; re-test it (docs/hypotheses-native.md, *Re-evaluation*).
-  `M365_TRANSPORT` is still global.
+- **StreamHub native MCP works on every model, with the per-model settings.**
+  Turn 0 calls tools on every model. Continuation turns lose them unless the
+  model gets its setting: FluxV4 for the GPT models, the direct-call hint for
+  Opus; the Sonnets need neither, and FluxV4 breaks Sonnet 4.6 (`InternalError`).
+  `M365_TRANSPORT` is still global. Per-model evidence: docs/hypotheses-native.md,
+  *Re-evaluation*.
 
 ## Live verification (dev, `:4241`, sequential)
 
 Run one thread at a time (AGENTS.md rule 1), on the dev agent, against the dev
 origin. Native tool calling was first verified on **Chathub** (the default —
-leave `M365_TRANSPORT` unset); on StreamHub it works for Opus 5.5 and is open
-for Opus 4.8 (Known limits above). The env and commands for the Chathub path:
+leave `M365_TRANSPORT` unset); StreamHub works too with the per-model settings
+(Known limits above). The env and commands for the Chathub path:
 
 ```sh
 HOME=/tmp/m365-ato-home \

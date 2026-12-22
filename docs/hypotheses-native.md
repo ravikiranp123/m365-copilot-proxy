@@ -112,26 +112,45 @@ ato account, HOME=/tmp/m365-ato-home, dev origin on `:4241`.
 - No Disengaged/Apology wording on these native turns (the earlier agent+tool Disengaged was the prompt path).
   Stopped after the one prompt per the "report frames, no retry loops" rule.
 
-## Re-evaluation from the prod debug log (Dec 13–22 2026, no new M365 turns)
+## Re-evaluation from the worker logs (Dec 15–22 2026, no new M365 turns)
 
-Read from `~/.config/opencode-m365/debug.log` (57 MB, 35,513 non-DEBUG lines), turns segmented by their
-`Routing:` line. Segmenting by line order can mix in a concurrent turn's lines; the cases below were read by
-hand.
+Read from the 15 integration-era worker logs (`~/.config/opencode-m365/profiles/*/debug.log`, 278 MB) and the
+single-process log (`debug.log`). A native turn is a `[model] run:` / `runNative:` line with a declarative agent;
+its transport is the next `Routing:` line; a turn "has calls" when at least one `tools/call parked` line names its
+CID before the CID's next turn. Turns that needed no tool count as misses, so the rates are lower bounds, and the
+hint/variant rollouts are dated, not logged per turn: F71.24's FluxV4 per model from Dec 20, F71.25's direct-call
+hint from Dec 21.
 
-- **H-N1 "Chathub is the only working native path" — DISPROVED for Opus 5.5.** `claude-opus-5.5` native
-  turns on StreamHub (`Claude_Opus`, `OfficeWebPaidCopilot`, agent `T_eaf7f8e8…`) sent HTTP `tools/call`s:
-  19 in one turn (cid `945c9ff8…`, Dec 22 15:41–15:44), and 8 of 15 such turns in the log carried at least one.
-  `magic` native turns on StreamHub did the same (39 of 107). The Dec 21 "inline `InputRequired`, no
-  `tools/call`" result no longer describes these models.
-- **H-N2 "Opus 4.8 native on StreamHub returns an empty turn" — OPEN, the evidence is stale.** Five native
-  `claude-opus-4.8` turns on StreamHub (Dec 21 21:08–21:13) were not empty (412–1,059 chars) but sent no
-  `tools/call`, including a direct "Use the read_file tool to read probe.txt" turn. All five ran under
-  `licenseType=Starter`, before `90b8ac0`/`3a0b975` changed Opus 4.8 routing. Probe: one native
-  `claude-opus-4.8` read-a-file turn on each transport, same account and agent.
-- **H-N3 "StreamHub reports no metering" (AGENTS.md, §72) — DISPROVED as stated.** 4 StreamHub turns
-  carried `throttling.metering`, all `Claude_Opus` (2 `officeweb` on Dec 13, 2 `OfficeWebPaidCopilot` native
-  on Dec 22: 15:44 Opus 37/7 left, 16:28 Opus 30/0). No other StreamHub tone did in ~600 turns (`magic` 0/107,
-  `Claude_Fable` 0/194, `Gpt_63_Astra_Reasoning` 0/165), and 13 of 15 Opus paid turns didn't either. So it
-  is intermittent and Opus-only so far; what triggers it is open (the 15:44 reading closed a 3-minute turn
-  with 19 tool calls).
-- **F71 "20 tool calls per M365 turn"** — not contradicted: the largest StreamHub turn above sent 19.
+**StreamHub continuation turns (turn ≥ 1) with a parked call:**
+
+| Model | Before the setting | With it | Setting |
+|---|---|---|---|
+| Opus 4.8 included | 38/84 (45%, Dec 15–20) | 255/269 Dec 21, 80/81 Dec 22 | direct-call hint |
+| Opus 5.5 paid | 10/25 (40%) | 97/143 Dec 21, 70/80 Dec 22 | direct-call hint |
+| GPT-6 Sol included | 0/26 (to Dec 19) | 19/22 (Dec 20) | FluxV4 |
+| GPT-6.2 Sol included | — | 2/5 (Dec 20) | FluxV4 |
+| GPT-6.1 Sol included | 0/9 (Dec 20) | 3/8 (Dec 21) | FluxV4 |
+| GPT-6.3 Astra | 0/49 | not run | FluxV4 (added on this evidence) |
+| Sonnet 5.5 paid | — | 6/6, no setting | neither |
+| Sonnet 4.6 included | — | 7/17, no setting | neither (FluxV4 → `InternalError`, F71.24) |
+
+Turn 0 has calls on every model on StreamHub (e.g. Opus 4.8 14/18 and GPT-6.1 Sol 6/6 on Dec 22).
+
+- **H-N1 "Chathub is the only working native path" — DISPROVED.** StreamHub works on every model above once the
+  model has its setting.
+- **H-N2 "Opus 4.8 native on StreamHub returns an empty turn" — DISPROVED.** The five Dec 21 turns behind it
+  predate the hint; with it Opus 4.8 has the highest continuation rate in the table.
+- **F71.24 "Opus on StreamHub has no fix; keep it on Chathub" — superseded** by F71.25 (the hint), as above.
+- **F71.28 "GPT-6.1 Sol has no tool capability on StreamHub" — DISPROVED.** It calls tools on turn 0 (14 of 18
+  turns since Dec 20) and on 3 of 8 continuation turns with FluxV4. Continuation is weak at small n; FluxV4 stays.
+- **GPT-6.3 Astra has the GPT signature** (0/49 continuation turns without FluxV4, 74% on Chathub), so it now gets
+  FluxV4. Inference from the family, not an A/B: confirm with one three-turn run.
+- **The single-process branch's softened hint didn't work.** `475bb76` rewrote F71.25's text to a sentence that named
+  no tools and dropped the wrapper fallback. On it, Opus 5.5 continuation turns had **0 of 8** calls on Dec 22
+  (every turn 0 had 6–20), including two turns that followed a turn stopped at the 20-call cap. The F71.25 text is
+  restored; it passes the disengage guard as written (no banned words, no sentence-initial imperative).
+- **H-N3 "StreamHub reports no metering" (AGENTS.md, §72) — DISPROVED as stated.** 4 StreamHub turns carried
+  `throttling.metering`, all `Claude_Opus`; no other StreamHub tone did in ~600 turns. Intermittent, Opus-only so far.
+- **F71.27 "20 tool calls per M365 turn"** — consistent: the single-process log's Opus 5.5 turns stop at 19–20.
+- **Open:** `claude-fable-5.1` (0/6 continuation turns on StreamHub, pre-hint) and `claude-auto` have no setting and
+  too few turns; Fable is a Claude model and may need the hint.
