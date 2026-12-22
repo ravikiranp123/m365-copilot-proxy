@@ -188,6 +188,18 @@ describe("enabled / note", () => {
     expect(labelOf({ messages: [user("x")] }, sets)).toBe("a");
   });
 
+  it("route:false keeps a match on the main thread and stops matching", () => {
+    const sets = setOf("a", { name: "probe", contains: "<progress-check>", route: false }, { name: "all", contains: "side" });
+    expect(matchAuxRequest({ messages: [user("side <progress-check>")] }, sets)).toBeNull();
+    expect(matchAuxRequest({ messages: [user("side")] }, sets)).toMatchObject({ rule: "a/all" });
+  });
+
+  it("drops a non-boolean route", () => {
+    const { sets, warnings } = parseAuxRules(JSON.stringify({ a: { rules: [{ contains: "x", route: "no" }] } }));
+    expect(sets).toHaveLength(0);
+    expect(warnings.join()).toContain('"route" must be a boolean');
+  });
+
   it("an entry with only disabled rules is skipped without warning", () => {
     const { sets, warnings } = parseAuxRules(JSON.stringify({ a: { rules: [{ contains: "x", enabled: false }] } }));
     expect(sets).toHaveLength(0);
@@ -276,5 +288,27 @@ describe("loadAuxRules", () => {
     expect(sets.map((s) => s.label)).toContain("omp");
     // The composer-prediction rule matches; the disabled handoff rule does not.
     expect(matchAuxRequest({ messages: [user("<composer-prediction>\nx\n</composer-prediction>")] }, sets)).toMatchObject({ label: "omp" });
+  });
+
+  it("example omp rules follow omp's real side-turn shapes", () => {
+    const sets = loadAuxRules(join(here, "..", "..", "..", "docs", "aux-rules.example.json"));
+    const reminder = "<system-reminder>\nEphemeral side-channel turn; reuses current conversation context.\nTool catalog attached only to keep prompt cache warm; tools NOT available this turn.\n</system-reminder>";
+    const readOnly = "<system-reminder>\nEphemeral side-channel turn; reuses current conversation context.\nOnly these tools run this turn, read-only: read, grep.\n</system-reminder>";
+    const history = [system("You are omp."), user("fix it"), assistant("done")];
+    const rule = (messages: Message[]) => matchAuxRequest({ messages }, sets);
+    // Reminder as developer (→ system) before the side prompt.
+    expect(rule([...history, system(reminder), user("<composer-prediction>\nPredict")])).toMatchObject({ rule: "omp/composer-prediction", fullContext: false });
+    expect(rule([...history, system(reminder), user("<title-request>\nSession UI request")])).toMatchObject({ rule: "omp/title-fork", fullContext: false });
+    expect(rule([...history, system(reminder), user("recap please")])).toMatchObject({ rule: "omp/side-turn-system", fullContext: true });
+    // Reminder sent as a user turn (no developer role).
+    expect(rule([...history, user(reminder), user("recap please")])).toMatchObject({ rule: "omp/side-turn-user", fullContext: true });
+    // Kept on the main thread.
+    expect(rule([...history, system(reminder), user("<progress-check>\nStatus request")])).toBeNull();
+    expect(rule([...history, system(reminder), user("<critical>\nWrite a handoff document for another instance of yourself.")])).toBeNull();
+    expect(rule([...history, system(readOnly), user("/btw what is x")])).toBeNull();
+    expect(rule(history)).toBeNull();
+    // Title / memory calls identified by their system prompt.
+    expect(rule([system("You are a title function for a coding agent. The `<user>` message"), user("<user>hi</user>")])).toMatchObject({ rule: "omp/session-title" });
+    expect(rule([system("You are a precise long-term memory extractor.\n\nExtract"), user("I use pnpm")])).toMatchObject({ rule: "omp/memory-extract" });
   });
 });

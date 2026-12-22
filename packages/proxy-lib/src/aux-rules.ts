@@ -27,8 +27,10 @@
 // Top-level key = label (shown in logs). A rule is an AND of conditions applied
 // to ONE message's text; rules within an entry are OR; the first matching rule
 // wins. Each rule may carry `name` (shown in logs), `enabled` (default true),
-// `fullContext` (default: the entry's, else false) and `note` (documentation
-// only, ignored by the matcher).
+// `fullContext` (default: the entry's, else false), `route` (default true;
+// false ⇒ a match keeps the request on its main thread and stops matching, so
+// a narrow exclusion can sit above a broad catch-all) and `note`
+// (documentation only, ignored by the matcher).
 
 import { statSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -55,6 +57,8 @@ export interface CompiledRule {
   tools?: boolean;
   /** Serve this request with the whole conversation, not a short window. */
   fullContext: boolean;
+  /** false ⇒ a match keeps the request on the main thread (stops matching). */
+  route: boolean;
 }
 
 /** One labelled entry: its rules are OR-ed. */
@@ -82,6 +86,7 @@ const KNOWN_KEYS: Record<string, true> = {
   name: true,
   enabled: true,
   fullContext: true,
+  route: true,
   note: true,
   contains: true,
   notContains: true,
@@ -109,7 +114,7 @@ function compileRule(raw: unknown, name: string, defaultFullContext: boolean): {
   for (const key of Object.keys(obj)) {
     if (!KNOWN_KEYS[key]) return { drop: `unknown key "${key}"` };
   }
-  const rule: CompiledRule = { name, in: "last-user", fullContext: defaultFullContext };
+  const rule: CompiledRule = { name, in: "last-user", fullContext: defaultFullContext, route: true };
   let hasText = false;
 
   for (const key of TEXT_KEYS) {
@@ -144,6 +149,10 @@ function compileRule(raw: unknown, name: string, defaultFullContext: boolean): {
   if (obj.fullContext !== undefined) {
     if (typeof obj.fullContext !== "boolean") return { drop: `"fullContext" must be a boolean` };
     rule.fullContext = obj.fullContext;
+  }
+  if (obj.route !== undefined) {
+    if (typeof obj.route !== "boolean") return { drop: `"route" must be a boolean` };
+    rule.route = obj.route;
   }
   if (obj.note !== undefined && typeof obj.note !== "string") return { drop: `"note" must be a string` };
   return { rule };
@@ -274,12 +283,13 @@ function ruleMatches(rule: CompiledRule, req: AuxMatchRequest): boolean {
   return candidateTexts(rule, req.messages).some((text) => textMatches(rule, text));
 }
 
-/** The first rule across every set that matches `req`, or null. `sets` defaults
- *  to the loaded file. */
+/** The first rule across every set that matches `req`, or null. A matching
+ *  `route: false` rule also yields null: the request stays on its main thread.
+ *  `sets` defaults to the loaded file. */
 export function matchAuxRequest(req: AuxMatchRequest, sets: AuxRuleSet[] = loadAuxRules()): AuxMatch | null {
   for (const set of sets) {
     const rule = set.rules.find((r) => ruleMatches(r, req));
-    if (rule) return { label: set.label, rule: rule.name, fullContext: rule.fullContext };
+    if (rule) return rule.route ? { label: set.label, rule: rule.name, fullContext: rule.fullContext } : null;
   }
   return null;
 }
