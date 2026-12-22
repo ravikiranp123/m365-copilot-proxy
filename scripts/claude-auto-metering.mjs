@@ -4,7 +4,7 @@
 // `Magic` turn (scripts/metering.mjs), which spends none (§65 F184). Sequence, `--gap` seconds apart:
 //
 //   read, then per rep: Claude_Auto over StreamHub (paid scenario, agent-less, self-ID prompt), read;
-//   with --control: Claude_Opus over StreamHub (paid scenario), read.
+//   with --control: Claude_Opus over StreamHub (paid scenario, the same self-ID prompt), read.
 //
 // The control shows the reads see StreamHub spend: it must lower `ClaudeOpusQueryDaily` by 1.
 // Each line of the JSONL output is one turn; the summary prints each read's Opus keys and the delta
@@ -76,7 +76,7 @@ for (let i = 1; i <= reps; i++) {
   await read(`after auto${i}`);
 }
 if (opt.control) {
-  await turn("control", { transport: "streamhub", tone: "Claude_Opus", text: PONG });
+  await turn("control", { transport: "streamhub", tone: "Claude_Opus", text: SELF_ID });
   await read("after control");
 }
 

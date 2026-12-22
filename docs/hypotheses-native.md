@@ -164,4 +164,6 @@ StreamHub as unmetered for accounting: a profile used over StreamHub keeps its l
 - **GPT-6.3 Astra.** Real Astra is served only on the paid scenario and is billed in Copilot credits; on the included
   scenario the tone is a downgraded model that doesn't reason (docs/m365-copilot-api.md; hypotheses §70, §73 F212). Its
   StreamHub later turns made no calls (0/49), but that count includes prediction turns. No setting shipped.
-- **`claude-fable-5.1`** (0/6 later turns, before the hint) and **`claude-auto`**: no setting, too few turns.
+- **`claude-fable-5.1`** (0/6 later turns, before the hint): no setting, too few turns.
+- **`claude-auto`**: a first turn calls tools on StreamHub (1/1 with `read`, hypotheses §80 F234), and its native
+  turns lowered no Opus allowance. Later turns: untested. No setting.

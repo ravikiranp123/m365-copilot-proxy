@@ -10198,3 +10198,32 @@ then a StreamHub `Claude_Opus` turn and a read. Output:
 - The two `ClaudeOpus55…Word` keys moved on neither turn kind.
 
 Same result as §62 F173 (Nov 23) and §72 F209 (Dec 15). `claude-auto` stays in `STREAMHUB_MODELS`.
+
+### F233 — StreamHub `Claude_Opus` on the paid scenario gives the same self-ID as `Claude_Auto` 🟢 (n=1)
+Same account, same prompt, `scripts/claude-auto-metering.mjs --reps 0 --control`: `Claude_Opus` over StreamHub
+answered "I'm Microsoft Copilot, built on Claude Opus 5.5; 2026-06", the same model and cutoff as the three
+`Claude_Auto` turns in F232. The turn lowered `ClaudeOpusQueryDaily` 39 → 38 and `ClaudeOpusQuery75` 29 → 28.
+Output: `.probe-runtime/claude-auto-metering/testuser10001-opus-selfid-20261222T201207.jsonl`.
+
+### F234 — `claude-auto` calls tools on the native MCP path, and those turns lowered no Opus allowance 🟡 (n=1 success)
+Requests through the running proxy (`M365_TRANSPORT=streamhub`, the Copilot Harness agent configured), model
+`testuser10001/claude-auto`, one tool per request, each a fresh conversation. The proxy logged `runNative:
+model=claude-auto` and `Routing: tone=Claude_Auto, scenario=OfficeWebPaidCopilot, transport=streamhub` for each,
+and Microsoft fetched the tool list (`tools/list … tools=1`).
+
+| Tool offered | Model | Result |
+|---|---|---|
+| `read` (`path`) | `claude-auto` | called `read`; after the result, answered with the token, "Claude Opus 5.5; 2026-06" |
+| `read_secret` (no parameters) | `claude-auto` | 0/2: searched for the tool, then "tool not found" |
+| `read_secret` (no parameters) | `claude-opus-5.5` | 0/1: the same "tool not found" |
+
+- `read_secret` failed the same way on `claude-opus-5.5`, which calls tools natively in daily use, so that
+  failure is about the tool, not the model. The names that work in daily use (`read`, `bash`, `grep`, `edit`…)
+  are the ones `claude-auto` was given in the successful run. Why a new tool name isn't found was not
+  established.
+- The successful answer carried a stray `<cite>turn1search1</cite>` after the token.
+- Metering (Chathub `Magic` reads around them): the `claude-auto` native turns left `ClaudeOpusQueryDaily` /
+  `ClaudeOpusQuery75` unchanged (38/28 → 38/28 over the first; 37/27 → 37/27 over the last two). The
+  `claude-opus-5.5` native turn and a `claude-auto` one, read together, lowered them by 1 in total.
+- Only one turn of one conversation was tested; continuation turns (a second tool call after a result) are
+  untested. Output: `.probe-runtime/claude-auto-native/`.

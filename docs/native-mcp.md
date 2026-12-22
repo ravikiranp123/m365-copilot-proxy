@@ -246,8 +246,10 @@ resend, the queue is dropped and the turn cancelled.
   turns). On StreamHub turn 0 calls tools, but continuation turns lose them
   unless the model gets its setting: FluxV4 for the GPT Sol models, the
   direct-call hint (`continuationHint`) for Opus 4.8 and 5.5; the Sonnets need
-  neither, and FluxV4 breaks Sonnet 4.6 (`InternalError`). GPT-6.3 Astra, Fable
-  and `claude-auto` have no setting and are untested. `M365_TRANSPORT` is
+  neither, and FluxV4 breaks Sonnet 4.6 (`InternalError`). GPT-6.3 Astra and
+  Fable have no setting and are untested. `claude-auto` called a tool on its
+  first turn (1/1, hypotheses §80 F234); its later turns are untested. It goes
+  over StreamHub whatever `M365_TRANSPORT` says. Otherwise `M365_TRANSPORT` is
   global. Per-model evidence: docs/hypotheses-native.md §79.
 
 ## Live verification (dev, `:4241`, sequential)
