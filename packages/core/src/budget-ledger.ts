@@ -104,6 +104,16 @@ export function saveWall(
   writeLedger(scope, ledger);
 }
 
+/** Forget the wall under `key` for `scope`. */
+export function dropWall(scope: AccountScope, key: string, now: Date = new Date()): void {
+  if (!ledgerEnabled()) return;
+  const ledger = readLedger(scope);
+  if (!ledger.walls[key]) return;
+  delete ledger.walls[key];
+  ledger.walls = activeWalls(ledger, now);
+  writeLedger(scope, ledger);
+}
+
 /**
  * Count spend for each budget from a fresh metering reading: the drop in the
  * remaining allowance since the last reading (same UTC day / week), else 0 for a

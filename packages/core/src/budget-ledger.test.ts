@@ -72,6 +72,24 @@ describe("budget ledger", () => {
     expect(readLedger(a).walls.opus.resetsAt).toBe("2026-12-23T00:00:00.000Z");
   });
 
+  it("weekly at 0 with some of today left is no wall, and lifts one an earlier reading recorded", () => {
+    const a = profileAccount("a");
+    // A wall recorded from an earlier reading (what weekly 0 used to record).
+    runInAccount(a, () =>
+      notePriorityAccessExhausted("opus", { window: "week", model: "Opus", resetsAt: new Date("2026-12-28T00:00:00Z"), message: "Opus weekly priority access at 0 (metering)" }, now),
+    );
+    resetPriorityAccessState(); // a restart: the wall comes back from the ledger
+    runInAccount(a, () => noteMeteringReading({ ClaudeOpusQueryDaily: 30, ClaudeOpusQuery75: 0 }, now));
+    expect(runInAccount(a, () => activePriorityAccessExhaustion("opus", now))).toBeNull();
+    expect(readLedger(a).walls.opus).toBeUndefined();
+    // A refusal's wall stays until its reset whatever the reading says.
+    runInAccount(a, () =>
+      notePriorityAccessExhausted("opus", { window: "day", resetsAt: new Date("2026-12-23T00:00:00Z"), message: "out" }, now),
+    );
+    runInAccount(a, () => noteMeteringReading({ ClaudeOpusQueryDaily: 30, ClaudeOpusQuery75: 0 }, now));
+    expect(runInAccount(a, () => activePriorityAccessExhaustion("opus", now))?.message).toBe("out");
+  });
+
   it("writes nothing with profiles off", () => {
     delete process.env.M365_PROFILES;
     const a = profileAccount("a");
