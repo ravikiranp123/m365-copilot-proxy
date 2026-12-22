@@ -82,7 +82,7 @@ import { maxTurnParts, planFullPrompt, planText, turnChunkBytes } from "./replay
 import { estimateTokens, reportsUsage } from "./usage.js";
 import { McpToolBridge } from "./mcp-bridge.js";
 import { tryNativeTurn, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
-import { PRIORITY_ACCESS_EXHAUSTED_HEADER } from "./profile-registry.js";
+import { PRIORITY_ACCESS_EXHAUSTED_HEADER, anyProfileHasNativeAgent } from "./profile-registry.js";
 import { isSideChannelRequest } from "./side-channel.js";
 import {
   cleanHarnessMessages,
@@ -365,7 +365,14 @@ export class SessionPool {
   constructor(sessionOptions: ModelSessionOptions = {}) {
     const agentId = sessionOptions.nativeMcpAgentId ?? nativeMcpAgentId();
     this.sessionOptions = agentId ? { ...sessionOptions, nativeMcpAgentId: agentId } : sessionOptions;
-    this.mcpBridge = agentId ? new McpToolBridge() : null;
+    // The bridge is shared by every native-MCP conversation. Build it whenever a
+    // native agent id exists anywhere — the global env id (above) OR any enabled
+    // profile's own id (profiles.json) — so a profile-only native setup still
+    // routes Microsoft's `/<key>/mcp` callbacks to the parked call. The serving
+    // profile's scope supplies its id per turn (ModelSession.nativeMcp /
+    // NativeRunner.run read currentAccount()); the session the pool builds here
+    // carries only the env id, which is why profiles-off behaviour is unchanged.
+    this.mcpBridge = agentId || anyProfileHasNativeAgent() ? new McpToolBridge() : null;
   }
 
   /** Whether any of `callIds` names a native tool call still parked (a held M365

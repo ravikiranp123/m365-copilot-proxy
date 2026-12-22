@@ -8,6 +8,7 @@ import { uploadFile, type FileAnnotation } from "./file-upload.js";
 import { createLogger, trunc } from "./log.js";
 import { awaitTurnBudget } from "./turn-budget.js";
 import { NativeRunner } from "./native-run.js";
+import { currentAccount } from "./account-scope.js";
 import type { CopilotStream } from "./copilot.js";
 
 const log = createLogger("model");
@@ -139,9 +140,15 @@ export class ModelSession implements TurnSession {
     });
   }
 
-  /** Whether this session can run the native MCP path. */
+  /** Whether this session can run the native MCP path. The serving profile's own
+   *  agent id (currentAccount().nativeMcpAgentId, from profiles.json) wins over the
+   *  global M365_NATIVE_MCP_AGENT_ID the pool built the session with — the same
+   *  precedence NativeRunner.run and nativeMcpConfigured use — so a profile whose
+   *  agent id is only in profiles.json still routes native. Outside any profile
+   *  scope currentAccount() is the default account, whose id is that env var, so
+   *  profiles-off behaviour is unchanged. */
   get nativeMcp(): boolean {
-    return !!this.nativeMcpAgentId;
+    return !!(currentAccount().nativeMcpAgentId ?? this.nativeMcpAgentId);
   }
 
   /** Native turns started in the current conversation (0 = this turn opens it). */

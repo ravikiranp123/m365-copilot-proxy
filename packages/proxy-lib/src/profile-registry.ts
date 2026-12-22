@@ -161,6 +161,15 @@ export class ProfileRegistry {
     return profileAccount(name, { nativeMcpAgentId: this.config.profiles[name]?.nativeMcpAgentId });
   }
 
+  /** Whether any enabled profile declares its own native-MCP agent id. The pool
+   *  reads this so the shared MCP bridge exists for a profile whose agent id is
+   *  only in profiles.json (no global M365_NATIVE_MCP_AGENT_ID), letting the
+   *  `/<key>/mcp` callbacks route to the parked call. */
+  hasNativeAgent(): boolean {
+    this.reloadIfChanged();
+    return this.enabledProfiles().some((n) => !!this.config.profiles[n]?.nativeMcpAgentId);
+  }
+
   /**
    * Resolve the profile for `(conversationKey, model)`:
    *   1. an explicit `<profile>/<model>` prefix wins and pins the conversation;
@@ -328,6 +337,12 @@ export function profileRegistryFromEnv(env: EnvLike = process.env): ProfileRegis
 /** For tests: drop the cached process registry. */
 export function resetProfileRegistry(): void {
   cached = undefined;
+}
+
+/** Whether any enabled profile has its own native-MCP agent id. Null registry
+ *  (profiles off) ⇒ false, so the pool then falls back to the env id alone. */
+export function anyProfileHasNativeAgent(env: EnvLike = process.env): boolean {
+  return !!profileRegistryFromEnv(env)?.hasNativeAgent();
 }
 
 /**
