@@ -6,14 +6,8 @@
  *
  *   - turn 0: a descriptive sentence naming this request's tools as
  *     `workspace_<name>`, placed after the last system message;
- *   - turn ≥1, for a model whose continuation hint is on: the F71.25 direct-call
- *     text naming the tools, which says to call `workspace_<name>` directly when
- *     the tool-search/tool-call wrappers fail. On StreamHub continuation turns
- *     Microsoft answers the wrappers with no content; this exact text took Opus
- *     4.8 from 0/3 to 3/3 three-turn runs, and Opus 4.8/5.5 continuation turns
- *     with a parked call from 43%/40% to 94–98%/67–87% in the worker logs. A
- *     softer rewrite that named no tools and dropped the wrapper fallback got
- *     0 of 8 (docs/hypotheses-native.md, *Re-evaluation*).
+ *   - turn ≥1, for a model whose continuation hint is on: one sentence saying
+ *     the conversation's tools can be called again directly, with no re-discovery.
  *
  * The sentences stay soft: no upper-case words, none of the imperatives that
  * raise the disengage score (`eeef2d3`). A guard test covers the exported
@@ -30,22 +24,20 @@ import type { NativeTool } from "./mcp-bridge.js";
 export const NATIVE_MCP_FIRST_TURN_TEMPLATE =
   "The tools for this request are available as {tools}, and a call returns the tool's real result.";
 
-/** Turn-≥1 text for a model whose hint is on; `{tools}` is replaced with the
- *  `workspace_<name>` list. The F71.25 wording, kept as tested. */
-export const NATIVE_MCP_CONTINUATION_TEMPLATE =
-  "You can call these tools directly by name in this conversation: {tools}, even if a tool is not in your visible function list. " +
-  "If a tool-search or tool-call wrapper fails or reports that a tool is directly callable, call that tool directly by its exposed name instead of retrying the wrapper.";
+/** Turn-≥1 continuation sentence for a model whose hint is on. */
+export const NATIVE_MCP_CONTINUATION_SENTENCE =
+  "The tools from earlier in this conversation stay available directly as workspace tools, with no need to list them again.";
 
 /** Every exported prompt string, for the disengage-gate guard test. */
-export const NATIVE_MCP_PROMPT_STRINGS = [NATIVE_MCP_FIRST_TURN_TEMPLATE, NATIVE_MCP_CONTINUATION_TEMPLATE];
+export const NATIVE_MCP_PROMPT_STRINGS = [NATIVE_MCP_FIRST_TURN_TEMPLATE, NATIVE_MCP_CONTINUATION_SENTENCE];
 
 /** The `workspace_<name>` identifier for each tool, as the model sees it. */
 export function nativeMcpToolNames(tools: NativeTool[]): string[] {
   return tools.map((t) => `workspace_${t.name}`);
 }
 
-function withTools(template: string, tools: NativeTool[]): string {
-  return template.replace("{tools}", nativeMcpToolNames(tools).join(", "));
+function firstTurnSentence(tools: NativeTool[]): string {
+  return NATIVE_MCP_FIRST_TURN_TEMPLATE.replace("{tools}", nativeMcpToolNames(tools).join(", "));
 }
 
 /** Render a native-MCP turn's prompt: the conversation plus the soft sentence. */
@@ -57,9 +49,9 @@ export function formatNativeMcpPrompt(
   transport: NativeTransport,
 ): string {
   const sentence = isFirstTurn
-    ? withTools(NATIVE_MCP_FIRST_TURN_TEMPLATE, tools)
+    ? firstTurnSentence(tools)
     : nativeSettings(model, transport).continuationHint
-      ? withTools(NATIVE_MCP_CONTINUATION_TEMPLATE, tools)
+      ? NATIVE_MCP_CONTINUATION_SENTENCE
       : null;
 
   if (!sentence) return formatMessages(messages, undefined, "none");

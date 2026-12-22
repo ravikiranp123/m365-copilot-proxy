@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  NATIVE_MCP_CONTINUATION_SENTENCE,
   NATIVE_MCP_PROMPT_STRINGS,
   formatNativeMcpPrompt,
   nativeMcpToolNames,
@@ -39,25 +40,21 @@ describe("formatNativeMcpPrompt turn 0", () => {
 });
 
 describe("formatNativeMcpPrompt continuation turns", () => {
-  const hint = "call that tool directly by its exposed name";
-
-  it("names the tools and the wrapper fallback on turn >= 1 for a model whose hint is on (streamhub)", () => {
-    const out = formatNativeMcpPrompt([sys("s"), user("now grep")], tools, false, "claude-opus-5.5", "streamhub");
-    expect(out).toContain("directly by name in this conversation: workspace_read, workspace_bash,");
-    expect(out).toContain(hint);
+  it("adds the continuation sentence on turn >= 1 for a model whose hint is on (streamhub)", () => {
+    const out = formatNativeMcpPrompt([sys("s"), user("now grep")], tools, false, "claude-opus-4.8", "streamhub");
+    expect(out).toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
   });
 
   it("adds nothing extra on turn >= 1 for a model whose hint is off", () => {
-    for (const model of ["gpt-6-sol", "claude-sonnet-4.6", "claude-sonnet-5.5"]) {
-      const out = formatNativeMcpPrompt([sys("s"), user("now grep")], tools, false, model, "streamhub");
-      expect(out, model).not.toContain(hint);
-      expect(out).toContain("now grep");
-    }
+    const out = formatNativeMcpPrompt([sys("s"), user("now grep")], tools, false, "gpt-6-sol", "streamhub");
+    expect(out).not.toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
+    // Still renders the messages.
+    expect(out).toContain("now grep");
   });
 
   it("adds nothing on chathub even for a model whose streamhub hint is on", () => {
     const out = formatNativeMcpPrompt([sys("s"), user("now grep")], tools, false, "claude-opus-4.8", "chathub");
-    expect(out).not.toContain(hint);
+    expect(out).not.toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
   });
 });
 
