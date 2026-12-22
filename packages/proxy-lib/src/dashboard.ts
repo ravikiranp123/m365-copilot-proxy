@@ -18,8 +18,7 @@ import { conversationsFile, loadProfilesConfig, profilesFile } from "./profile-r
 
 type Budget = keyof typeof METERED_BUDGETS;
 
-export interface BudgetTotal {
-  label: string;
+export interface BudgetSum {
   /** Sum of the last reported remaining daily/weekly allowance. */
   dailyLeft: number;
   weeklyLeft: number;
@@ -27,12 +26,18 @@ export interface BudgetTotal {
    *  in the same day/week (the server never reports the cap itself). */
   dailyCap: number;
   weeklyCap: number;
-  /** Profiles that have reported this budget at all. */
+}
+
+export interface BudgetTotal extends BudgetSum {
+  label: string;
+  /** Enabled profiles that have reported this budget. */
   profiles: number;
 }
 
 export interface DashboardState {
   now: string;
+  /** Every metered model summed, over enabled profiles. */
+  overall: BudgetSum & { models: number };
   totals: BudgetTotal[];
   profiles: Array<{
     name: string;
@@ -57,7 +62,7 @@ function readJson<T>(path: string, fallback: T): T {
 }
 
 /** The last `maxLines` non-DEBUG lines of the debug log, reading only its tail. */
-export function tailLog(path: string, maxLines = 200, tailBytes = 512 * 1024): string[] {
+export function tailLog(path: string, maxLines = 300, tailBytes = 512 * 1024): string[] {
   if (!existsSync(path)) return [];
   const fd = openSync(path, "r");
   try {
@@ -116,9 +121,18 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
     };
   });
 
+  const overall = { dailyLeft: 0, weeklyLeft: 0, dailyCap: 0, weeklyCap: 0, models: totals.size };
+  for (const t of totals.values()) {
+    overall.dailyLeft += t.dailyLeft;
+    overall.weeklyLeft += t.weeklyLeft;
+    overall.dailyCap += t.dailyCap;
+    overall.weeklyCap += t.weeklyCap;
+  }
+
   const aux = auxConfig(env);
   return {
     now: now.toISOString(),
+    overall,
     totals: [...totals.values()],
     profiles,
     conversations: Object.entries(pins).map(([key, profile]) => ({ key, profile })),
@@ -128,44 +142,163 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
 }
 
 /** The page. It holds no data: it polls /dashboard/state every second with the
- *  proxy key from `#key=…` (kept in localStorage, never sent in a URL). */
-export const DASHBOARD_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>m365 proxy</title>
+ *  proxy key from `#key=…` (kept in localStorage, never sent in a URL).
+ *  String.raw keeps the client script's regexes and escapes verbatim. */
+export const DASHBOARD_HTML = String.raw`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>M365 proxy</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-body{font:13px/1.4 ui-monospace,Menlo,monospace;margin:16px;background:#111;color:#ddd}
-h2{font-size:14px;margin:18px 0 6px;color:#9cf}table{border-collapse:collapse}td,th{padding:2px 10px 2px 0;text-align:left}
-.bar{display:inline-block;width:160px;height:9px;background:#333;vertical-align:middle}.bar i{display:block;height:100%;background:#4a4}
-details{margin:2px 0}summary{cursor:pointer}.off{color:#777}.wall{color:#f77}.busy{color:#fc4}.err{color:#f77}.warn{color:#fc4}
-#logs{white-space:pre-wrap;max-height:45vh;overflow:auto;background:#000;padding:6px}#st{color:#777}
+:root{--bg:#0b0d12;--panel:#141821;--panel2:#1b2030;--line:#262c3a;--fg:#e6e9ef;--muted:#8a93a6;--accent:#7aa2f7;--ok:#4ade80;--warn:#fbbf24;--err:#f87171;--busy:#c084fc}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:14px;padding:12px 24px;background:rgba(11,13,18,.88);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0;font-weight:650}
+.live{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);animation:pulse 2s infinite}
+.dot.stale{background:var(--err);animation:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(74,222,128,.55)}70%{box-shadow:0 0 0 7px rgba(74,222,128,0)}100%{box-shadow:0 0 0 0 rgba(74,222,128,0)}}
+main{padding:20px 24px 40px;max-width:1440px;margin:0 auto;display:grid;gap:18px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi .label{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.07em}
+.kpi .value{font-size:30px;font-weight:650;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.kpi .value small{font-size:14px;color:var(--muted);font-weight:500}
+.kpi .sub{color:var(--muted);font-size:12px}
+.kpi.hero{border-color:#2f3a55;background:linear-gradient(180deg,#18203a,#141821)}
+.meter{height:7px;border-radius:4px;background:var(--panel2);overflow:hidden;margin-top:9px}
+.meter i{display:block;height:100%;border-radius:4px;background:var(--ok);transition:width .4s}
+.meter i.mid{background:var(--warn)}.meter i.low{background:var(--err)}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:0 0 10px;display:flex;align-items:center;gap:10px;font-weight:600}
+.count{background:var(--panel2);border-radius:10px;padding:1px 8px;font-size:11px;color:var(--fg);letter-spacing:0}
+.tools{margin-left:auto;display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:400}
+input[type=search]{background:var(--panel2);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:5px 10px;font:inherit;font-size:12px;width:170px;outline:none}
+input[type=search]:focus{border-color:var(--accent)}
+button{background:var(--panel2);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}
+button:hover{border-color:var(--muted)}button.on{border-color:var(--accent);color:var(--accent)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{color:var(--muted);font-weight:500;font-size:12px;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:7px 8px;border-bottom:1px solid var(--line)}tr:last-child td{border-bottom:0}
+.num{text-align:right}.muted{color:var(--muted)}
+.cell{display:flex;align-items:center;gap:10px}.cell .meter{flex:1;margin:0;min-width:80px}.cell span{min-width:78px;text-align:right;font-size:12px;color:var(--muted)}
+.prof{border-bottom:1px solid var(--line)}.prof:last-child{border-bottom:0}
+.prow{display:grid;grid-template-columns:14px 10px minmax(150px,1.3fr) 64px minmax(170px,2fr) minmax(110px,1fr) 80px;gap:12px;align-items:center;padding:8px 8px;cursor:pointer;border-radius:8px;user-select:none}
+.prow:hover{background:var(--panel2)}
+.caret{color:var(--muted);font-size:11px;transition:transform .15s}.prof.open .caret{transform:rotate(90deg)}
+.sdot{width:9px;height:9px;border-radius:50%}
+.s-ok{background:var(--ok)}.s-out{background:var(--err)}.s-off{background:#4b5263}.s-unk{background:transparent;border:1.5px solid var(--muted)}
+.name{font-weight:600}
+.badge{display:inline-block;font-size:10px;padding:1px 6px;border-radius:6px;margin-left:6px;background:var(--panel2);color:var(--muted);border:1px solid var(--line);font-weight:500;vertical-align:1px}
+.badge.def{color:var(--accent);border-color:#33467a}.badge.out{color:var(--err);border-color:#6b2a2a}.badge.prof-b{margin:0;color:var(--fg)}
+.pdetail{display:none;padding:2px 12px 14px 44px}.prof.open .pdetail{display:block}
+.wall{color:var(--err);font-size:12px;margin-top:8px}
+.grid2{display:grid;grid-template-columns:3fr 2fr;gap:18px}
+.scroll{max-height:320px;overflow:auto}
+.slots{display:flex;flex-wrap:wrap;gap:8px}
+.slot{padding:10px 14px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);font-size:12px;min-width:120px}
+.slot b{display:block;font-size:13px;color:var(--fg)}
+.slot.busy{border-color:var(--busy)}.slot.busy b{color:var(--busy)}
+.slot.empty{border-style:dashed;color:var(--muted)}.slot.empty b{color:var(--muted)}
+#logs{font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:440px;overflow:auto;background:#07090d;border:1px solid var(--line);border-radius:8px;padding:6px 0}
+.ll{display:grid;grid-template-columns:78px 46px 96px 1fr;gap:10px;padding:1px 12px;white-space:pre-wrap;word-break:break-word}
+.ll:hover{background:#10141c}
+.lv-INFO{color:var(--accent)}.lv-WARN{color:var(--warn)}.lv-ERROR{color:var(--err)}
+.ll.ERROR{background:rgba(248,113,113,.06)}.tag{color:var(--busy);overflow:hidden;text-overflow:ellipsis}
+.empty-note{color:var(--muted);padding:10px 4px}
+code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
+#err{display:none;background:#2a1215;border:1px solid #6b2a2a;color:#fecaca;padding:10px 14px;border-radius:10px}
+@media(max-width:960px){.grid2{grid-template-columns:1fr}.prow{grid-template-columns:14px 10px 1fr 60px 1fr}.prow .wide{display:none}}
 </style></head><body>
-<div id="st">loading…</div>
-<h2>Budget (enabled profiles, last reported)</h2><div id="totals"></div>
-<h2>Profiles</h2><div id="profiles"></div>
-<h2>Conversations</h2><div id="convs"></div>
-<h2>Aux pool</h2><div id="aux"></div>
-<h2>Recent log</h2><div id="logs"></div>
+<header><h1>M365 Copilot Proxy</h1><div class="live"><span class="dot" id="dot"></span><span id="st">connecting…</span></div><div class="tools"><button id="pause">Pause</button></div></header>
+<main>
+<div id="err"></div>
+<div class="kpis" id="kpis"></div>
+<section class="card"><h2>Budget by model<span class="tools muted">left / known size, enabled profiles, last reported</span></h2><div id="models"></div></section>
+<section class="card"><h2>Profiles <span class="count" id="pcount"></span><span class="tools"><input type="search" id="pfilter" placeholder="Filter profiles"><button id="hideOff">Hide disabled</button><button id="expand">Expand all</button></span></h2><div id="profiles"></div></section>
+<div class="grid2">
+<section class="card"><h2>Conversations <span class="count" id="ccount"></span><span class="tools"><input type="search" id="cfilter" placeholder="Filter by id or profile"></span></h2><div id="convs" class="scroll"></div></section>
+<section class="card"><h2>Aux pool</h2><div id="aux"></div></section>
+</div>
+<section class="card"><h2>Recent log<span class="tools"><button class="on" data-lv="INFO">info</button><button class="on" data-lv="WARN">warn</button><button class="on" data-lv="ERROR">error</button><input type="search" id="lfilter" placeholder="Filter log"></span></h2><div id="logs"></div></section>
+</main>
 <script>
-const h=location.hash.match(/key=([^&]+)/);if(h){localStorage.m365key=decodeURIComponent(h[1]);history.replaceState(null,"",location.pathname)}
-const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const bar=(l,c)=>c?'<span class="bar"><i style="width:'+Math.round(100*l/c)+'%"></i></span> '+l+'/'+c:'—';
-const open=new Set();let stick=true;
+const $=id=>document.getElementById(id);
+const hk=location.hash.match(/key=([^&]+)/);if(hk){localStorage.m365key=decodeURIComponent(hk[1]);history.replaceState(null,"",location.pathname)}
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=n=>Number(n||0).toLocaleString();
+const pct=(l,c)=>c?Math.max(0,Math.min(100,Math.round(100*l/c))):0;
+const meter=(l,c)=>{const p=pct(l,c);return '<div class="meter"><i class="'+(p<20?"low":p<50?"mid":"")+'" style="width:'+p+'%"></i></div>'};
+const ago=iso=>{if(!iso)return "never";const s=Math.max(0,(Date.now()-Date.parse(iso))/1e3);return s<60?Math.round(s)+"s ago":s<3600?Math.round(s/60)+"m ago":s<86400?Math.round(s/3600)+"h ago":Math.round(s/86400)+"d ago"};
+const until=iso=>{const s=(Date.parse(iso)-Date.now())/1e3;return s<=0?"now":s<3600?Math.round(s/60)+"m":s<86400?(s/3600).toFixed(1)+"h":(s/86400).toFixed(1)+"d"};
+const LEVELS=["INFO","WARN","ERROR"];
+const ui={open:new Set(JSON.parse(localStorage.m365open||"[]")),hideOff:localStorage.m365hideOff==="1",lv:new Set(LEVELS),paused:false};
+let last=null,lastAt=0;const prev={};
+function put(id,html){if(prev[id]!==html){prev[id]=html;$(id).innerHTML=html}}
+function kpi(label,value,sub,extra,cls){return '<div class="card kpi'+(cls?" "+cls:"")+'"><div class="label">'+label+'</div><div class="value">'+value+'</div><div class="sub">'+sub+'</div>'+(extra||"")+'</div>'}
+function cell(l,c){return c?'<div class="cell">'+meter(l,c)+'<span>'+fmt(l)+' / '+fmt(c)+'</span></div>':'<span class="muted">—</span>'}
 function render(s){
- document.getElementById("st").textContent="updated "+new Date(s.now).toLocaleTimeString();
- document.getElementById("totals").innerHTML=s.totals.length?'<table><tr><th>budget</th><th>daily left</th><th>weekly left</th><th>profiles</th></tr>'+s.totals.map(t=>'<tr><td>'+esc(t.label)+'</td><td>'+bar(t.dailyLeft,t.dailyCap)+'</td><td>'+bar(t.weeklyLeft,t.weeklyCap)+'</td><td>'+t.profiles+'</td></tr>').join("")+'</table>':'no metering recorded yet';
- document.getElementById("profiles").innerHTML=s.profiles.map(p=>{
-  const tag=(p.enabled?"":" [disabled]")+(p.isDefault?" [default]":"")+(p.walls.length?' <span class="wall">OUT: '+p.walls.map(w=>esc(w.model)).join(", ")+'</span>':"");
-  const body='<table>'+p.budgets.map(b=>'<tr><td>'+esc(b.label)+'</td><td>'+(b.daily??"?")+'/day '+(b.weekly??"?")+'/week</td><td>used here: '+(b.dayUsed??0)+' today, '+(b.weekUsed??0)+' this week</td></tr>').join("")+'</table>'
-   +p.walls.map(w=>'<div class="wall">'+esc(w.model)+' ('+w.window+') until '+esc(w.resetsAt)+': '+esc(w.message)+'</div>').join("")
-   +'<div class="off">metering as of '+esc(p.meteringAt??"never")+'</div>';
-  return '<details data-n="'+esc(p.name)+'"'+(open.has(p.name)?" open":"")+'><summary class="'+(p.enabled?"":"off")+'">'+esc(p.name)+' — '+p.conversations+' conv'+tag+'</summary>'+body+'</details>'}).join("");
- document.getElementById("convs").innerHTML=s.conversations.length?'<table>'+s.conversations.map(c=>'<tr><td>'+esc(c.key)+'</td><td>'+esc(c.profile)+'</td></tr>').join("")+'</table>':'none';
- document.getElementById("aux").innerHTML=(s.aux.enabled?"on":"off")+", model "+esc(s.aux.model)+", "+s.aux.slots.length+"/"+s.aux.threads+" threads open: "+(s.aux.slots.map(x=>'<span class="'+(x.busy?"busy":"")+'">'+esc(x.key)+(x.busy?" busy":" idle")+'</span>').join(", ")||"none");
- const L=document.getElementById("logs");stick=L.scrollTop+L.clientHeight>=L.scrollHeight-4;
- L.innerHTML=s.logs.map(l=>'<div class="'+(/\\[ERROR\\]/.test(l)?"err":/\\[WARN\\]/.test(l)?"warn":"")+'">'+esc(l)+'</div>').join("");if(stick)L.scrollTop=L.scrollHeight;
+ const o=s.overall,enabled=s.profiles.filter(p=>p.enabled),out=enabled.filter(p=>p.walls.length),busy=s.aux.slots.filter(x=>x.busy).length;
+ const unmetered=enabled.filter(p=>!p.meteringAt).length;
+ put("kpis",
+  kpi("Budget left today",o.dailyCap?fmt(o.dailyLeft)+' <small>/ '+fmt(o.dailyCap)+'</small>':'—',o.dailyCap?pct(o.dailyLeft,o.dailyCap)+'% left · all '+o.models+' metered model'+(o.models===1?'':'s'):'no metering recorded yet',meter(o.dailyLeft,o.dailyCap),"hero")
+  +kpi("Budget left this week",o.weeklyCap?fmt(o.weeklyLeft)+' <small>/ '+fmt(o.weeklyCap)+'</small>':'—',o.weeklyCap?pct(o.weeklyLeft,o.weeklyCap)+'% left · all models summed':'no metering recorded yet',meter(o.weeklyLeft,o.weeklyCap),"hero")
+  +kpi("Profiles",enabled.length+' <small>/ '+s.profiles.length+' enabled</small>',(out.length?'<span style="color:var(--err)">'+out.length+' out of budget</span>':'none out of budget')+(unmetered?' · '+unmetered+' never metered':''))
+  +kpi("Conversations",fmt(s.conversations.length),'on '+new Set(s.conversations.map(c=>c.profile)).size+' profile(s)')
+  +kpi("Aux threads",busy+' <small>busy · '+s.aux.slots.length+'/'+s.aux.threads+' open</small>',s.aux.enabled?'model '+esc(s.aux.model):'pool off'));
+ put("models",s.totals.length?'<table><tr><th>Model</th><th>Left today</th><th>Left this week</th><th class="num">Profiles reporting</th></tr>'
+  +s.totals.map(t=>'<tr><td>'+esc(t.label)+'</td><td>'+cell(t.dailyLeft,t.dailyCap)+'</td><td>'+cell(t.weeklyLeft,t.weeklyCap)+'</td><td class="num">'+t.profiles+'</td></tr>').join("")
+  +'<tr><td><b>All models</b></td><td>'+cell(o.dailyLeft,o.dailyCap)+'</td><td>'+cell(o.weeklyLeft,o.weeklyCap)+'</td><td></td></tr></table>'
+  :'<div class="empty-note">No metering recorded yet. A profile reports its budgets after its first paid-scenario turn.</div>');
+ const q=$("pfilter").value.trim().toLowerCase();
+ const list=s.profiles.filter(p=>(!ui.hideOff||p.enabled)&&(!q||p.name.toLowerCase().includes(q)));
+ put("pcount",list.length===s.profiles.length?String(list.length):list.length+' of '+s.profiles.length);
+ put("profiles",list.length?list.map(p=>{
+  const st=!p.enabled?"off":p.walls.length?"out":p.meteringAt?"ok":"unk";
+  const title={off:"disabled",out:"out of budget",ok:"has budget",unk:"no metering yet"}[st];
+  let dl=0,dc=0;for(const b of p.budgets)if(b.daily!=null){dl+=b.daily;dc+=b.daily+(b.dayUsed||0)}
+  const head='<div class="prow" data-n="'+esc(p.name)+'"><span class="caret">▶</span><span class="sdot s-'+st+'" title="'+title+'"></span>'
+   +'<span><span class="name">'+esc(p.name)+'</span>'+(p.isDefault?'<span class="badge def">default</span>':'')+(p.enabled?'':'<span class="badge">disabled</span>')+(p.walls.length?'<span class="badge out">out: '+esc(p.walls.map(w=>w.model).join(", "))+'</span>':'')+'</span>'
+   +'<span class="muted">'+p.conversations+' conv</span>'
+   +'<span class="wide">'+(dc?'<div class="cell">'+meter(dl,dc)+'<span>'+fmt(dl)+' / '+fmt(dc)+' today</span></div>':'<span class="muted">no metering</span>')+'</span>'
+   +'<span class="muted wide">'+esc(p.budgets.map(b=>b.label).join(", "))+'</span>'
+   +'<span class="muted wide" title="metering '+esc(p.meteringAt||"never")+'">'+ago(p.meteringAt)+'</span></div>';
+  const det='<div class="pdetail">'+(p.budgets.length?'<table><tr><th>Model</th><th class="num">Left today</th><th class="num">Left this week</th><th class="num">Used via proxy today</th><th class="num">Used via proxy this week</th></tr>'
+    +p.budgets.map(b=>'<tr><td>'+esc(b.label)+'</td><td class="num">'+(b.daily??"?")+'</td><td class="num">'+(b.weekly??"?")+'</td><td class="num">'+(b.dayUsed??0)+'</td><td class="num">'+(b.weekUsed??0)+'</td></tr>').join("")+'</table>'
+    :'<div class="empty-note">No metering recorded yet.</div>')
+   +p.walls.map(w=>'<div class="wall">Out of '+esc(w.model)+' ('+esc(w.window)+'), resets in '+until(w.resetsAt)+': '+esc(w.message)+'</div>').join("")
+   +'<div class="muted" style="font-size:12px;margin-top:8px">'+p.conversations+' conversation(s) · metering '+(p.meteringAt?'as of '+esc(new Date(p.meteringAt).toLocaleString()):'never recorded')+'</div></div>';
+  return '<div class="prof'+(ui.open.has(p.name)?" open":"")+'">'+head+det+'</div>';
+ }).join(""):'<div class="empty-note">No profiles match.</div>');
+ const cq=$("cfilter").value.trim().toLowerCase();
+ const cs=s.conversations.filter(c=>!cq||(c.key+" "+c.profile).toLowerCase().includes(cq));
+ put("ccount",String(s.conversations.length));
+ put("convs",cs.length?'<table><tr><th>Conversation</th><th>Profile</th></tr>'+cs.map(c=>'<tr><td title="'+esc(c.key)+'"><code>'+esc(c.key.length>40?c.key.slice(0,18)+"…"+c.key.slice(-12):c.key)+'</code>'+(c.key.startsWith("aux:")?'<span class="badge">aux</span>':'')+'</td><td><span class="badge prof-b">'+esc(c.profile)+'</span></td></tr>').join("")+'</table>':'<div class="empty-note">'+(s.conversations.length?'No conversations match.':'No conversations pinned yet.')+'</div>');
+ const slots=[];
+ for(let i=0;i<Math.max(s.aux.threads,s.aux.slots.length);i++){const x=s.aux.slots[i];slots.push(x?'<div class="slot'+(x.busy?" busy":"")+'"><b>'+esc(x.key)+'</b>'+(x.busy?"serving a request":"idle")+'</div>':'<div class="slot empty"><b>aux:'+i+'</b>not opened yet</div>')}
+ put("aux",'<div style="margin-bottom:12px">'+(s.aux.enabled?'<span style="color:var(--ok)">● on</span>':'<span class="muted">○ off</span>')+' <span class="muted">· model</span> <code>'+esc(s.aux.model)+'</code> <span class="muted">· max '+s.aux.threads+' thread(s)</span></div><div class="slots">'+slots.join("")+'</div>');
+ const lq=$("lfilter").value.trim().toLowerCase();
+ const rows=s.logs.map(l=>{const m=/^\[([^\]]+)\] \[(\w+)\] \[([^\]]+)\] ?([\s\S]*)$/.exec(l);return m?{ts:m[1],lv:m[2],tag:m[3],msg:m[4]}:{ts:"",lv:"",tag:"",msg:l}})
+  .filter(r=>(!LEVELS.includes(r.lv)||ui.lv.has(r.lv))&&(!lq||(r.tag+" "+r.msg).toLowerCase().includes(lq)));
+ const L=$("logs"),stick=L.scrollTop+L.clientHeight>=L.scrollHeight-8;
+ put("logs",rows.length?rows.map(r=>'<div class="ll '+esc(r.lv)+'"><span class="muted" title="'+esc(r.ts)+'">'+esc(r.ts?new Date(r.ts).toLocaleTimeString():"")+'</span><span class="lv-'+esc(r.lv)+'">'+esc(r.lv)+'</span><span class="tag">'+esc(r.tag)+'</span><span>'+esc(r.msg)+'</span></div>').join(""):'<div class="empty-note" style="padding:10px 12px">No matching log lines.</div>');
+ if(stick)L.scrollTop=L.scrollHeight;
 }
-document.addEventListener("toggle",e=>{const n=e.target.dataset?.n;if(n)e.target.open?open.add(n):open.delete(n)},true);
-async function tick(){try{const r=await fetch("/dashboard/state",{headers:localStorage.m365key?{authorization:"Bearer "+localStorage.m365key}:{}});
- if(!r.ok)throw new Error(r.status===401?"401: open /dashboard#key=<proxy key>":"HTTP "+r.status);render(await r.json())}
- catch(e){document.getElementById("st").textContent="error: "+e.message}finally{setTimeout(tick,1000)}}
+const rerender=()=>last&&render(last);
+$("profiles").addEventListener("click",e=>{const row=e.target.closest(".prow");if(!row)return;const n=row.dataset.n;ui.open.has(n)?ui.open.delete(n):ui.open.add(n);localStorage.m365open=JSON.stringify([...ui.open]);row.parentElement.classList.toggle("open",ui.open.has(n))});
+$("expand").addEventListener("click",()=>{const names=last?last.profiles.map(p=>p.name):[];const all=names.length&&names.every(n=>ui.open.has(n));ui.open=new Set(all?[]:names);localStorage.m365open=JSON.stringify([...ui.open]);$("expand").textContent=all?"Expand all":"Collapse all";rerender()});
+$("hideOff").classList.toggle("on",ui.hideOff);
+$("hideOff").addEventListener("click",()=>{ui.hideOff=!ui.hideOff;localStorage.m365hideOff=ui.hideOff?"1":"0";$("hideOff").classList.toggle("on",ui.hideOff);rerender()});
+for(const b of document.querySelectorAll("[data-lv]"))b.addEventListener("click",()=>{const v=b.dataset.lv;ui.lv.has(v)?ui.lv.delete(v):ui.lv.add(v);b.classList.toggle("on",ui.lv.has(v));rerender()});
+for(const id of ["pfilter","cfilter","lfilter"])$(id).addEventListener("input",rerender);
+$("pause").addEventListener("click",()=>{ui.paused=!ui.paused;$("pause").textContent=ui.paused?"Resume":"Pause";$("pause").classList.toggle("on",ui.paused)});
+async function tick(){
+ if(!ui.paused){try{
+  const r=await fetch("/dashboard/state",{cache:"no-store",headers:localStorage.m365key?{authorization:"Bearer "+localStorage.m365key}:{}});
+  if(!r.ok)throw new Error(r.status===401?"Unauthorized. Open /dashboard#key=<proxy key> once; the key is then kept in this browser.":"HTTP "+r.status);
+  last=await r.json();lastAt=Date.now();$("err").style.display="none";render(last);
+ }catch(e){$("err").style.display="block";$("err").textContent="Can't load state: "+e.message}}
+ const stale=ui.paused||!lastAt||Date.now()-lastAt>5e3;
+ $("dot").className="dot"+(stale?" stale":"");
+ $("st").textContent=ui.paused?"paused":lastAt?"live · updated "+new Date(lastAt).toLocaleTimeString():"connecting…";
+ setTimeout(tick,1e3);
+}
 tick();
 </script></body></html>`;
