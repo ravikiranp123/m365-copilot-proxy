@@ -24,6 +24,7 @@
 // weekly one at the next UTC Monday ("wait until Monday").
 
 import { currentAccount } from "./account-scope.js";
+import { activeWalls, ledgerEnabled, readLedger, recordUsage, saveWall } from "./budget-ledger.js";
 
 /** Which budget ran out. */
 export type PriorityAccessWindow = "day" | "week";
@@ -265,22 +266,72 @@ const exhaustions = new Map<string, PriorityAccessExhaustion>();
 // budget by running the lookup inside its scope.
 const scopedKey = (key: string) => `${currentAccount().name}\u0000${key}`;
 
-/** Record that the budget under `key` (a MeteredBudget, or a model ID) ran out. */
+// Walls persisted in each profile's budget ledger (budget-ledger.ts) are loaded
+// once per account, so a restart doesn't forget a refusal and re-hit the wall.
+const hydrated = new Set<string>();
+function hydrate(now: Date): void {
+  const scope = currentAccount();
+  if (hydrated.has(scope.name)) return;
+  hydrated.add(scope.name);
+  for (const [key, w] of Object.entries(activeWalls(readLedger(scope), now))) {
+    const scoped = `${scope.name}\u0000${key}`;
+    if (!exhaustions.has(scoped)) {
+      exhaustions.set(scoped, {
+        window: w.window,
+        ...(w.scope ? { scope: w.scope } : {}),
+        ...(w.model ? { model: w.model } : {}),
+        resetsAt: new Date(w.resetsAt),
+        message: w.message,
+      });
+    }
+  }
+}
+
+/** Record that the budget under `key` (a MeteredBudget, or a model ID) ran out.
+ *  Also persisted to the profile's budget ledger (profiles only). */
 export function notePriorityAccessExhausted(key: string, e: PriorityAccessExhaustion, now: Date = new Date()): void {
+  hydrate(now);
   const scoped = scopedKey(key);
   const known = exhaustions.get(scoped);
-  if (!known || e.resetsAt > known.resetsAt || known.resetsAt <= now) exhaustions.set(scoped, e);
+  if (!known || e.resetsAt > known.resetsAt || known.resetsAt <= now) {
+    exhaustions.set(scoped, e);
+    saveWall(currentAccount(), key, e, now);
+  }
 }
 
 /** The recorded exhaustion under `key`, while it lasts; null once its reset has passed. */
 export function activePriorityAccessExhaustion(key: string, now: Date = new Date()): PriorityAccessExhaustion | null {
+  hydrate(now);
   const scoped = scopedKey(key);
   const known = exhaustions.get(scoped);
   if (known && known.resetsAt <= now) exhaustions.delete(scoped);
   return exhaustions.get(scoped) ?? null;
 }
 
+/**
+ * A metering reading that shows a budget at 0 is a wall before M365 refuses a
+ * turn: record it (weekly 0 wins, it lasts longer), so routing moves off this
+ * profile before spending a request on the refusal. Also counts spend in the
+ * profile's budget ledger. Profiles-only side effects live in budget-ledger.ts.
+ */
+export function noteMeteringReading(metering: Record<string, number> | null | undefined, now: Date = new Date()): void {
+  if (!metering || !ledgerEnabled()) return;
+  const readings: Record<string, { daily?: number; weekly?: number }> = {};
+  for (const [budget, { label }] of Object.entries(METERED_BUDGETS)) {
+    const left = meteredAllowance(metering, budget as MeteredBudget);
+    if (!left) continue;
+    readings[budget] = left;
+    if (left.weekly === 0) {
+      notePriorityAccessExhausted(budget, { window: "week", model: label, resetsAt: nextUtcMonday(now), message: `${label} weekly priority access at 0 (metering)` }, now);
+    } else if (left.daily === 0) {
+      notePriorityAccessExhausted(budget, { window: "day", model: label, resetsAt: nextUtcMidnight(now), message: `${label} daily priority access at 0 (metering)` }, now);
+    }
+  }
+  recordUsage(currentAccount(), readings, now);
+}
+
 /** Forget it. For tests. */
 export function resetPriorityAccessState(): void {
   exhaustions.clear();
+  hydrated.clear();
 }

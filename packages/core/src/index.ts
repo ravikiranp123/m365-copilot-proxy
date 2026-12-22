@@ -99,11 +99,13 @@ export {
   notePriorityAccessExhausted,
   activePriorityAccessExhaustion,
   resetPriorityAccessState,
+  noteMeteringReading,
   DAILY_TURN_LIMIT_KEY,
   type MeteredBudget,
   type PriorityAccessExhaustion,
   type PriorityAccessWindow,
 } from "./priority-access.js";
+export { readLedger, activeWalls, type BudgetLedger } from "./budget-ledger.js";
 
 export {
   currentFramingVariant,
