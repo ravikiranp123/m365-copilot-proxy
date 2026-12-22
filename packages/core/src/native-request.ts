@@ -4,7 +4,8 @@
  * helper returns exactly the fragment session.ts used to build inline.
  *
  * On the native path (the declarative agent attached, `nativeMcp` set) a turn:
- *   - takes its transport from M365_TRANSPORT and scenario/licenseType from the
+ *   - takes its transport from getTransportForModel (M365_TRANSPORT, except
+ *     STREAMHUB_MODELS) and scenario/licenseType from the
  *     upstream per-model routing (getScenarioForModel), never getStreamHubScenario;
  *   - keeps the agent attached on StreamHub (upstream drops it);
  *   - rides the agent in `gpts`/`threadLevelGptId`, omits `plugins`, and declares
@@ -42,7 +43,7 @@ export interface NativeTurnRouting {
 }
 
 /**
- * Resolve a turn's routing. On the native path transport comes from M365_TRANSPORT
+ * Resolve a turn's routing. On the native path transport comes from getTransportForModel
  * and scenario/licenseType from getScenarioForModel; otherwise it is the normal
  * getTurnRouting. Agent-less behaviour is unchanged.
  */
