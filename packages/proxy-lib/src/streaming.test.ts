@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Replace core's ModelSession with a scripted fake so we can exercise the handler's
 // streaming path with no auth/WebSocket. Everything else in core stays real.
@@ -3919,39 +3922,6 @@ describe("a PowerShell command that lost a [Type]: to M365's post-processing (§
   });
 });
 
-describe("omp side-channel requests don't break the next turn's continuation", () => {
-  const opener = { role: "user", content: "run the native tools" };
-  const CACHE_WARM = "<system-reminder>\nEphemeral side-channel turn; reuses current conversation context.\nTool catalog attached only to keep prompt cache warm; tools NOT available this turn.\nDo NOT emit tool calls; reply plain text only.\n</system-reminder>";
-  const PREDICTION = "<composer-prediction>\nPredict the user's next message. Reply with that message only.\n</composer-prediction>";
-  const ask = (pool: InstanceType<typeof SessionPool>, messages: unknown[]) =>
-    handleChatCompletion(ChatCompletionRequest.parse({ model: "claude-sonnet", messages }), pool, { sessionKey: "sid", sessionKeySource: "header:x-session-affinity" });
-
-  it("keeps the main conversation when a cache-warm and a prediction request share the session id", async () => {
-    const pool = new SessionPool();
-    scripted.queue = [{ fullText: "one" }, { fullText: "warm" }, { fullText: "pred" }, { fullText: "two" }];
-    scripted.texts = [];
-    servedBy.length = 0;
-
-    // Turn 1: the real native-shaped turn opens the conversation.
-    await ask(pool, [opener]);
-    // Two omp side-channel turns on the SAME session id: cache-warm, then prediction.
-    // They reuse the opener and would look like continuations, but must not touch
-    // the main conversation's state.
-    await ask(pool, [opener, { role: "assistant", content: "one" }, { role: "user", content: CACHE_WARM }]);
-    await ask(pool, [opener, { role: "assistant", content: "one" }, { role: "user", content: PREDICTION }]);
-    // Turn 2: the real next turn. It must continue turn 1's conversation (same
-    // served session, delta only), not open a fresh one.
-    await ask(pool, [opener, { role: "assistant", content: "one" }, { role: "user", content: "now count the lines" }]);
-    scripted.queue = [];
-
-    expect(servedBy[1]).not.toBe(servedBy[0]); // the cache-warm ran on its own conversation
-    expect(servedBy[2]).not.toBe(servedBy[0]); // the prediction too
-    expect(servedBy[3]).toBe(servedBy[0]); // the real next turn continued turn 1's conversation
-    expect(scripted.texts[3]).toContain("now count the lines");
-    expect(scripted.texts[3]).not.toContain("run the native tools"); // a delta, not a replay
-  });
-});
-
 describe("a conversation M365 has lost (§46)", () => {
   type Msg = { role: string; content: string };
   const ask = (pool: InstanceType<typeof SessionPool>, messages: Msg[], stream = false) =>
@@ -5041,5 +5011,92 @@ describe("the on/off variables, read the same way everywhere (#197)", () => {
       const { usage } = await (await respond(request({ tools: undefined }))).json();
       expect(usage).toMatchObject({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
     }
+  });
+});
+
+// These two load through the mocked core (vi.mock above), so they follow the
+// same post-mock dynamic-import boundary as `./index.js` higher up.
+const { auxPool } = await import("./aux-pool.js");
+const { resetAuxRulesCache } = await import("./aux-rules.js");
+
+describe("aux requests routed to the shared aux pool", () => {
+  const TOOLS = [{ type: "function" as const, function: { name: "bash", description: "run", parameters: { type: "object", properties: {} } } }];
+  let rulesDir: string;
+  let rulesPath: string;
+
+  beforeEach(() => {
+    rulesDir = mkdtempSync(join(tmpdir(), "aux-handler-"));
+    rulesPath = join(rulesDir, "aux-rules.json");
+    writeFileSync(rulesPath, JSON.stringify({ omp: { rules: [{ contains: "<composer-prediction>" }] } }));
+    process.env.M365_AUX_RULES_FILE = rulesPath;
+    resetAuxRulesCache();
+    auxPool.reset();
+    scripted.queue = [];
+    scripted.texts = [];
+    scripted.convs = [];
+    servedBy.length = 0;
+  });
+
+  afterEach(() => {
+    rmSync(rulesDir, { recursive: true, force: true });
+    delete process.env.M365_AUX_RULES_FILE;
+    resetAuxRulesCache();
+    auxPool.reset();
+  });
+
+  const auxBody = (content: string) =>
+    ChatCompletionRequest.parse({
+      model: "claude-sonnet",
+      tools: TOOLS,
+      messages: [
+        { role: "user", content: "the real task" },
+        { role: "assistant", content: "ok" },
+        { role: "user", content },
+      ],
+    });
+
+  it("a matching request never calls pool.resolve, sends one turn with the opener + window and no tools", async () => {
+    const pool = new SessionPool();
+    const resolve = vi.spyOn(pool, "resolve");
+    scripted.queue = [{ fullText: "predicted" }];
+    const res = await handleChatCompletion(auxBody("<composer-prediction>\nguess next\n</composer-prediction>"), pool);
+    expect(res.status).toBe(200);
+    expect(resolve).not.toHaveBeenCalled();
+    expect(scripted.texts).toHaveLength(1);
+    // The opener (M365_AUX_OPENER default) rides on the single aux turn...
+    expect(scripted.texts[0]).toContain("independent request");
+    // ...and no tool framing is sent (tools were stripped).
+    expect(scripted.texts[0]).not.toContain("bash");
+    expect((await res.json()).choices[0].message.content).toBe("predicted");
+  });
+
+  it("two aux requests reuse one aux conversation", async () => {
+    const pool = new SessionPool();
+    scripted.queue = [{ fullText: "p1" }, { fullText: "p2" }];
+    await handleChatCompletion(auxBody("<composer-prediction>one</composer-prediction>"), pool);
+    await handleChatCompletion(auxBody("<composer-prediction>two</composer-prediction>"), pool);
+    expect(scripted.convs).toHaveLength(2);
+    expect(scripted.convs[0]).toBe(scripted.convs[1]); // same pooled thread, released and reused
+  });
+
+  it("a non-matching request is unchanged (uses pool.resolve, keeps its tools)", async () => {
+    const pool = new SessionPool();
+    const resolve = vi.spyOn(pool, "resolve");
+    scripted.queue = [{ fullText: "I'll list the files.\n\n```bash\nls\n```" }];
+    const res = await handleChatCompletion(auxBody("please run the task"), pool);
+    expect(res.status).toBe(200);
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it("M365_AUX_POOL=0 keeps a matching request off the pool (pool.resolve used, still no tools)", async () => {
+    process.env.M365_AUX_POOL = "0";
+    const pool = new SessionPool();
+    const resolve = vi.spyOn(pool, "resolve");
+    scripted.queue = [{ fullText: "predicted" }];
+    const res = await handleChatCompletion(auxBody("<composer-prediction>x</composer-prediction>"), pool);
+    expect(res.status).toBe(200);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(auxPool.size).toBe(0); // the shared pool was never touched
+    delete process.env.M365_AUX_POOL;
   });
 });

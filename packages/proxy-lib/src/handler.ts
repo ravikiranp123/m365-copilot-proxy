@@ -82,8 +82,9 @@ import { maxTurnParts, planFullPrompt, planText, turnChunkBytes } from "./replay
 import { estimateTokens, reportsUsage } from "./usage.js";
 import { McpToolBridge } from "./mcp-bridge.js";
 import { tryNativeTurn, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
-import { PRIORITY_ACCESS_EXHAUSTED_HEADER, anyProfileHasNativeAgent } from "./profile-registry.js";
-import { isSideChannelRequest } from "./side-channel.js";
+import { PRIORITY_ACCESS_EXHAUSTED_HEADER, anyProfileHasNativeAgent, profileRegistryFromEnv, withProfile } from "./profile-registry.js";
+import { matchAuxRequest } from "./aux-rules.js";
+import { auxBody, auxConfig, auxPool, type AuxSlot } from "./aux-pool.js";
 import {
   cleanHarnessMessages,
   harnessPromptMode,
@@ -224,7 +225,7 @@ function recoveryPrompt(body: ChatBody, reason: "confab" | "remote" | "halluc", 
 
 // --- Per-conversation state ---
 
-interface ConversationState {
+export interface ConversationState {
   session: TurnSession;
   sentMessageCount: number;
   lastAccessedAt: number;
@@ -257,6 +258,24 @@ interface ConversationState {
   /** The native MCP turn held open across HTTP requests, when one is in flight
    *  (M365_NATIVE_MCP_AGENT_ID). Null on the prompt-emulated path. */
   nativeTurn?: NativeTurn | null;
+}
+
+/** A fresh conversation state around `session`, with every field at its opening
+ *  value — the one shape SessionPool.resolve and the aux pool both start from. */
+export function freshConversationState(session: TurnSession, runtime: boolean): ConversationState {
+  return {
+    session,
+    sentMessageCount: 0,
+    pendingNote: null,
+    chain: null,
+    lastReply: null,
+    lastAccessedAt: Date.now(),
+    openingChars: 0,
+    openingAnswered: false,
+    replayNext: false,
+    runtime,
+    activeRequests: 0,
+  };
 }
 
 /** What a client echoes back of a reply in its next request: the tool-call ids
@@ -425,10 +444,10 @@ export class SessionPool {
    * that rewrites old replies still continues; with several, guessing would put
    * one session's turn into another's thread.
    */
-  resolve(messages: ParsedMessage[], tools?: ChatBody["tools"], sessionKey?: string, backend: Backend = "chat", sessionKeySource: string = sessionKey ? "body" : "none", sideChannel = false): ConversationState {
+  resolve(messages: ParsedMessage[], tools?: ChatBody["tools"], sessionKey?: string, backend: Backend = "chat", sessionKeySource: string = sessionKey ? "body" : "none"): ConversationState {
     this.evictStale();
 
-    const fingerprint = this.fingerprint(messages, tools, sessionKey, backend, sideChannel);
+    const fingerprint = this.fingerprint(messages, tools, sessionKey, backend);
     const bucket = this.conversations.get(fingerprint) ?? [];
     const candidates = bucket.filter((s) => s.activeRequests === 0 && messages.length > s.sentMessageCount);
     const own = candidates.find((s) => s.lastReply !== null && s.lastReply === replyKey(messages[s.sentMessageCount]))
@@ -456,19 +475,10 @@ export class SessionPool {
     else log.info(`New conversation ${fingerprint}, ${this.size} active`);
     log.debug(`Conversation ${fingerprint} session key source: ${sessionKeySource}`);
     const runtime = backend !== "chat";
-    const state: ConversationState = {
-      session: runtime ? new AetherSession({ mode: backend }) : new ModelSession(this.sessionOptions),
-      sentMessageCount: 0,
-      pendingNote: null,
-      chain: null,
-      lastReply: null,
-      lastAccessedAt: Date.now(),
-      openingChars: 0,
-      openingAnswered: false,
-      replayNext: false,
+    const state = freshConversationState(
+      runtime ? new AetherSession({ mode: backend }) : new ModelSession(this.sessionOptions),
       runtime,
-      activeRequests: 0,
-    };
+    );
     current.push(state);
     this.conversations.set(fingerprint, current);
     this.scheduleRuntimeSweep();
@@ -491,18 +501,13 @@ export class SessionPool {
   // without it they'd share one M365 conversation. Subagents share the parent's
   // session key, so the first message and the tool names still have to be part
   // of the key.
-  private fingerprint(messages: ParsedMessage[], tools?: ChatBody["tools"], sessionKey?: string, backend: Backend = "chat", sideChannel = false): string {
+  private fingerprint(messages: ParsedMessage[], tools?: ChatBody["tools"], sessionKey?: string, backend: Backend = "chat"): string {
     const firstUser = messages.find(m => m.role === "user");
     const text = firstUser ? getMessageContent(firstUser) : "";
     const toolNames = [...new Set((tools ?? []).map(t => t.function.name))].sort().join(",");
     const key = `${toolNames}\n${text}`;
     const scoped = sessionKey ? `${sessionKey}\u0000${key}` : key;
-    // A side-channel request (omp cache-warm / prediction, side-channel.ts) shares
-    // the opener + tools + session key of the main conversation, so without this
-    // it would land in the main conversation's family and advance its state. Key
-    // it into its own throwaway family so the real turns keep continuing cleanly.
-    const scopedChannel = sideChannel ? `\u0002side-channel\u0002${scoped}` : scoped;
-    const payload = backend === "chat" ? scopedChannel : `${backend}\u0001${scopedChannel}`;
+    const payload = backend === "chat" ? scoped : `${backend}\u0001${scoped}`;
     // With a session key, collisions across sessions must be negligible, so use a
     // sha256 prefix; without one, keep the cheap 32-bit hash (its space is fine for
     // opener + tools alone, and the id stays stable for anything that logged it).
@@ -1205,6 +1210,11 @@ export async function handleChatCompletion(
      *  behind a gateway that can't read one. Default: M365_STREAM_ERROR_MODE, then the user-agent.
      *  The native /v1/responses and /v1/messages endpoints read the chunk themselves. */
     streamErrors?: "chunk" | "text";
+    /** Set on the inner call when the handler re-enters itself for an aux request
+     *  (aux-pool.ts): the pooled thread to serve it on. Its presence both skips the
+     *  aux-rule match (no re-routing) and supplies the conversation, so the request
+     *  never touches pool.resolve or the main conversation's state. */
+    auxSlot?: AuxSlot;
   } = {},
 ): Promise<Response> {
   // copilot-api's Codex tool tips contradict the shell routing; Claude Code's and
@@ -1230,24 +1240,40 @@ export async function handleChatCompletion(
   const noteOutcome = (throttled: boolean, cid: string) => { if (chat) noteRequestOutcome(throttled, cid); };
   const sessionKey = scopeSessionKey(opts.sessionKey ?? body.prompt_cache_key ?? body.user ?? undefined);
   const sessionKeySource = opts.sessionKeySource ?? (body.prompt_cache_key ? "body:prompt_cache_key" : body.user ? "body:user" : "none");
-  // omp's cache-warm / prediction side-channel turns reuse the session but are not
-  // real history (side-channel.ts); route them into their own conversation family
-  // so they never advance the main conversation's state and break the next turn.
-  const sideChannel = isSideChannelRequest(body.messages);
-  if (sideChannel) log.debug("Side-channel request (cache-warm / prediction): keyed apart from the main conversation");
-  const conv = pool.resolve(body.messages, body.tools, sessionKey, route.backend, sessionKeySource, sideChannel);
+  // An auxiliary harness request (aux-rules.ts: an omp composer prediction or
+  // cache warm, another harness's title / suggestion call) is not real history.
+  // On the session's own — possibly metered — model it would open a thread per
+  // session with the whole history. Recognised by the user's rules, it is served
+  // instead on a small shared pool of throwaway threads (aux-pool.ts): a short
+  // window of the conversation, the cheap aux model, no tools. The inner call
+  // (opts.auxSlot set) skips this match and takes the slot's conversation, so it
+  // never touches pool.resolve or the main conversation's state. Chat backend only.
+  const aux = chat && !opts.auxSlot ? auxConfig() : null;
+  const auxMatch = aux && aux.enabled ? matchAuxRequest(body) : null;
+  if (aux && auxMatch) {
+    const slot = await auxPool.acquire(aux);
+    if (!slot) {
+      log.info(`Aux request (${auxMatch.rule}): all ${aux.threads} aux threads busy — empty reply`);
+      return emptyCompletion(body);
+    }
+    const auxReq = auxBody({ ...body, model: request.model }, aux, auxMatch.fullContext);
+    const chars = (auxReq.messages[0]?.content as string | undefined)?.length ?? 0;
+    log.info(`Aux request (${auxMatch.rule}, fullContext=${auxMatch.fullContext}, chars=${chars}) → ${slot.key} on ${aux.model}`);
+    const res = await withProfile(profileRegistryFromEnv(), slot.key, auxReq, () =>
+      handleChatCompletion(auxReq as ChatBody, pool, { ...opts, auxSlot: slot }),
+    );
+    return releaseWhenDone(res, () => auxPool.release(slot));
+  }
+  const conv = opts.auxSlot?.conv ?? pool.resolve(body.messages, body.tools, sessionKey, route.backend, sessionKeySource);
   const { session } = conv;
   // The harness saved a long command to a script (longCommandAsScript); run it.
   const last = body.messages[body.messages.length - 1];
   const run = conv.chain && last?.role === "tool" && last.tool_call_id === conv.chain.writeId ? conv.chain.run : null;
   if (conv.chain && !run) conv.pendingNote = null; // its note says the script ran
   conv.chain = null;
-  // A side-channel request (omp cache-warm / prediction) explicitly declares its
-  // tools unavailable ("reply plain text only"), so serve it as a plain agent-less
-  // chat turn: ignoring its tool catalog keeps it off the native path, so it never
-  // opens a competing native-MCP conversation whose discovery races the real
-  // turn's /mcp callbacks (which starved them and returned "NO CONTENT AVAILABLE").
-  const hasTools = !sideChannel && body.tools && body.tools.length > 0 && body.tool_choice !== "none";
+  // An aux request (handled above) is re-entered with its tools stripped, so it
+  // reaches here with none and serves as a plain agent-less chat turn.
+  const hasTools = body.tools && body.tools.length > 0 && body.tool_choice !== "none";
   const requestedModel = route.model;
   const turnOptions = { reasoningEffort: body.reasoning_effort };
 
@@ -2769,6 +2795,76 @@ function sseResponse(stream: ReadableStream, headers: Record<string, string> = {
   return new Response(stream, {
     headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", ...headers },
   });
+}
+
+/** A valid, empty assistant turn (`finish_reason: "stop"`, no content), as a JSON
+ *  completion or an SSE stream to match the request. Returned when every aux
+ *  thread is busy and the request would rather see nothing than wait: an aux
+ *  request is throwaway, so an empty reply is the cheap, correct answer. */
+function emptyCompletion(body: ChatBody): Response {
+  const id = `chatcmpl-${crypto.randomUUID()}`;
+  const created = Math.floor(Date.now() / 1000);
+  const emptyUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  if (!body.stream) {
+    return jsonResponse(200, {
+      id, object: "chat.completion", created, model: body.model,
+      choices: [{ index: 0, message: { role: "assistant", content: "" }, finish_reason: "stop" }],
+      usage: emptyUsage,
+    });
+  }
+  const includeUsage = !!body.stream_options?.include_usage;
+  const base = { id, object: "chat.completion.chunk", created, model: body.model };
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      const send = (obj: unknown) => controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`));
+      send({ ...base, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] });
+      send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], ...(includeUsage ? { usage: emptyUsage } : {}) });
+      controller.enqueue(enc.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+  return sseResponse(stream);
+}
+
+/** Return `res` to the client while calling `release` exactly once when its body
+ *  is fully read or the client cancels. A non-streaming Response has its whole
+ *  body already built, so it releases immediately; only an SSE stream is wrapped
+ *  so the aux slot is freed when the turn is actually done. */
+function releaseWhenDone(res: Response, release: () => void): Response {
+  const streaming = (res.headers.get("Content-Type") ?? "").includes("text/event-stream");
+  if (!res.body || !streaming) {
+    release();
+    return res;
+  }
+  let released = false;
+  const done = () => {
+    if (released) return;
+    released = true;
+    release();
+  };
+  const reader = res.body.getReader();
+  const stream = new ReadableStream({
+    async pull(controller) {
+      try {
+        const { done: finished, value } = await reader.read();
+        if (finished) {
+          controller.close();
+          done();
+          return;
+        }
+        controller.enqueue(value);
+      } catch (err) {
+        done();
+        controller.error(err);
+      }
+    },
+    cancel(reason) {
+      done();
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(stream, { status: res.status, headers: res.headers });
 }
 
 function rateLimitMessage(throttle: { current: number; max: number } | null): string {
