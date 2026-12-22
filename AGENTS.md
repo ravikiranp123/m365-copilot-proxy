@@ -281,6 +281,9 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
   and after (E-METER repeats it with `scripts/claude-auto-metering.mjs`). So `claude-auto` is sent over StreamHub whatever
   `M365_TRANSPORT` says (`STREAMHUB_MODELS`, `getTransportForModel`), under the paid scenario
   (`PAID_SCENARIO_TONES`), agent-less, and isn't in `meteredBudgetOf`. Don't route it over Chathub.
+  It is refused once Opus's allowance is out, though its turns don't lower it: at 30 today / 0 this week
+  `Claude_Auto` got `OutOfCredits` / `ModelQuotaExhausted` (§80 F235), so `gatingBudgetOf` maps it to
+  Opus's budget for routing and walls. A weekly 0 refuses `Claude_Opus` too, with some of today left.
   The web client's own "Opus 5.5" item sends `Claude_Opus`, and its selector has no `Claude_Auto` item
   (F177; `scripts/chathub-tones.mjs` lists the selector's items with no chat turn, F178). Microsoft can
   start charging these turns at any time without notice: re-run the probe before relying on it. See

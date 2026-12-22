@@ -771,7 +771,10 @@ which self-identifies as Claude Opus 5.5 on the paid scenario. Over Chathub ever
 costs one unit of Opus's quota, as `claude-opus` does. Over StreamHub, the new web client's transport,
 none of its turns did, while `claude-opus` turns sent over StreamHub still did
 ([hypotheses §62](docs/hypotheses.md)). So the proxy sends `claude-auto` over StreamHub, under the paid
-scenario and agent-less, whatever `M365_TRANSPORT` says. Premium accounts only. No field in the
+scenario and agent-less, whatever `M365_TRANSPORT` says. Premium accounts only. It still needs some of
+Opus's quota left: on an account with 30 left today and 0 this week, `claude-auto` was refused with
+`OutOfCredits` ("…priority access to the Opus model for the week"), so the proxy treats a profile whose
+Opus quota is out as out for `claude-auto` too ([hypotheses §80 F235](docs/hypotheses.md)). No field in the
 frames M365 sends names the model that answers. The web client's own "Opus 5.5" item sends `Claude_Opus`,
 and its model selector has no item that sends `Claude_Auto` ([hypotheses §62 F177](docs/hypotheses.md));
 `scripts/chathub-tones.mjs` lists the selector's items for your account, with no chat turn.
@@ -1272,9 +1275,9 @@ The pool's size and windowing are tuned with the `M365_AUX_*` variables above.
 `GET /dashboard` is a read-only page that refreshes every second. It shows:
 
 - **Capacity per metered model:** what's left today and this week across the enabled profiles, against the sum of
-  each profile's full allowance (M365's `…Word` keys). Today and the week are separate: a profile whose week is at 0
-  is still served until today's runs out, so it isn't marked out. Credit-billed models (their `Word` keys are 0) are
-  left out.
+  each profile's full allowance (M365's `…Word` keys). A profile whose week is at 0 is refused even with some of today
+  left, so it is marked out until Monday and its today's figure doesn't count towards what's left. Credit-billed models
+  (their `Word` keys are 0) are left out.
   Under each bar: what's been used today and this week, the pace (turns an hour today, a day this week), and whether
   what's left lasts until the reset at that pace or when it runs out.
 - **Profiles:** one collapsed row each, with a status dot, conversation count and today's budget; open a row for its

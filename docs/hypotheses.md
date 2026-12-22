@@ -7843,7 +7843,7 @@ replies on a premium account each Claude item names a policy in `policyExpressio
 model."`, and the GPT items have `policyExpression: null`. So a Claude item in a premium account's list
 can still show as disabled in the client.
 
-### H62a — does `claude-auto` still answer once Opus's daily budget is used up? 🔴
+### H62a — does `claude-auto` still answer once Opus's daily budget is used up? 🔴 (weekly: no, §80 F235)
 If it does, `M365_OPUS_FALLBACK_MODEL=claude-auto` serves a `claude-opus` client Opus 5.5 (by self-ID)
 after Opus's budget is used up; the proxy already accepts it as a fallback, since it isn't metered.
 Falsified by an `OutOfCredits` turn on `claude-auto` while `ClaudeOpusQueryDaily` reads 0. The probe
@@ -10227,3 +10227,46 @@ and Microsoft fetched the tool list (`tools/list … tools=1`).
   `claude-opus-5.5` native turn and a `claude-auto` one, read together, lowered them by 1 in total.
 - Only one turn of one conversation was tested; continuation turns (a second tool call after a result) are
   untested. Output: `.probe-runtime/claude-auto-native/`.
+
+### F235 — with Opus's week at 0 and 30 left today, `Claude_Auto` and `Claude_Opus` were both refused 🟢 (n=1 each, plus 1 through the proxy)
+Account ato (premium), `scripts/claude-auto-metering.mjs --reps 1 --control`, StreamHub, paid scenario, 30 s
+apart. Output: `.probe-runtime/claude-auto-metering/ato-weekly0-20261222T202816.jsonl`.
+
+| Turn | Result | `ClaudeOpusQueryDaily` / `ClaudeOpusQuery75` after |
+|---|---|---|
+| baseline read | — | 30 / 0 |
+| `Claude_Auto` self-ID | `OutOfCredits`, `ModelQuotaExhausted`: "You've used your available priority access to the Opus model for the week…" | 30 / 0 |
+| `Claude_Opus` self-ID | `OutOfCredits`: "This model requires AI credits. Contact your admin to purchase or enable credits." | 29 / 0 |
+
+- The proxy's log has the same `Claude_Auto` refusal on ato at 20:17 UTC on a real omp request
+  (`OutOfCredits`, `ModelQuotaExhausted`, `modelId: Claude_Opus`). That StreamHub turn carried a `metering`
+  map, reading 30 today / 0 this week.
+- So a weekly allowance at 0 refuses both tones, whatever is left today, and `Claude_Auto` is gated on Opus's
+  allowance though its turns don't lower it (F232).
+- The refused `Claude_Opus` turn still lowered today's allowance by 1. No proxy request ran on ato between the
+  two reads (debug log), so the refusal itself was charged (n=1).
+- Untested: whether `Claude_Auto` is refused when today's allowance is 0 and the week's isn't (H62a).
+
+**Shipped:** a metering reading with the week at 0 walls the budget until Monday again (`noteMeteringReading`),
+and `gatingBudgetOf` maps `claude-auto` to Opus's budget for profile routing, the pre-turn 429 and the
+refusal wall. The dashboard counts a profile's today as 0 when its week is 0.
+
+### Opus allowance across the enabled profiles, 2026-12-22 ~20:35 UTC
+One `Magic` read per profile (`scripts/metering.mjs`), `ClaudeOpusQueryDaily` / `ClaudeOpusQuery75`:
+
+| Profile | Today | This week |
+|---|---|---|
+| ato | 29 | 0 |
+| t10011 | 10 | 19 |
+| testuser1 | 32 | 65 |
+| testuser10 | 36 | 64 |
+| testuser100 | 33 | 61 |
+| testuser1000 | 36 | 62 |
+| testuser10000 | 36 | 67 |
+| testuser10001 | 37 | 27 |
+| testuser10002 | 34 | 56 |
+| testuser10003 | 7 | 34 |
+| testuser10004 | 37 | 62 |
+| testuser10005 | 35 | 61 |
+| testuser10006 | 33 | 61 |
+| ravi | 40 | 43 |
