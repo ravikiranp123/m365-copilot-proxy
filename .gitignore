@@ -48,9 +48,8 @@ scripts/da-app/pkg-remote-mcp-*/
 scripts/da-app/.remote-mcp-*/
 scripts/da-app/copilot-harness*.zip
 
-# Local probe results and integration-era state: per-account, some private.
+# Local probe results and backups of the removed integration-era config: per-account, some private.
 # The in-process profiles live in ~/.config/opencode-m365/profiles.json.
 .probe-runtime/
-config/profiles.json
-config/tool-catalog-state.json
+config/*.bak-*
 .DS_Store
