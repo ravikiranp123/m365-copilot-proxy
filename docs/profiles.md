@@ -74,12 +74,14 @@ budget, the request gets today's 429.
 
 | Command | Effect |
 |---|---|
-| `list` | profiles with their flags (enabled/default/harness) and conversation counts |
-| `add <name> [--email E --password P --mfa SEED] [--no-signin]` | write `secrets.json`, then sign in **headlessly** so a bad credential fails now; the first profile becomes the default |
+| `list` (`ls`) | profiles with their flags (enabled/default/harness) and conversation counts |
+| `add <name> [--email E --password P --mfa SEED] [--secrets FILE] [--native-agent T_...] [--no-signin]` | write `secrets.json` (or copy `--secrets`), then sign in **headlessly** so a bad credential fails now; the first profile becomes the default. `--native-agent` records the profile's own harness agent id (else the global `M365_NATIVE_MCP_AGENT_ID` applies). `--mfa-secret` is accepted for `--mfa`; the worker-era `--port`, `--agent` and `--data-dir` are refused, as is any unknown flag |
 | `rm <name> [--purge]` | remove the profile and its conversation pins; `--purge` also deletes its directory |
 | `enable <name>` / `disable <name>` | a disabled profile gets no new conversations |
 | `default <name>` | set the default profile |
-| `usage` | each profile's last priority-access budgets (read from its recorded `metering.json`; run a paid-scenario turn first) |
+| `usage [all\|<name>...]` | each named profile's last priority-access budgets (read from its recorded `metering.json`; run a paid-scenario turn first) |
+| `sync` | read the running proxy's `/v1/models` (with `M365_PROXY_KEY`/`_FILE` when set) and write them as pi's `m365` provider in `~/.pi/agent/models.json` (`M365_PI_AGENT_DIR` / `PI_CODING_AGENT_DIR` override), replacing that provider's model list and leaving every other provider untouched |
+| `start` / `stop` / `restart [all\|<name>...]`, `status` | proxy lifecycle for proxyctl's `external` mode; names enable (start) or disable (stop) those profiles |
 
 The running proxy reloads `profiles.json` on change, so these take effect without
 a restart.

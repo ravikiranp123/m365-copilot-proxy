@@ -12,6 +12,9 @@ import {
   cmdSetDefault,
   cmdSetEnabled,
   cmdUsage,
+  cmdSync,
+  main,
+  parseArgs,
 } from "./profiles.mjs";
 
 // The CLI resolves profile dirs through core's profileAccount(), which is rooted
@@ -106,6 +109,67 @@ describe("profiles CLI", () => {
 
   it("rejects a name with a slash", async () => {
     await expect(cmdAdd("a/b", { profilesFile, signIn: false })).rejects.toThrow(/Invalid profile name/);
+  });
+
+  it("add --secrets copies the file, --mfa-secret aliases --mfa, --native-agent pins the agent", async () => {
+    const src = join(home, "secrets.src.json");
+    writeFileSync(src, JSON.stringify({ email: "s@x.invalid", password: "p", mfaSecret: "m" }));
+    await cmdAdd("sec", { profilesFile, secrets: src, nativeAgent: "T_x.copilotHarnessAgent", signIn: false });
+    const dir = join(home, ".config", "opencode-m365", "profiles", "sec");
+    expect(JSON.parse(readFileSync(join(dir, "secrets.json"), "utf-8")).email).toBe("s@x.invalid");
+    expect(config().profiles.sec).toEqual({ enabled: true, nativeMcpAgentId: "T_x.copilotHarnessAgent" });
+    expect(parseArgs(["add", "x", "--mfa-secret", "SEED"]).flags["mfa-secret"]).toBe("SEED");
+  });
+
+  it("refuses retired and unknown flags instead of swallowing them", async () => {
+    await expect(main(["add", "x", "--port", "4143"])).rejects.toThrow(/--port is not used/);
+    await expect(main(["add", "x", "--bogus", "1"])).rejects.toThrow(/Unknown flag for add: --bogus/);
+    await expect(main(["usage", "--purge"])).rejects.toThrow(/Unknown flag for usage/);
+    expect(() => parseArgs(["add", "x", "--email"])).toThrow(/needs a value/);
+  });
+
+  it("usage limits to the named profiles and rejects an unknown one", async () => {
+    await cmdAdd("ato", { profilesFile, email: "a", password: "p", mfa: "m", signIn: false });
+    await cmdAdd("beta", { profilesFile, email: "b", password: "p", mfa: "m", signIn: false });
+    const lines = await cmdUsage({ profilesFile, names: ["beta"] });
+    expect(lines.every((l) => l.startsWith("beta"))).toBe(true);
+    await expect(cmdUsage({ profilesFile, names: ["nope"] })).rejects.toThrow(/No such profile: nope/);
+  });
+
+  it("sync replaces pi's m365 models with the proxy's bare ids, keeping other providers", async () => {
+    const agentDir = join(home, ".pi", "agent");
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(join(agentDir, "models.json"), JSON.stringify({
+      providers: {
+        ollama: { baseUrl: "http://localhost:11434/v1", models: [{ id: "llama" }] },
+        m365: { baseUrl: "http://localhost:4141/v1", models: [{ id: "retired-model", name: "retired-model" }] },
+      },
+      other: 1,
+    }));
+    const keyFile = join(home, "key");
+    writeFileSync(keyFile, "sekret\n");
+    let seen;
+    const fetchImpl = async (url, init) => {
+      seen = { url, auth: init.headers.Authorization };
+      return { ok: true, json: async () => ({ data: [{ id: "claude-opus-4.8" }, { id: "gpt-6-sol" }, { id: "ato/claude-opus-4.8" }, { id: "gpt-6-sol" }] }) };
+    };
+    const out = await cmdSync({ env: { PORT: "4999", M365_PROXY_KEY_FILE: keyFile }, fetchImpl, agentDir });
+    expect(seen).toEqual({ url: "http://localhost:4999/v1/models", auth: "Bearer sekret" });
+    expect(out[0]).toMatch(/wrote 2 model\(s\)/);
+    const written = JSON.parse(readFileSync(join(agentDir, "models.json"), "utf-8"));
+    expect(written.other).toBe(1);
+    expect(written.providers.ollama.models).toEqual([{ id: "llama" }]);
+    expect(written.providers.m365).toMatchObject({ baseUrl: "http://localhost:4999/v1", apiKey: "sekret", api: "openai-completions" });
+    expect(written.providers.m365.models.map((m) => m.id)).toEqual(["claude-opus-4.8", "gpt-6-sol"]);
+  });
+
+  it("sync fails loudly on a bad response and on an empty catalog", async () => {
+    const agentDir = join(home, ".pi", "agent");
+    await expect(cmdSync({ env: {}, agentDir, fetchImpl: async () => ({ ok: false, status: 401, statusText: "Unauthorized" }) }))
+      .rejects.toThrow(/returned 401/);
+    await expect(cmdSync({ env: {}, agentDir, fetchImpl: async () => ({ ok: true, json: async () => ({ data: [] }) }) }))
+      .rejects.toThrow(/no usable models/);
+    expect(existsSync(join(agentDir, "models.json"))).toBe(false);
   });
 
   it("rejects a path-traversal name and never purges the config dir", async () => {

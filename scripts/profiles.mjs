@@ -4,12 +4,14 @@
 // browser-profile/, agent-id.json) plus an entry in profiles.json.
 //
 //   pnpm profiles list
-//   pnpm profiles add <name> [--email E --password P --mfa SEED] [--no-signin]
+//   pnpm profiles add <name> [--email E --password P --mfa SEED] [--secrets FILE]
+//                            [--native-agent T_...] [--no-signin]
 //   pnpm profiles rm <name> [--purge]
 //   pnpm profiles enable <name>
 //   pnpm profiles disable <name>
 //   pnpm profiles default <name>
-//   pnpm profiles usage
+//   pnpm profiles usage [all|<name>...]
+//   pnpm profiles sync                   write the running proxy's models to pi
 //   pnpm profiles start [all|<name>...]   start the proxy (names: enable those profiles)
 //   pnpm profiles stop [all|<name>...]    stop the proxy (names: disable those profiles)
 //   pnpm profiles restart [all|<name>...]
@@ -27,9 +29,10 @@
 // Named .mjs (not profiles.ts) to match the repo's other CLIs (harness-install,
 // harness-grant), which run as Node ESM and import the built dist.
 
-import { existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
@@ -98,8 +101,12 @@ export async function cmdAdd(name, opts = {}) {
   const scope = profileAccount(name);
   mkdirSync(scope.dir, { recursive: true, mode: 0o700 });
 
-  // Write secrets.json unless one is already there and no credentials were given.
-  if (opts.email || opts.password || opts.mfa || !existsSync(scope.secretsFile)) {
+  // Credentials: --secrets copies a secrets.json; inline flags write one;
+  // otherwise keep an existing file or prompt for one.
+  if (opts.secrets) {
+    if (!existsSync(opts.secrets)) throw new Error(`--secrets file not found: ${opts.secrets}`);
+    copyFileSync(opts.secrets, scope.secretsFile);
+  } else if (opts.email || opts.password || opts.mfa || !existsSync(scope.secretsFile)) {
     const creds = {
       email: opts.email ?? (await prompt("email: ")),
       password: opts.password ?? (await prompt("password: ", true)),
@@ -126,7 +133,11 @@ export async function cmdAdd(name, opts = {}) {
   }
 
   const enabled = !signInError;
-  config.profiles[name] = { ...(config.profiles[name] ?? {}), enabled };
+  config.profiles[name] = {
+    ...(config.profiles[name] ?? {}),
+    enabled,
+    ...(opts.nativeAgent ? { nativeMcpAgentId: opts.nativeAgent } : {}),
+  };
   if (enabled && (first || !config.profiles[config.default])) config.default = name;
   saveProfilesConfig(path, config);
 
@@ -184,13 +195,15 @@ export async function cmdSetDefault(name, opts = {}) {
   return `Default profile is now ${name}.`;
 }
 
-export async function cmdUsage({ profilesFile } = {}) {
+export async function cmdUsage({ profilesFile, names: wanted = ["all"] } = {}) {
   const path = profilesFile ?? (await resolveProfilesFile());
   const { loadProfilesConfig } = await proxyLib();
   const { profileAccount, readMetering, METERED_BUDGETS, meteredAllowance } = await core();
   const config = loadProfilesConfig(path);
-  const names = Object.keys(config.profiles);
-  if (names.length === 0) return ["No profiles configured."];
+  const all = Object.keys(config.profiles);
+  if (all.length === 0) return ["No profiles configured."];
+  const names = wanted.includes("all") ? all : [...new Set(wanted)];
+  for (const n of names) if (!config.profiles[n]) throw new Error(`No such profile: ${n}`);
   const { readLedger, activeWalls } = await core();
   const lines = [];
   for (const name of names) {
@@ -262,13 +275,19 @@ async function setEnabledMany(names, enabled) {
   return out;
 }
 
+/** The proxy's environment: prod.env under the caller's env (the caller wins). */
+async function proxyEnv() {
+  const { envFile } = await lifecyclePaths();
+  const fileEnv = existsSync(envFile) ? parseEnvFile(readFileSync(envFile, "utf-8")) : {};
+  return { M365_PROFILES: "1", ...fileEnv, ...process.env };
+}
+
 export async function cmdStart(names = ["all"]) {
   const out = names.includes("all") ? [] : await setEnabledMany(names, true);
   const existing = await runningPid();
   if (existing) return [...out, `proxy already running (pid ${existing})`];
-  const { dir, pidFile, outFile, envFile } = await lifecyclePaths();
-  const fileEnv = existsSync(envFile) ? parseEnvFile(readFileSync(envFile, "utf-8")) : {};
-  const env = { M365_PROFILES: "1", ...fileEnv, ...process.env };
+  const { dir, pidFile, outFile } = await lifecyclePaths();
+  const env = await proxyEnv();
   const port = String(env.PORT || "4141");
   env.PORT = port;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -327,6 +346,81 @@ export async function cmdStatus({ profilesFile } = {}) {
   return lines;
 }
 
+// --- Harness sync ---
+
+/** pi's agent dir: M365_PI_AGENT_DIR, else PI_CODING_AGENT_DIR, else ~/.pi/agent. */
+export function piAgentDir(env = process.env) {
+  const configured = env.M365_PI_AGENT_DIR?.trim() || env.PI_CODING_AGENT_DIR?.trim();
+  if (configured) return resolve(configured);
+  return join(env.HOME?.trim() || homedir(), ".pi", "agent");
+}
+
+/** The proxy key a client must send: M365_PROXY_KEY, else M365_PROXY_KEY_FILE's contents. */
+export function proxyKeyFrom(env) {
+  const direct = env.M365_PROXY_KEY?.trim();
+  if (direct) return direct;
+  const file = env.M365_PROXY_KEY_FILE?.trim();
+  if (!file) return undefined;
+  const key = readFileSync(file, "utf-8").trim();
+  if (!key) throw new Error(`M365_PROXY_KEY_FILE (${file}) is empty`);
+  return key;
+}
+
+/** Bare model ids from a /v1/models payload, deduplicated, in served order. The
+ *  proxy routes a bare id to the conversation's profile, so `<profile>/<model>`
+ *  ids (if a build ever lists them) only clutter the harness picker. */
+export function bareModelIds(payload) {
+  const ids = (payload?.data ?? []).flatMap((m) => (typeof m?.id === "string" && !m.id.includes("/") ? [m.id] : []));
+  return [...new Set(ids)];
+}
+
+/** Write (or replace) pi's `m365` provider in models.json, keeping every other
+ *  provider and top-level key untouched. Atomic, so pi never reads half a file. */
+export function writePiModels(agentDir, baseUrl, ids, apiKey = "not-needed") {
+  const target = join(agentDir, "models.json");
+  mkdirSync(agentDir, { recursive: true });
+  const existing = readJson(target, {});
+  const providers = existing.providers && typeof existing.providers === "object" && !Array.isArray(existing.providers)
+    ? existing.providers
+    : {};
+  const next = {
+    ...existing,
+    providers: {
+      ...providers,
+      m365: {
+        api: "openai-completions",
+        apiKey,
+        baseUrl,
+        compat: { supportsDeveloperRole: false, supportsReasoningEffort: false, supportsUsageInStreaming: false },
+        models: ids.map((id) => ({ id, name: id })),
+      },
+    },
+  };
+  const tmp = `${target}.tmp-${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  renameSync(tmp, target);
+  return target;
+}
+
+/** Discover the running proxy's models and write them to pi's `m365` provider,
+ *  replacing the previous list (added models appear, retired ones disappear). */
+export async function cmdSync({ env, fetchImpl = fetch, agentDir } = {}) {
+  const e = env ?? (await proxyEnv());
+  const { pidFile } = await lifecyclePaths();
+  const port = readJson(pidFile, null)?.port ?? Number(e.PORT || 4141);
+  const baseUrl = `http://localhost:${port}/v1`;
+  const key = proxyKeyFrom(e);
+  const res = await fetchImpl(`${baseUrl}/models`, {
+    headers: key ? { Authorization: `Bearer ${key}` } : {},
+    signal: AbortSignal.timeout(4000),
+  });
+  if (!res.ok) throw new Error(`model discovery at ${baseUrl}/models returned ${res.status} ${res.statusText}`);
+  const ids = bareModelIds(await res.json());
+  if (ids.length === 0) throw new Error(`${baseUrl}/models returned no usable models`);
+  const target = writePiModels(agentDir ?? piAgentDir(e), baseUrl, ids, key ?? "not-needed");
+  return [`wrote ${ids.length} model(s) to ${target}`];
+}
+
 async function requireName(name) {
   const { validateProfileName } = await core();
   validateProfileName(name);
@@ -346,22 +440,61 @@ function prompt(question, hidden = false) {
   }));
 }
 
-function parseArgs(argv) {
+/** Boolean flags; every other `--flag` takes the next argument as its value. */
+const BOOL_FLAGS = new Set(["purge", "no-signin", "pi-only"]);
+/** The flags each command accepts. Anything else is an error, never silently
+ *  swallowed (a stray `--port 4143` used to eat its value and do nothing). */
+const ALLOWED_FLAGS = {
+  add: ["email", "password", "mfa", "mfa-secret", "secrets", "native-agent", "no-signin"],
+  rm: ["purge"],
+  remove: ["purge"],
+  // Accepted for the integration CLI's spelling; this build only syncs pi.
+  sync: ["pi-only"],
+};
+/** Integration-era flags with no meaning in one in-process proxy. */
+const RETIRED_FLAGS = {
+  port: "every profile is served on the one proxy port (PORT in prod.env)",
+  "data-dir": "a profile's directory is always <config>/profiles/<name>",
+  agent: "the Copilot Studio agent id is per profile (agent-id.json); use --native-agent for the native-MCP harness agent",
+};
+
+export function parseArgs(argv) {
   const positional = [];
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--purge" || a === "--no-signin") flags[a.replace(/^--/, "").replace(/-/g, "")] = true;
-    else if (a.startsWith("--")) flags[a.slice(2)] = argv[++i];
-    else positional.push(a);
+    if (!a.startsWith("--")) {
+      positional.push(a);
+      continue;
+    }
+    const eq = a.indexOf("=");
+    const key = eq > 0 ? a.slice(2, eq) : a.slice(2);
+    if (BOOL_FLAGS.has(key)) flags[key] = true;
+    else if (eq > 0) flags[key] = a.slice(eq + 1);
+    else {
+      const v = argv[i + 1];
+      if (v === undefined || v.startsWith("--")) throw new Error(`--${key} needs a value`);
+      flags[key] = v;
+      i++;
+    }
   }
   return { positional, flags };
+}
+
+function checkFlags(cmd, flags) {
+  const allowed = new Set(ALLOWED_FLAGS[cmd] ?? []);
+  for (const key of Object.keys(flags)) {
+    if (allowed.has(key)) continue;
+    if (RETIRED_FLAGS[key]) throw new Error(`--${key} is not used by this build: ${RETIRED_FLAGS[key]}.`);
+    throw new Error(`Unknown flag for ${cmd ?? "(no command)"}: --${key}`);
+  }
 }
 
 export async function main(argv) {
   const { positional, flags } = parseArgs(argv);
   const [cmd, name] = positional;
   const targets = positional.length > 1 ? positional.slice(1) : ["all"];
+  checkFlags(cmd, flags);
   switch (cmd) {
     case "start":
       return cmdStart(targets);
@@ -373,12 +506,22 @@ export async function main(argv) {
     case "status":
       return cmdStatus();
     case "list":
+    case "ls":
       return cmdList();
     case "add":
-      return [await cmdAdd(name, { email: flags.email, password: flags.password, mfa: flags.mfa, signIn: !flags.nosignin })];
+      return [await cmdAdd(name, {
+        email: flags.email,
+        password: flags.password,
+        mfa: flags.mfa ?? flags["mfa-secret"],
+        secrets: flags.secrets && resolve(flags.secrets),
+        nativeAgent: flags["native-agent"],
+        signIn: !flags["no-signin"],
+      })];
     case "rm":
     case "remove":
       return [await cmdRemove(name, { purge: !!flags.purge })];
+    case "sync":
+      return cmdSync();
     case "enable":
       return [await cmdSetEnabled(name, true)];
     case "disable":
@@ -386,12 +529,14 @@ export async function main(argv) {
     case "default":
       return [await cmdSetDefault(name)];
     case "usage":
-      return cmdUsage();
+      return cmdUsage({ names: targets });
     default:
       return [
-        "Usage: pnpm profiles <list|add|rm|enable|disable|default|usage|start|stop|restart|status> [name...] [flags]",
-        "  add <name> [--email E --password P --mfa SEED] [--no-signin]",
+        "Usage: pnpm profiles <list|add|rm|enable|disable|default|usage|sync|start|stop|restart|status> [name...] [flags]",
+        "  add <name> [--email E --password P --mfa SEED] [--secrets FILE] [--native-agent T_...] [--no-signin]",
         "  rm <name> [--purge]",
+        "  usage [all|<name>...]",
+        "  sync          write the running proxy's models to pi's m365 provider",
       ];
   }
 }
