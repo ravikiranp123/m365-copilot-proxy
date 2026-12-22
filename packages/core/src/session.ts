@@ -468,6 +468,10 @@ export interface ChatTurnOptions {
   /** The request's `reasoning_effort`, sent as the turn's `thinkingLevel` when
    *  the tone takes one (copilot.ts `thinkingLevelFor`). */
   reasoningEffort?: string;
+  /** Send this turn on this transport and scenario, agent-less, instead of the
+   *  model's own routing. The metering warmup uses it: only a Chathub turn under
+   *  the paid scenario carries `throttling.metering` (scripts/metering.mjs). */
+  route?: { transport: "chathub" | "streamhub"; scenario: string; licenseType: string };
 }
 
 export interface CopilotSessionOptions {
@@ -656,7 +660,9 @@ export class CopilotSession {
     const thinkingLevel = thinkingLevelFor(tone, opts?.reasoningEffort);
     // Native MCP shapes routing and the StreamHub request (native-request.ts);
     // agent-less turns are unchanged.
-    const { nativeMcpAgent, transport, scenario, licenseType, extraVariants } = nativeTurnRouting(model, this.agentId, this.nativeMcp);
+    const { nativeMcpAgent, transport, scenario, licenseType, extraVariants } = opts?.route
+      ? { ...opts.route, nativeMcpAgent: false, extraVariants: [] }
+      : nativeTurnRouting(model, this.agentId, this.nativeMcp);
     const streamHub = transport === "streamhub";
     log.info(`Routing: tone=${tone}${thinkingLevel ? `, thinkingLevel=${thinkingLevel}` : ""}, scenario=${scenario}, licenseType=${licenseType}, transport=${transport}`);
     const params = streamHub

@@ -7,37 +7,36 @@ import { resolve } from "node:path";
 import {
   activeWalls,
   configDir,
+  listModelEntries,
   METERED_BUDGETS,
   meteredAllowance,
+  meteredCapacity,
   profileAccount,
   readLedger,
   readMetering,
 } from "@m365-copilot/core";
 import { auxConfig, auxPool } from "./aux-pool.js";
 import { conversationsFile, loadProfilesConfig, profilesFile } from "./profile-registry.js";
+import { meteringWarmupState, type WarmupState } from "./metering-warmup.js";
 
 type Budget = keyof typeof METERED_BUDGETS;
 
-export interface BudgetSum {
-  /** Sum of the last reported remaining daily/weekly allowance. */
+/** One metered model over the enabled profiles that report it. */
+export interface BudgetTotal {
+  label: string;
+  /** Sum of the last reported remaining allowance; a profile's daily figure is
+   *  capped by its weekly one (30 left today with the week at 0 is 0 usable). */
   dailyLeft: number;
   weeklyLeft: number;
-  /** Sum of the allowances' best-known size: remaining + what this proxy used
-   *  in the same day/week (the server never reports the cap itself). */
-  dailyCap: number;
-  weeklyCap: number;
-}
-
-export interface BudgetTotal extends BudgetSum {
-  label: string;
-  /** Enabled profiles that have reported this budget. */
+  /** Full capacity: the sum of each profile's reported allowance (the `…Word`
+   *  keys, `meteredCapacity`), else left + used for a map without them. */
+  dailyCapacity: number;
+  weeklyCapacity: number;
   profiles: number;
 }
 
 export interface DashboardState {
   now: string;
-  /** Every metered model summed, over enabled profiles. */
-  overall: BudgetSum & { models: number };
   totals: BudgetTotal[];
   profiles: Array<{
     name: string;
@@ -51,6 +50,7 @@ export interface DashboardState {
   conversations: Array<{ key: string; profile: string }>;
   aux: { enabled: boolean; model: string; threads: number; slots: Array<{ key: string; busy: boolean }> };
   logs: string[];
+  warmup: WarmupState;
 }
 
 function readJson<T>(path: string, fallback: T): T {
@@ -84,27 +84,37 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
   const counts: Record<string, number> = {};
   for (const p of Object.values(pins)) counts[p] = (counts[p] ?? 0) + 1;
 
-  const totals = new Map<Budget, BudgetTotal>();
+  // Models billed in Copilot credits have no priority-access budget to show.
+  const credit = new Set(listModelEntries(["chat"]).filter((e) => e.credits).map((e) => e.base));
+  const seen = new Map<Budget, Array<{ daily: number; weekly: number; dailyCap: number; weeklyCap: number }>>();
   const profiles = Object.entries(config.profiles).map(([name, entry]) => {
     const scope = profileAccount(name);
     const ledger = readLedger(scope);
     const snap = readMetering(scope);
     const budgets: DashboardState["profiles"][number]["budgets"] = [];
     for (const [budget, meta] of Object.entries(METERED_BUDGETS) as Array<[Budget, (typeof METERED_BUDGETS)[Budget]]>) {
+      if (credit.has(budget)) continue;
       const left = meteredAllowance(snap?.metering, budget);
+      const cap = meteredCapacity(snap?.metering, budget);
       const used = ledger.usage[meta.usageKey] ?? ledger.usage[budget];
       if (!left && !used) continue;
+      // An account billed in credits reports the keys at 0 and is served anyway
+      // (docs/hypotheses.md §73): its allowance keys read 0. Without them, keys
+      // at 0 that this proxy didn't spend mean the same.
+      if (cap ? !cap.daily && !cap.weekly : left && !left.daily && !left.weekly && !used?.dayUsed && !used?.weekUsed) continue;
       budgets.push({ label: meta.label, ...left, dayUsed: used?.dayUsed, weekUsed: used?.weekUsed });
       if (!left || !entry.enabled) continue;
-      const t = totals.get(budget) ?? { label: meta.label, dailyLeft: 0, weeklyLeft: 0, dailyCap: 0, weeklyCap: 0, profiles: 0 };
-      t.profiles++;
-      t.dailyLeft += left.daily ?? 0;
-      t.weeklyLeft += left.weekly ?? 0;
-      t.dailyCap += (left.daily ?? 0) + (used?.dayUsed ?? 0);
-      t.weeklyCap += (left.weekly ?? 0) + (used?.weekUsed ?? 0);
-      totals.set(budget, t);
+      const rows = seen.get(budget) ?? [];
+      const weekly = left.weekly ?? 0;
+      rows.push({
+        daily: left.weekly === undefined ? (left.daily ?? 0) : Math.min(left.daily ?? weekly, weekly),
+        weekly,
+        dailyCap: cap?.daily ?? (left.daily ?? 0) + (used?.dayUsed ?? 0),
+        weeklyCap: cap?.weekly ?? weekly + (used?.weekUsed ?? 0),
+      });
+      seen.set(budget, rows);
     }
-    const walls = Object.entries(activeWalls(ledger, now)).map(([key, w]) => ({
+    const walls = Object.entries(activeWalls(ledger, now)).filter(([key, w]) => !credit.has(key) && !credit.has(w.model ?? key)).map(([key, w]) => ({
       model: w.model ?? key,
       window: w.window,
       resetsAt: w.resetsAt,
@@ -121,23 +131,24 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
     };
   });
 
-  const overall = { dailyLeft: 0, weeklyLeft: 0, dailyCap: 0, weeklyCap: 0, models: totals.size };
-  for (const t of totals.values()) {
-    overall.dailyLeft += t.dailyLeft;
-    overall.weeklyLeft += t.weeklyLeft;
-    overall.dailyCap += t.dailyCap;
-    overall.weeklyCap += t.weeklyCap;
-  }
+  const totals = [...seen].map(([budget, rows]): BudgetTotal => ({
+    label: METERED_BUDGETS[budget].label,
+    dailyLeft: rows.reduce((s, r) => s + r.daily, 0),
+    weeklyLeft: rows.reduce((s, r) => s + r.weekly, 0),
+    dailyCapacity: rows.reduce((s, r) => s + r.dailyCap, 0),
+    weeklyCapacity: rows.reduce((s, r) => s + r.weeklyCap, 0),
+    profiles: rows.length,
+  }));
 
   const aux = auxConfig(env);
   return {
     now: now.toISOString(),
-    overall,
-    totals: [...totals.values()],
+    totals,
     profiles,
     conversations: Object.entries(pins).map(([key, profile]) => ({ key, profile })),
     aux: { enabled: aux.enabled, model: aux.model, threads: aux.threads, slots: auxPool.snapshot() },
     logs: tailLog(resolve(configDir(), env.M365_LOG_FILE || "debug.log")),
+    warmup: meteringWarmupState(),
   };
 }
 
@@ -180,7 +191,8 @@ td{padding:7px 8px;border-bottom:1px solid var(--line)}tr:last-child td{border-b
 .num{text-align:right}.muted{color:var(--muted)}
 .cell{display:flex;align-items:center;gap:10px}.cell .meter{flex:1;margin:0;min-width:80px}.cell span{min-width:78px;text-align:right;font-size:12px;color:var(--muted)}
 .prof{border-bottom:1px solid var(--line)}.prof:last-child{border-bottom:0}
-.prow{display:grid;grid-template-columns:14px 10px minmax(150px,1.3fr) 64px minmax(170px,2fr) minmax(110px,1fr) 80px;gap:12px;align-items:center;padding:8px 8px;cursor:pointer;border-radius:8px;user-select:none}
+.prow{display:grid;grid-template-columns:14px 10px minmax(150px,1.3fr) 64px minmax(220px,3fr) 80px;gap:12px;align-items:center;padding:8px 8px;cursor:pointer;border-radius:8px;user-select:none}
+.chip{display:inline-block;font-size:12px;padding:2px 8px;margin-right:6px;border-radius:7px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}.chip b{color:var(--fg);font-weight:600}.chip.low b{color:var(--err)}
 .prow:hover{background:var(--panel2)}
 .caret{color:var(--muted);font-size:11px;transition:transform .15s}.prof.open .caret{transform:rotate(90deg)}
 .sdot{width:9px;height:9px;border-radius:50%}
@@ -211,7 +223,6 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
 <main>
 <div id="err"></div>
 <div class="kpis" id="kpis"></div>
-<section class="card"><h2>Budget by model<span class="tools muted">left / known size, enabled profiles, last reported</span></h2><div id="models"></div></section>
 <section class="card"><h2>Profiles <span class="count" id="pcount"></span><span class="tools"><input type="search" id="pfilter" placeholder="Filter profiles"><button id="hideOff">Hide disabled</button><button id="expand">Expand all</button></span></h2><div id="profiles"></div></section>
 <div class="grid2">
 <section class="card"><h2>Conversations <span class="count" id="ccount"></span><span class="tools"><input type="search" id="cfilter" placeholder="Filter by id or profile"></span></h2><div id="convs" class="scroll"></div></section>
@@ -233,32 +244,27 @@ const ui={open:new Set(JSON.parse(localStorage.m365open||"[]")),hideOff:localSto
 let last=null,lastAt=0;const prev={};
 function put(id,html){if(prev[id]!==html){prev[id]=html;$(id).innerHTML=html}}
 function kpi(label,value,sub,extra,cls){return '<div class="card kpi'+(cls?" "+cls:"")+'"><div class="label">'+label+'</div><div class="value">'+value+'</div><div class="sub">'+sub+'</div>'+(extra||"")+'</div>'}
-function cell(l,c){return c?'<div class="cell">'+meter(l,c)+'<span>'+fmt(l)+' / '+fmt(c)+'</span></div>':'<span class="muted">—</span>'}
 function render(s){
- const o=s.overall,enabled=s.profiles.filter(p=>p.enabled),out=enabled.filter(p=>p.walls.length),busy=s.aux.slots.filter(x=>x.busy).length;
- const unmetered=enabled.filter(p=>!p.meteringAt).length;
+ const enabled=s.profiles.filter(p=>p.enabled),out=enabled.filter(p=>p.walls.length),busy=s.aux.slots.filter(x=>x.busy).length;
+ const unmetered=enabled.filter(p=>!p.meteringAt).length,w=s.warmup;
+ const warming=w.running?'checking '+esc(w.current||"")+' ('+(w.done+1)+'/'+w.total+')':'';
  put("kpis",
-  kpi("Budget left today",o.dailyCap?fmt(o.dailyLeft)+' <small>/ '+fmt(o.dailyCap)+'</small>':'—',o.dailyCap?pct(o.dailyLeft,o.dailyCap)+'% left · all '+o.models+' metered model'+(o.models===1?'':'s'):'no metering recorded yet',meter(o.dailyLeft,o.dailyCap),"hero")
-  +kpi("Budget left this week",o.weeklyCap?fmt(o.weeklyLeft)+' <small>/ '+fmt(o.weeklyCap)+'</small>':'—',o.weeklyCap?pct(o.weeklyLeft,o.weeklyCap)+'% left · all models summed':'no metering recorded yet',meter(o.weeklyLeft,o.weeklyCap),"hero")
-  +kpi("Profiles",enabled.length+' <small>/ '+s.profiles.length+' enabled</small>',(out.length?'<span style="color:var(--err)">'+out.length+' out of budget</span>':'none out of budget')+(unmetered?' · '+unmetered+' never metered':''))
+  (s.totals.length?s.totals.map(t=>'<div class="card kpi hero"><div class="label">'+esc(t.label)+'</div><div class="value">'+fmt(t.dailyLeft)+' <small>/ '+fmt(t.dailyCapacity)+' today</small></div>'+meter(t.dailyLeft,t.dailyCapacity)
+   +'<div class="sub" style="margin-top:9px">'+fmt(t.weeklyLeft)+' / '+fmt(t.weeklyCapacity)+' this week · '+t.profiles+' profile'+(t.profiles===1?'':'s')+'</div>'+meter(t.weeklyLeft,t.weeklyCapacity)+'</div>').join("")
+   :kpi("Budget","—",warming||"no metering recorded yet","","hero"))
+  +kpi("Profiles",enabled.length+' <small>/ '+s.profiles.length+' enabled</small>',(out.length?'<span style="color:var(--err)">'+out.length+' out of budget</span>':'none out of budget')+(unmetered?' · '+unmetered+' not metered yet':'')+(warming?'<br>'+warming:''))
   +kpi("Conversations",fmt(s.conversations.length),'on '+new Set(s.conversations.map(c=>c.profile)).size+' profile(s)')
   +kpi("Aux threads",busy+' <small>busy · '+s.aux.slots.length+'/'+s.aux.threads+' open</small>',s.aux.enabled?'model '+esc(s.aux.model):'pool off'));
- put("models",s.totals.length?'<table><tr><th>Model</th><th>Left today</th><th>Left this week</th><th class="num">Profiles reporting</th></tr>'
-  +s.totals.map(t=>'<tr><td>'+esc(t.label)+'</td><td>'+cell(t.dailyLeft,t.dailyCap)+'</td><td>'+cell(t.weeklyLeft,t.weeklyCap)+'</td><td class="num">'+t.profiles+'</td></tr>').join("")
-  +'<tr><td><b>All models</b></td><td>'+cell(o.dailyLeft,o.dailyCap)+'</td><td>'+cell(o.weeklyLeft,o.weeklyCap)+'</td><td></td></tr></table>'
-  :'<div class="empty-note">No metering recorded yet. A profile reports its budgets after its first paid-scenario turn.</div>');
  const q=$("pfilter").value.trim().toLowerCase();
  const list=s.profiles.filter(p=>(!ui.hideOff||p.enabled)&&(!q||p.name.toLowerCase().includes(q)));
  put("pcount",list.length===s.profiles.length?String(list.length):list.length+' of '+s.profiles.length);
  put("profiles",list.length?list.map(p=>{
   const st=!p.enabled?"off":p.walls.length?"out":p.meteringAt?"ok":"unk";
   const title={off:"disabled",out:"out of budget",ok:"has budget",unk:"no metering yet"}[st];
-  let dl=0,dc=0;for(const b of p.budgets)if(b.daily!=null){dl+=b.daily;dc+=b.daily+(b.dayUsed||0)}
   const head='<div class="prow" data-n="'+esc(p.name)+'"><span class="caret">▶</span><span class="sdot s-'+st+'" title="'+title+'"></span>'
    +'<span><span class="name">'+esc(p.name)+'</span>'+(p.isDefault?'<span class="badge def">default</span>':'')+(p.enabled?'':'<span class="badge">disabled</span>')+(p.walls.length?'<span class="badge out">out: '+esc(p.walls.map(w=>w.model).join(", "))+'</span>':'')+'</span>'
    +'<span class="muted">'+p.conversations+' conv</span>'
-   +'<span class="wide">'+(dc?'<div class="cell">'+meter(dl,dc)+'<span>'+fmt(dl)+' / '+fmt(dc)+' today</span></div>':'<span class="muted">no metering</span>')+'</span>'
-   +'<span class="muted wide">'+esc(p.budgets.map(b=>b.label).join(", "))+'</span>'
+   +'<span class="wide">'+(p.budgets.length?p.budgets.map(b=>'<span class="chip'+(b.daily===0?' low':'')+'" title="left today / this week">'+esc(b.label)+' <b>'+(b.daily??"?")+'</b> / '+(b.weekly??"?")+'</span>').join(""):'<span class="muted">'+(w.running&&w.current===p.name?'checking now…':p.meteringAt?'no metered models':'no metering yet')+'</span>')+'</span>'
    +'<span class="muted wide" title="metering '+esc(p.meteringAt||"never")+'">'+ago(p.meteringAt)+'</span></div>';
   const det='<div class="pdetail">'+(p.budgets.length?'<table><tr><th>Model</th><th class="num">Left today</th><th class="num">Left this week</th><th class="num">Used via proxy today</th><th class="num">Used via proxy this week</th></tr>'
     +p.budgets.map(b=>'<tr><td>'+esc(b.label)+'</td><td class="num">'+(b.daily??"?")+'</td><td class="num">'+(b.weekly??"?")+'</td><td class="num">'+(b.dayUsed??0)+'</td><td class="num">'+(b.weekUsed??0)+'</td></tr>').join("")+'</table>'

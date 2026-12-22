@@ -20,7 +20,7 @@ describe("tailLog", () => {
 });
 
 describe("dashboardState", () => {
-  it("sums every metered model over enabled profiles into the overall budget", () => {
+  it("gives each metered model its full capacity over enabled profiles and skips credit-billed budgets", () => {
     const dir = mkdtempSync(join(tmpdir(), "dash-state-"));
     const meter = (name: string, metering: Record<string, number>) => {
       mkdirSync(join(dir, "profiles", name), { recursive: true });
@@ -31,15 +31,22 @@ describe("dashboardState", () => {
       profiles: { a: { enabled: true }, b: { enabled: true }, off: { enabled: false } },
     }));
     writeFileSync(join(dir, "conversations.json"), JSON.stringify({ c1: "a", c2: "a", c3: "b" }));
-    meter("a", { ClaudeOpusQueryDaily: 30, ClaudeOpusQuery75: 60, GPT62SolQueryDaily: 40, GPT62SolQueryWeekly: 75 });
-    meter("b", { GPT62SolQueryDaily: 10, GPT62SolQueryWeekly: 20 });
+    const sol = { GPT62SolQueryDailyWord: 40, GPT62SolQueryWeeklyWord: 75 };
+    // a's Opus week is spent: 30 left today is 0 usable. Its capacity is still 40/75.
+    meter("a", { ClaudeOpusQueryDaily: 30, ClaudeOpusQuery75: 0, ClaudeOpusQueryDailyWord: 40, ClaudeOpusQueryWeeklyWord: 75, GPT62SolQueryDaily: 40, GPT62SolQueryWeekly: 75, ...sol, GPT63AstraQueryDaily: 0, GPT63AstraQueryWeekly: 0 });
+    // b is billed in credits for Opus (allowance keys at 0): no Opus budget.
+    meter("b", { ClaudeOpusQueryDaily: 0, ClaudeOpusQuery75: 0, ClaudeOpusQueryDailyWord: 0, ClaudeOpusQueryWeeklyWord: 0, GPT62SolQueryDaily: 10, GPT62SolQueryWeekly: 20, ...sol });
     meter("off", { GPT62SolQueryDaily: 99, GPT62SolQueryWeekly: 99 });
     const prev = process.env.M365_CONFIG_DIR;
     process.env.M365_CONFIG_DIR = dir;
     try {
       const s = dashboardState({ M365_PROFILES_FILE: join(dir, "profiles.json") });
-      expect(s.overall).toEqual({ dailyLeft: 80, weeklyLeft: 155, dailyCap: 80, weeklyCap: 155, models: 2 });
-      expect(s.totals.find((t) => t.label === "GPT-6.2 Sol")).toMatchObject({ dailyLeft: 50, profiles: 2 });
+      expect(s.totals).toEqual([
+        { label: "Opus", dailyLeft: 0, weeklyLeft: 0, dailyCapacity: 40, weeklyCapacity: 75, profiles: 1 },
+        { label: "GPT-6.2 Sol", dailyLeft: 50, weeklyLeft: 95, dailyCapacity: 80, weeklyCapacity: 150, profiles: 2 },
+      ]);
+      expect(s.profiles.find((p) => p.name === "b")?.budgets.map((b) => b.label)).toEqual(["GPT-6.2 Sol"]);
+      expect(s.profiles.find((p) => p.name === "a")?.budgets.map((b) => b.label)).toEqual(["Opus", "GPT-6.2 Sol"]);
       expect(s.profiles.map((p) => [p.name, p.conversations])).toEqual([["a", 2], ["b", 1], ["off", 0]]);
     } finally {
       if (prev === undefined) delete process.env.M365_CONFIG_DIR;

@@ -94,6 +94,7 @@ export {
   secondsUntilReset,
   parseMetering,
   meteredAllowance,
+  meteredCapacity,
   METERED_BUDGETS,
   priorityAccessExhaustionOf,
   notePriorityAccessExhausted,

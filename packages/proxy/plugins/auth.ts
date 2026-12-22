@@ -1,5 +1,5 @@
 import { enabledBackends, getToken, runInAccount, trackRuntimeConversations, validateNativeModels } from "@m365-copilot/core";
-import { isNativeMcpEnabled, profileRegistryFromEnv } from "@m365-copilot/proxy-lib";
+import { isNativeMcpEnabled, profileRegistryFromEnv, warmMetering } from "@m365-copilot/proxy-lib";
 
 /**
  * Authenticate against M365 once, at server startup. A failure here throws and
@@ -29,6 +29,10 @@ export default defineNitroPlugin(async () => {
     throw err;
   }
   console.log("Authentication succeeded");
+  // In the background, one free turn per enabled profile, so every profile's
+  // allowances are read fresh (metering-warmup.ts).
+  const registry = profileRegistryFromEnv();
+  if (registry) void warmMetering(registry.enabledProfiles());
   if (enabledBackends().some((b) => b !== "chat")) {
     void trackRuntimeConversations().then((n) => {
       if (n > 0) console.log(`Deleted ${n} Cowork/Code conversation(s) an earlier proxy left`);

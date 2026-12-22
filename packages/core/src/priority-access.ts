@@ -162,13 +162,29 @@ export type MeteredBudget = "opus" | "sonnet-5.5" | "gpt-6.1-sol" | "gpt-6.2-sol
  * nothing where they were served: these three are here for `usage` and
  * `scripts/metering.mjs`.
  */
-export const METERED_BUDGETS: Readonly<Record<MeteredBudget, { label: string; usageKey: string; daily: string; weekly: string }>> = {
-  opus: { label: "Opus", usageKey: "opus", daily: "ClaudeOpusQueryDaily", weekly: "ClaudeOpusQuery75" },
-  "sonnet-5.5": { label: "Sonnet 5.5", usageKey: "sonnet55", daily: "ClaudeSonnet55QueryDaily", weekly: "ClaudeSonnet55QueryWeekly" },
-  "gpt-6.1-sol": { label: "GPT-6.1 Sol", usageKey: "gpt61sol", daily: "GPT61SolQueryDaily", weekly: "GPT61SolQueryWeekly" },
-  "gpt-6.2-sol":{ label: "GPT-6.2 Sol", usageKey: "gpt62sol", daily: "GPT62SolQueryDaily", weekly: "GPT62SolQueryWeekly" },
-  "gpt-6.3-astra": { label: "GPT-6.3 Astra", usageKey: "gpt63astra", daily: "GPT63AstraQueryDaily", weekly: "GPT63AstraQueryWeekly" },
+// `dailyCap` / `weeklyCap` are the `…Word` keys: each budget's full allowance.
+// They held 40/75 (Opus, Sols) and 80/150 (Sonnet 5.5) on three accounts on
+// 2026-12-22 while the remaining keys differed (Opus weekly 0 and 46 left, GPT-6.2
+// Sol 38/73), and 0 where the account is billed in credits (GPT-6.3 Astra).
+export const METERED_BUDGETS: Readonly<Record<MeteredBudget, { label: string; usageKey: string; daily: string; weekly: string; dailyCap: string; weeklyCap: string }>> = {
+  opus: { label: "Opus", usageKey: "opus", daily: "ClaudeOpusQueryDaily", weekly: "ClaudeOpusQuery75", dailyCap: "ClaudeOpusQueryDailyWord", weeklyCap: "ClaudeOpusQueryWeeklyWord" },
+  "sonnet-5.5": { label: "Sonnet 5.5", usageKey: "sonnet55", daily: "ClaudeSonnet55QueryDaily", weekly: "ClaudeSonnet55QueryWeekly", dailyCap: "ClaudeSonnet55DailyWord", weeklyCap: "ClaudeSonnet55WeeklyWord" },
+  "gpt-6.1-sol": { label: "GPT-6.1 Sol", usageKey: "gpt61sol", daily: "GPT61SolQueryDaily", weekly: "GPT61SolQueryWeekly", dailyCap: "GPT61SolQueryDailyWord", weeklyCap: "GPT61SolQueryWeeklyWord" },
+  "gpt-6.2-sol":{ label: "GPT-6.2 Sol", usageKey: "gpt62sol", daily: "GPT62SolQueryDaily", weekly: "GPT62SolQueryWeekly", dailyCap: "GPT62SolQueryDailyWord", weeklyCap: "GPT62SolQueryWeeklyWord" },
+  "gpt-6.3-astra": { label: "GPT-6.3 Astra", usageKey: "gpt63astra", daily: "GPT63AstraQueryDaily", weekly: "GPT63AstraQueryWeekly", dailyCap: "GPT63AstraQueryDailyWord", weeklyCap: "GPT63AstraQueryWeeklyWord" },
 };
+
+/** One budget's full daily/weekly allowance (the `…Word` keys), when reported. */
+export function meteredCapacity(
+  metering: Record<string, number> | null | undefined,
+  budget: MeteredBudget,
+): { daily?: number; weekly?: number } | null {
+  if (!metering) return null;
+  const daily = metering[METERED_BUDGETS[budget].dailyCap];
+  const weekly = metering[METERED_BUDGETS[budget].weeklyCap];
+  if (daily === undefined && weekly === undefined) return null;
+  return { ...(daily !== undefined ? { daily } : {}), ...(weekly !== undefined ? { weekly } : {}) };
+}
 
 /** `throttling.metering` as `{budget: remainingAllowance}`; null when absent or empty. */
 export function parseMetering(raw: unknown): Record<string, number> | null {
