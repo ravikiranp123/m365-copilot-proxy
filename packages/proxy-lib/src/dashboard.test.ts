@@ -43,7 +43,7 @@ describe("dashboardState", () => {
       legacy: "a",
     }));
     const sol = { GPT62SolQueryDailyWord: 40, GPT62SolQueryWeeklyWord: 75 };
-    // a's Opus week is spent; it is still served from the 30 left today.
+    // a's Opus week is spent: M365 refuses it even with 30 left today, so none of today's is usable.
     meter("a", { ClaudeOpusQueryDaily: 30, ClaudeOpusQuery75: 0, ClaudeOpusQueryDailyWord: 40, ClaudeOpusQueryWeeklyWord: 75, GPT62SolQueryDaily: 40, GPT62SolQueryWeekly: 75, ...sol, GPT63AstraQueryDaily: 0, GPT63AstraQueryWeekly: 0 });
     // b is billed in credits for Opus (allowance keys at 0): no Opus budget.
     meter("b", { ClaudeOpusQueryDaily: 0, ClaudeOpusQuery75: 0, ClaudeOpusQueryDailyWord: 0, ClaudeOpusQueryWeeklyWord: 0, GPT62SolQueryDaily: 10, GPT62SolQueryWeekly: 20, ...sol });
@@ -53,13 +53,13 @@ describe("dashboardState", () => {
     try {
       const s = dashboardState({ M365_PROFILES_FILE: join(dir, "profiles.json") }, now);
       expect(s.totals).toMatchObject([
-        { label: "Opus", dailyLeft: 30, weeklyLeft: 0, dailyCapacity: 40, weeklyCapacity: 75, dailyUsed: 10, weeklyUsed: 75, profiles: 1 },
+        { label: "Opus", dailyLeft: 0, weeklyLeft: 0, dailyCapacity: 40, weeklyCapacity: 75, dailyUsed: 10, weeklyUsed: 75, profiles: 1 },
         { label: "GPT-6.2 Sol", dailyLeft: 50, weeklyLeft: 95, dailyCapacity: 80, weeklyCapacity: 150, dailyUsed: 30, weeklyUsed: 55, profiles: 2 },
       ]);
       const [opusTotal, solTotal] = s.totals;
       // Pace: spend over the time from the window's start to the reading.
       expect(opusTotal.dailyRatePerHour).toBe(1);
-      expect(opusTotal.dailyRunwayHours).toBe(30);
+      expect(opusTotal.dailyRunwayHours).toBe(0);
       expect(opusTotal.weeklyRunwayHours).toBe(0);
       expect(solTotal.dailyRatePerHour).toBe(3);
       expect(solTotal.weeklyRatePerHour).toBeCloseTo(55 / 34);

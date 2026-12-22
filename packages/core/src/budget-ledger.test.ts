@@ -72,21 +72,26 @@ describe("budget ledger", () => {
     expect(readLedger(a).walls.opus.resetsAt).toBe("2026-12-23T00:00:00.000Z");
   });
 
-  it("weekly at 0 with some of today left is no wall, and lifts one an earlier reading recorded", () => {
+  it("weekly at 0 is a wall until Monday even with some of today left (§80 F235)", () => {
     const a = profileAccount("a");
-    // A wall recorded from an earlier reading (what weekly 0 used to record).
-    runInAccount(a, () =>
-      notePriorityAccessExhausted("opus", { window: "week", model: "Opus", resetsAt: new Date("2026-12-28T00:00:00Z"), message: "Opus weekly priority access at 0 (metering)" }, now),
-    );
-    resetPriorityAccessState(); // a restart: the wall comes back from the ledger
     runInAccount(a, () => noteMeteringReading({ ClaudeOpusQueryDaily: 30, ClaudeOpusQuery75: 0 }, now));
+    const wall = runInAccount(a, () => activePriorityAccessExhaustion("opus", now));
+    expect(wall?.window).toBe("week");
+    expect(readLedger(a).walls.opus.resetsAt).toBe("2026-12-28T00:00:00.000Z");
+  });
+
+  it("a reading with both allowances above 0 lifts a metering wall, not a refusal's", () => {
+    const a = profileAccount("a");
+    runInAccount(a, () => noteMeteringReading({ ClaudeOpusQueryDaily: 30, ClaudeOpusQuery75: 0 }, now));
+    resetPriorityAccessState(); // a restart: the wall comes back from the ledger
+    runInAccount(a, () => noteMeteringReading({ ClaudeOpusQueryDaily: 30, ClaudeOpusQuery75: 5 }, now));
     expect(runInAccount(a, () => activePriorityAccessExhaustion("opus", now))).toBeNull();
     expect(readLedger(a).walls.opus).toBeUndefined();
     // A refusal's wall stays until its reset whatever the reading says.
     runInAccount(a, () =>
       notePriorityAccessExhausted("opus", { window: "day", resetsAt: new Date("2026-12-23T00:00:00Z"), message: "out" }, now),
     );
-    runInAccount(a, () => noteMeteringReading({ ClaudeOpusQueryDaily: 30, ClaudeOpusQuery75: 0 }, now));
+    runInAccount(a, () => noteMeteringReading({ ClaudeOpusQueryDaily: 30, ClaudeOpusQuery75: 5 }, now));
     expect(runInAccount(a, () => activePriorityAccessExhaustion("opus", now))?.message).toBe("out");
   });
 

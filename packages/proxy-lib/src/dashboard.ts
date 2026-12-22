@@ -28,9 +28,8 @@ export const ACTIVE_CONVERSATION_MS = 30 * 60_000;
 /** One metered model over the enabled profiles that report it. */
 export interface BudgetTotal {
   label: string;
-  /** Sum of the last reported remaining allowances. Daily and weekly are each
-   *  their own: a profile with the week at 0 is still served from what's left
-   *  today. */
+  /** Sum of the last reported remaining allowances. A profile with the week at
+   *  0 is refused even with some of today's left, so its daily counts as 0. */
   dailyLeft: number;
   weeklyLeft: number;
   /** Full capacity: the sum of each profile's reported allowance (the `…Word`
@@ -173,7 +172,7 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
       budgets.push({ label: meta.label, daily: day.left, weekly: week.left, dayUsed: day.used, weekUsed: week.used });
       if (!entry.enabled) continue;
       const rows = seen.get(budget) ?? [];
-      rows.push({ day, week });
+      rows.push({ day: { ...day, left: Math.min(day.left, week.left) }, week });
       seen.set(budget, rows);
     }
     const walls = Object.entries(activeWalls(ledger, now)).filter(([key, w]) => !credit.has(key) && !credit.has(w.model ?? key)).map(([key, w]) => ({
@@ -351,7 +350,7 @@ function render(s){
   const head='<div class="prow" data-n="'+esc(p.name)+'"><span class="caret">▶</span><span class="sdot s-'+st+'" title="'+title+'"></span>'
    +'<span><span class="name">'+esc(p.name)+'</span>'+(p.isDefault?'<span class="badge def">default</span>':'')+(p.enabled?'':'<span class="badge">disabled</span>')+(p.walls.length?'<span class="badge out">out: '+esc(p.walls.map(w=>w.model).join(", "))+'</span>':'')+'</span>'
    +'<span class="muted" title="active in the last 30 min">'+p.conversations+' conv</span>'
-   +'<span class="wide">'+(p.budgets.length?p.budgets.map(b=>'<span class="chip'+(b.daily===0?' low':'')+'" title="left today / this week">'+esc(b.label)+' <b>'+(b.daily??"?")+'</b> / '+(b.weekly??"?")+'</span>').join(""):'<span class="muted">'+(w.running&&w.current===p.name?'checking now…':p.meteringAt?'no metered models':'no metering yet')+'</span>')+'</span>'
+   +'<span class="wide">'+(p.budgets.length?p.budgets.map(b=>'<span class="chip'+(b.daily===0||b.weekly===0?' low':'')+'" title="left today / this week">'+esc(b.label)+' <b>'+(b.daily??"?")+'</b> / '+(b.weekly??"?")+'</span>').join(""):'<span class="muted">'+(w.running&&w.current===p.name?'checking now…':p.meteringAt?'no metered models':'no metering yet')+'</span>')+'</span>'
    +'<span class="muted wide" title="metering '+esc(p.meteringAt||"never")+'">'+ago(p.meteringAt)+'</span></div>';
   const det='<div class="pdetail">'+(p.budgets.length?'<table><tr><th>Model</th><th class="num">Left today</th><th class="num">Left this week</th><th class="num">Used today</th><th class="num">Used this week</th></tr>'
     +p.budgets.map(b=>'<tr><td>'+esc(b.label)+'</td><td class="num">'+(b.daily??"?")+'</td><td class="num">'+(b.weekly??"?")+'</td><td class="num">'+(b.dayUsed??0)+'</td><td class="num">'+(b.weekUsed??0)+'</td></tr>').join("")+'</table>'

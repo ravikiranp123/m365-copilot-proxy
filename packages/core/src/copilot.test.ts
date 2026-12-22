@@ -13,6 +13,7 @@ import {
   INCLUDED_SCENARIO_MODELS,
   isIncludedOpusModel,
   meteredBudgetOf,
+  gatingBudgetOf,
   PRIORITY_ACCESS_FALLBACK_ENV,
   priorityAccessFallbackModel,
   isSonnet5Model,
@@ -757,6 +758,13 @@ describe("Claude_Auto routing (§62)", () => {
     expect(getAvailableModels()).toContain("claude-auto");
     expect(PAID_SCENARIO_TONES.has("Claude_Auto")).toBe(true);
     expect(getScenarioForModel("claude-auto")).toEqual(PAID);
+  });
+
+  it("gates claude-auto on Opus's budget, which its turns don't spend (§80 F235)", () => {
+    expect(meteredBudgetOf("claude-auto")).toBeNull();
+    expect(gatingBudgetOf("claude-auto")).toBe("opus");
+    expect(gatingBudgetOf("claude-opus")).toBe("opus");
+    expect(gatingBudgetOf("claude-opus-4.8")).toBeNull();
   });
 
   it("sends claude-auto over StreamHub under the paid scenario, whatever M365_TRANSPORT says", () => {

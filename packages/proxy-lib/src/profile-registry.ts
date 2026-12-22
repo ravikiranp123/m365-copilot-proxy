@@ -25,7 +25,7 @@ import {
   activePriorityAccessExhaustion,
   configDir,
   envFlag,
-  meteredBudgetOf,
+  gatingBudgetOf,
   profileAccount,
   runInAccount,
   type AccountScope,
@@ -263,7 +263,7 @@ export class ProfileRegistry {
   exhaustedFor(name: string, model: string): boolean {
     return runInAccount(this.scopeFor(name), () => {
       if (activePriorityAccessExhaustion(DAILY_TURN_LIMIT_KEY)) return true;
-      return activePriorityAccessExhaustion(meteredBudgetOf(model) ?? model) !== null;
+      return activePriorityAccessExhaustion(gatingBudgetOf(model) ?? model) !== null;
     });
   }
 

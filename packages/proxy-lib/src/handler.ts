@@ -32,7 +32,7 @@ import {
   meteredAllowance,
   METERED_BUDGETS,
   type MeteredBudget,
-  meteredBudgetOf,
+  gatingBudgetOf,
   priorityAccessFallbackModel,
   PRIORITY_ACCESS_FALLBACK_ENV,
   couldBePriorityAccessPrefix,
@@ -1275,7 +1275,7 @@ export async function handleChatCompletion(
   // 429 here. A refused turn costs no allowance, but it does cost an M365 turn
   // and often a fresh conversation — what the account's thread-rate throttle
   // counts.
-  const requestedBudget = chat ? meteredBudgetOf(requestedModel) : null;
+  const requestedBudget = chat ? gatingBudgetOf(requestedModel) : null;
   const knownExhaustion = chat
     ? activePriorityAccessExhaustion(DAILY_TURN_LIMIT_KEY) ?? activePriorityAccessExhaustion(requestedBudget ?? requestedModel)
     : null;
@@ -1920,7 +1920,7 @@ export async function handleChatCompletion(
       // A part M365 refused carries its refusal text on the part's own stream.
       const exhausted = chat && priorityAccessExhaustionOf(copilotStream.result, refused ? copilotStream.fullText : fullText);
       if (exhausted) {
-        const budget = meteredBudgetOf(model);
+        const budget = gatingBudgetOf(model);
         if (exhausted.scope === "account") notePriorityAccessExhausted(DAILY_TURN_LIMIT_KEY, exhausted);
         else if (budget || copilotStream.result?.value === "OutOfCredits") notePriorityAccessExhausted(budget ?? model, exhausted);
         const fallback = budget && !priorityFallbackDone && exhausted.scope !== "account" ? priorityAccessFallbackModel(budget) : null;

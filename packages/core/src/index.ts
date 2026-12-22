@@ -71,6 +71,7 @@ export {
   toneUsesWebSearch,
   resetWebSearchOverflow,
   meteredBudgetOf,
+  gatingBudgetOf,
   priorityAccessFallbackModel,
   PRIORITY_ACCESS_FALLBACK_ENV,
   noteAgentRouteDead,

@@ -328,14 +328,14 @@ export function activePriorityAccessExhaustion(key: string, now: Date = new Date
 const METERING_WALL = "(metering)";
 
 /**
- * A metering reading that shows a budget's daily allowance at 0 is a wall
- * before M365 refuses a turn: record it, so routing moves off this profile
- * before spending a request on the refusal. The weekly allowance at 0 is not: a
- * profile whose week is spent is still served while it has some of today's left,
- * so only a reading with no daily figure walls on weekly 0. A reading with some
- * of today's left lifts a wall an earlier reading recorded; a refusal's wall
- * stays. Also counts spend in the profile's budget ledger. Profiles-only side
- * effects live in budget-ledger.ts.
+ * A metering reading that shows a budget's daily or weekly allowance at 0 is a
+ * wall before M365 refuses a turn: record it (weekly 0 wins, it lasts longer),
+ * so routing moves off this profile before spending a request on the refusal.
+ * Weekly 0 refuses even with some of today's left: on an account at 30 today /
+ * 0 this week, `Claude_Opus` and `Claude_Auto` were both refused (hypotheses §80
+ * F235). A reading with both above 0 lifts a wall an earlier reading recorded;
+ * a refusal's wall stays. Also counts spend in the profile's budget ledger.
+ * Profiles-only side effects live in budget-ledger.ts.
  */
 export function noteMeteringReading(metering: Record<string, number> | null | undefined, now: Date = new Date()): void {
   if (!metering || !ledgerEnabled()) return;
@@ -344,11 +344,11 @@ export function noteMeteringReading(metering: Record<string, number> | null | un
     const left = meteredAllowance(metering, budget as MeteredBudget);
     if (!left) continue;
     readings[budget] = left;
-    if (left.daily === 0) {
-      notePriorityAccessExhausted(budget, { window: "day", model: label, resetsAt: nextUtcMidnight(now), message: `${label} daily priority access at 0 ${METERING_WALL}` }, now);
-    } else if (left.daily === undefined && left.weekly === 0) {
+    if (left.weekly === 0) {
       notePriorityAccessExhausted(budget, { window: "week", model: label, resetsAt: nextUtcMonday(now), message: `${label} weekly priority access at 0 ${METERING_WALL}` }, now);
-    } else if (left.daily !== undefined) {
+    } else if (left.daily === 0) {
+      notePriorityAccessExhausted(budget, { window: "day", model: label, resetsAt: nextUtcMidnight(now), message: `${label} daily priority access at 0 ${METERING_WALL}` }, now);
+    } else {
       liftMeteringWall(budget, now);
     }
   }
