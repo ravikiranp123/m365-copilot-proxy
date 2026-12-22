@@ -32,7 +32,7 @@ vi.mock("@m365-copilot/core", () => ({
   trackRuntimeConversations,
   validateNativeModels,
 }));
-vi.mock("@m365-copilot/proxy-lib", () => ({ isNativeMcpEnabled, profileRegistryFromEnv }));
+vi.mock("@m365-copilot/proxy-lib", () => ({ isNativeMcpEnabled, profileRegistryFromEnv, warmMetering: () => null }));
 
 function scope(name: string): AccountScope {
   // The plugin only reads `.name` and hands the scope to runInAccount; a minimal
@@ -93,7 +93,7 @@ describe("proxy startup auth plugin", () => {
 
   it("authenticates inside the boot profile's scope with profiles on (no root creds needed)", async () => {
     const boot = scope("beta");
-    profileRegistryFromEnv.mockReturnValue({ bootScope: () => boot });
+    profileRegistryFromEnv.mockReturnValue({ bootScope: () => boot, enabledProfiles: () => ["beta"] });
     let scopeAtGetToken: AccountScope | null = null;
     getToken.mockImplementation(async () => {
       // The scope current while getToken runs: the boot profile, not root.

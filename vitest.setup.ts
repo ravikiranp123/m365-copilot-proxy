@@ -1,0 +1,10 @@
+// Every test file gets its own HOME, so code that falls back to
+// ~/.config/opencode-m365 (configDir(), profileAccount(), …) writes to a temp
+// dir instead of the real config. A test that doesn't set M365_CONFIG_DIR, or
+// deletes it in an afterEach, used to leave empty profile dirs (`p`, `q`,
+// `tu10`, `noagent`) in the real profiles dir.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.HOME = mkdtempSync(join(tmpdir(), "m365-test-home-"));
