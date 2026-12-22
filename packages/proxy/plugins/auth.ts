@@ -1,5 +1,5 @@
-import { enabledBackends, getToken, trackRuntimeConversations, validateNativeModels } from "@m365-copilot/core";
-import { isNativeMcpEnabled } from "@m365-copilot/proxy-lib";
+import { enabledBackends, getToken, runInAccount, trackRuntimeConversations, validateNativeModels } from "@m365-copilot/core";
+import { isNativeMcpEnabled, profileRegistryFromEnv } from "@m365-copilot/proxy-lib";
 
 /**
  * Authenticate against M365 once, at server startup. A failure here throws and
@@ -15,11 +15,17 @@ export default defineNitroPlugin(async () => {
   // it here so an invalid file fails boot cleanly (fail closed) instead of
   // throwing on the first native turn.
   if (isNativeMcpEnabled()) validateNativeModels();
-  console.log("Authenticating...");
+  // With profiles on, authenticate under the boot profile's account scope (the
+  // default profile when enabled, else the first enabled one — the registry's own
+  // selection), so a profiles-only install never needs root credentials. Profiles
+  // off, there is no registry and getToken runs on the default account as before.
+  const bootScope = profileRegistryFromEnv()?.bootScope();
+  const scopeLabel = bootScope ? ` (profile ${bootScope.name})` : "";
+  console.log(`Authenticating${scopeLabel}...`);
   try {
-    await getToken();
+    await (bootScope ? runInAccount(bootScope, () => getToken()) : getToken());
   } catch (err: any) {
-    console.error(`Auth failed: ${err.message}`);
+    console.error(`Auth failed${scopeLabel}: ${err.message}`);
     throw err;
   }
   console.log("Authentication succeeded");

@@ -132,6 +132,29 @@ describe("ProfileRegistry routing", () => {
   });
 });
 
+describe("ProfileRegistry.bootScope (startup auth selection)", () => {
+  it("is the configured default profile's scope when it is enabled", () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true, nativeMcpAgentId: "T_x.agent" }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    const boot = reg.bootScope();
+    expect(boot.name).toBe("ato");
+    // It is the profile's own account scope, carrying its native agent id.
+    expect(boot.nativeMcpAgentId).toBe("T_x.agent");
+  });
+
+  it("falls back to the first enabled profile when the default is disabled", () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: false }, beta: { enabled: true } } });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    expect(reg.bootScope().name).toBe("beta");
+  });
+
+  it("is the default profile name when profiles.json lists nothing enabled", () => {
+    writeConfig({ default: "ato", profiles: {} });
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    expect(reg.bootScope().name).toBe("ato");
+  });
+});
+
 describe("move on exhausted budget", () => {
   const wall = (): PriorityAccessExhaustion => ({ window: "day", resetsAt: new Date("2099-01-01T00:00:00Z"), message: "out", scope: "account" });
   const exhaust = (name: string) =>

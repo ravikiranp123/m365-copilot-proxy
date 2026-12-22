@@ -5,8 +5,10 @@ export async function getToken() { throw new CachePersistenceError(Object.assign
 export function createLogger() { return { info() {}, error() {} }; }
 export function enabledBackends() { return ["chat"]; }
 export async function trackRuntimeConversations() { return 0; }
-export function validateNativeModels() {}`;
-const proxyLib = `export function isNativeMcpEnabled() { return false; }`;
+export function validateNativeModels() {}
+export function runInAccount(scope, fn) { return fn(); }`;
+const proxyLib = `export function isNativeMcpEnabled() { return false; }
+export function profileRegistryFromEnv() { return null; }`;
 registerHooks({ resolve(specifier, context, next) {
   if (specifier === "@m365-copilot/core") return { url: `data:text/javascript,${encodeURIComponent(core)}`, shortCircuit: true };
   if (specifier === "@m365-copilot/proxy-lib") return { url: `data:text/javascript,${encodeURIComponent(proxyLib)}`, shortCircuit: true };

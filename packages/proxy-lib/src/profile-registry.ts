@@ -161,6 +161,16 @@ export class ProfileRegistry {
     return profileAccount(name, { nativeMcpAgentId: this.config.profiles[name]?.nativeMcpAgentId });
   }
 
+  /** The account scope to authenticate at startup: the configured default profile
+   *  when it is enabled, else the first enabled profile — the same selection
+   *  `resolve`/`enabledProfiles` use for a fresh conversation. The Nitro startup
+   *  auth plugin boots inside this scope, so a profiles-only install authenticates
+   *  a profile account and never needs root credentials. */
+  bootScope(): AccountScope {
+    this.reloadIfChanged();
+    return this.scopeFor(this.enabledProfiles()[0]);
+  }
+
   /** Whether any enabled profile declares its own native-MCP agent id. The pool
    *  reads this so the shared MCP bridge exists for a profile whose agent id is
    *  only in profiles.json (no global M365_NATIVE_MCP_AGENT_ID), letting the
