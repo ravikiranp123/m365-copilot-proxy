@@ -111,3 +111,27 @@ ato account, HOME=/tmp/m365-ato-home, dev origin on `:4241`.
   upstream error.`
 - No Disengaged/Apology wording on these native turns (the earlier agent+tool Disengaged was the prompt path).
   Stopped after the one prompt per the "report frames, no retry loops" rule.
+
+## Re-evaluation from the prod debug log (Dec 13–22 2026, no new M365 turns)
+
+Read from `~/.config/opencode-m365/debug.log` (57 MB, 35,513 non-DEBUG lines), turns segmented by their
+`Routing:` line. Segmenting by line order can mix in a concurrent turn's lines; the cases below were read by
+hand.
+
+- **H-N1 "Chathub is the only working native path" — DISPROVED for Opus 5.5.** `claude-opus-5.5` native
+  turns on StreamHub (`Claude_Opus`, `OfficeWebPaidCopilot`, agent `T_eaf7f8e8…`) sent HTTP `tools/call`s:
+  19 in one turn (cid `945c9ff8…`, Dec 22 15:41–15:44), and 8 of 15 such turns in the log carried at least one.
+  `magic` native turns on StreamHub did the same (39 of 107). The Dec 21 "inline `InputRequired`, no
+  `tools/call`" result no longer describes these models.
+- **H-N2 "Opus 4.8 native on StreamHub returns an empty turn" — OPEN, the evidence is stale.** Five native
+  `claude-opus-4.8` turns on StreamHub (Dec 21 21:08–21:13) were not empty (412–1,059 chars) but sent no
+  `tools/call`, including a direct "Use the read_file tool to read probe.txt" turn. All five ran under
+  `licenseType=Starter`, before `90b8ac0`/`3a0b975` changed Opus 4.8 routing. Probe: one native
+  `claude-opus-4.8` read-a-file turn on each transport, same account and agent.
+- **H-N3 "StreamHub reports no metering" (AGENTS.md, §72) — DISPROVED as stated.** 4 StreamHub turns
+  carried `throttling.metering`, all `Claude_Opus` (2 `officeweb` on Dec 13, 2 `OfficeWebPaidCopilot` native
+  on Dec 22: 15:44 Opus 37/7 left, 16:28 Opus 30/0). No other StreamHub tone did in ~600 turns (`magic` 0/107,
+  `Claude_Fable` 0/194, `Gpt_63_Astra_Reasoning` 0/165), and 13 of 15 Opus paid turns didn't either. So it
+  is intermittent and Opus-only so far; what triggers it is open (the 15:44 reading closed a 3-minute turn
+  with 19 tool calls).
+- **F71 "20 tool calls per M365 turn"** — not contradicted: the largest StreamHub turn above sent 19.

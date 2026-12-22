@@ -239,20 +239,21 @@ resend, the queue is dropped and the turn cancelled.
   next request) is unaffected; this caps calls the model fires within one open
   M365 turn.
 - **One harness per account + agent.** Cross-harness routing is phase-3 work.
-- **StreamHub native MCP (open item).** With a native turn on StreamHub
-  (`M365_TRANSPORT=streamhub`, which is global — it sets the transport for every
-  turn, not per model), M365 does the `/mcp` discovery (`tools/list`) but still
-  returns the tool call inline as an `InputRequired`/`isConsequential` frame
-  rather than an HTTP `tools/call`, so no tool runs. This is not yet handled;
-  **Chathub is the working native path.** Routing (the included scenario) is now
-  correct on StreamHub, so it no longer spends the paid budget.
+- **StreamHub native MCP: works for Opus 5.5, unproven for Opus 4.8.** The
+  open item recorded here (discovery, then an inline `InputRequired` frame and no
+  `tools/call`) no longer holds for `claude-opus-5.5`: prod has run it on StreamHub
+  since Dec 22, and one turn (cid `945c9ff8…`, 15:41–15:44 UTC) sent 19 HTTP
+  `tools/call`s. `claude-opus-4.8` on StreamHub sent none in 5 native turns on
+  Dec 21, all before the Opus 4.8 routing fixes (`90b8ac0`, `3a0b975`) and under
+  `licenseType=Starter`; re-test it (docs/hypotheses-native.md, *Re-evaluation*).
+  `M365_TRANSPORT` is still global.
 
 ## Live verification (dev, `:4241`, sequential)
 
 Run one thread at a time (AGENTS.md rule 1), on the dev agent, against the dev
-origin. Native tool calling works on **Chathub** (the default — leave
-`M365_TRANSPORT` unset); StreamHub is the open item above. The exact env and
-commands for the working (Chathub) path:
+origin. Native tool calling was first verified on **Chathub** (the default —
+leave `M365_TRANSPORT` unset); on StreamHub it works for Opus 5.5 and is open
+for Opus 4.8 (Known limits above). The env and commands for the Chathub path:
 
 ```sh
 HOME=/tmp/m365-ato-home \
@@ -261,8 +262,7 @@ M365_NATIVE_MCP_AGENT_ID=<dev agent id> \
 PORT=4241 pnpm proxy   # m365-proxy reads PORT (or argv[1]); binds 127.0.0.1 unless HOST is set
 ```
 
-To reproduce the StreamHub open item instead, add `M365_TRANSPORT=streamhub`
-(global).
+For StreamHub instead, add `M365_TRANSPORT=streamhub` (global).
 
 Then drive pi against it per plan step 9 (install from a fresh app id, Data
 controls before/after, read-only A/B, Opus 4.8 + GPT-6 Sol + Sonnet resumed-turn
