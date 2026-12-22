@@ -117,7 +117,9 @@ ato account, HOME=/tmp/m365-ato-home, dev origin on `:4241`.
 Read from the 15 integration-era worker logs (`~/.config/opencode-m365/profiles/*/debug.log`, 278 MB) and the
 single-process log (`debug.log`). A native turn is a `[model] run:` / `runNative:` line with a declarative agent;
 its transport is the next `Routing:` line; a turn "has calls" when at least one `tools/call parked` line names its
-CID before the CID's next turn. Turns that needed no tool count as misses, so the rates are lower bounds, and the
+CID before the CID's next turn. Turns that needed no tool count as misses, so the rates are lower bounds. A turn ≥ 1 can also be an omp composer
+prediction sent into the main conversation (no aux rules file): on the single-process log every Opus 5.5 turn 1 on
+Dec 22 was one (10 of 10), so a low continuation count there is not evidence against a setting. The
 hint/variant rollouts are dated, not logged per turn: F71.24's FluxV4 per model from Dec 20, F71.25's direct-call
 hint from Dec 21.
 
@@ -130,7 +132,7 @@ hint from Dec 21.
 | GPT-6 Sol included | 0/26 (to Dec 19) | 19/22 (Dec 20) | FluxV4 |
 | GPT-6.2 Sol included | — | 2/5 (Dec 20) | FluxV4 |
 | GPT-6.1 Sol included | 0/9 (Dec 20) | 3/8 (Dec 21) | FluxV4 |
-| GPT-6.3 Astra | 0/49 | not run | FluxV4 (added on this evidence) |
+| GPT-6.3 Astra | 0/49 | not run | none yet (untested) |
 | Sonnet 5.5 paid | — | 6/6, no setting | neither |
 | Sonnet 4.6 included | — | 7/17, no setting | neither (FluxV4 → `InternalError`, F71.24) |
 
@@ -143,12 +145,11 @@ Turn 0 has calls on every model on StreamHub (e.g. Opus 4.8 14/18 and GPT-6.1 So
 - **F71.24 "Opus on StreamHub has no fix; keep it on Chathub" — superseded** by F71.25 (the hint), as above.
 - **F71.28 "GPT-6.1 Sol has no tool capability on StreamHub" — DISPROVED.** It calls tools on turn 0 (14 of 18
   turns since Dec 20) and on 3 of 8 continuation turns with FluxV4. Continuation is weak at small n; FluxV4 stays.
-- **GPT-6.3 Astra has the GPT signature** (0/49 continuation turns without FluxV4, 74% on Chathub), so it now gets
-  FluxV4. Inference from the family, not an A/B: confirm with one three-turn run.
-- **The single-process branch's softened hint didn't work.** `475bb76` rewrote F71.25's text to a sentence that named
-  no tools and dropped the wrapper fallback. On it, Opus 5.5 continuation turns had **0 of 8** calls on Dec 22
-  (every turn 0 had 6–20), including two turns that followed a turn stopped at the 20-call cap. The F71.25 text is
-  restored; it passes the disengage guard as written (no banned words, no sentence-initial imperative).
+- **GPT-6.3 Astra: open.** 0/49 continuation turns without FluxV4 looks like the GPT-6 Sol signature, but the
+  count includes prediction turns (above), so it proves nothing. No setting until a three-turn run settles it.
+- **The softened continuation hint (`475bb76`) is not shown to fail.** A Dec 22 count of 0 of 8 Opus 5.5 turn-1 calls
+  was misread: all 8 were composer predictions, which need no tool. The user sees second-turn tool calls working on
+  it, so it stays.
 - **H-N3 "StreamHub reports no metering" (AGENTS.md, §72) — DISPROVED as stated.** 4 StreamHub turns carried
   `throttling.metering`, all `Claude_Opus`; no other StreamHub tone did in ~600 turns. Intermittent, Opus-only so far.
 - **F71.27 "20 tool calls per M365 turn"** — consistent: the single-process log's Opus 5.5 turns stop at 19–20.

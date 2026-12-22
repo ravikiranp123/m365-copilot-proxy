@@ -95,8 +95,8 @@ The shipped defaults are the tracked `config/native-models.json` (validated by
 default < shipped overlay[transport] < user overlay[transport]. Only the native
 MCP path reads this; agent-less routing is unchanged.
 
-Shipped overlays: `streamhub` gives the GPT models (6 Sol, 6.1 Sol, 6.2 Sol,
-6.3 Astra) `feature.enableFluxV4` and the Opus models (4.8, 5.5)
+Shipped overlays: `streamhub` gives the GPT models (6 Sol, 6.1 Sol, 6.2 Sol)
+`feature.enableFluxV4` and the Opus models (4.8, 5.5)
 `continuationHint: true`; the Sonnets get neither, and `chathub` is empty (every
 model gets the code default). A model with no overlay row gets the code default.
 Why, per model, from the worker logs: docs/hypotheses-native.md, *Re-evaluation*.
