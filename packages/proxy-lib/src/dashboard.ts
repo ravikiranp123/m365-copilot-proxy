@@ -1,7 +1,8 @@
 // Live dashboard (GET /dashboard, GET /dashboard/state): a read-only view of
 // what the proxy already records — profiles.json, conversations.json, each
 // profile's metering.json and budget ledger, the in-memory aux pool, and the
-// tail of the debug log. Nothing here writes or calls M365.
+// tail of the debug log. Nothing here writes or calls M365; the page's Refresh
+// button calls POST /dashboard/refresh, which reruns the metering sweep.
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -36,6 +37,20 @@ export interface BudgetTotal {
    *  keys, `meteredCapacity`), else left + used for a map without them. */
   dailyCapacity: number;
   weeklyCapacity: number;
+  /** Spent today / this week: capacity minus what's left, as of each profile's
+   *  last reading (spend from outside the proxy included). */
+  dailyUsed: number;
+  weeklyUsed: number;
+  /** Turns an hour at today's / this week's pace: each profile's spend over the
+   *  time from the day's (week's) start to its reading, summed. */
+  dailyRatePerHour: number;
+  weeklyRatePerHour: number;
+  /** Hours until what's left runs out at that pace; null with no spend yet. */
+  dailyRunwayHours: number | null;
+  weeklyRunwayHours: number | null;
+  /** When today's and the week's allowances refill (00:00 UTC; Monday). */
+  dailyResetsAt: string;
+  weeklyResetsAt: string;
   profiles: number;
 }
 
@@ -49,6 +64,9 @@ export interface DashboardState {
     /** Conversations active in the last ACTIVE_CONVERSATION_MS. */
     conversations: number;
     meteringAt?: string;
+    /** `daily`/`weekly` left and `dayUsed`/`weekUsed` spent, as of the profile's
+     *  last reading; a reading from an earlier UTC day (week) counts as a full,
+     *  unspent day (week), since the allowance has refilled since. */
     budgets: Array<{ label: string; daily?: number; weekly?: number; dayUsed?: number; weekUsed?: number }>;
     walls: Array<{ model: string; window: string; resetsAt: string; message: string }>;
   }>;
@@ -57,6 +75,34 @@ export interface DashboardState {
   aux: { enabled: boolean; model: string; threads: number; slots: Array<{ key: string; busy: boolean }> };
   logs: string[];
   warmup: WarmupState;
+}
+
+const HOUR = 3_600_000;
+/** 00:00 UTC of `t`'s day, and of the Monday starting its week. */
+function dayStart(t: number): number {
+  const d = new Date(t);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+function weekStart(t: number): number {
+  return dayStart(t) - ((new Date(t).getUTCDay() + 6) % 7) * 24 * HOUR;
+}
+
+/** One budget window (today or this week) of one profile, as of its reading. */
+interface WindowUse {
+  left: number;
+  cap: number;
+  used: number;
+  /** Turns an hour. */
+  rate: number;
+}
+
+/** The pace is measured over at least an hour, so a reading just after the
+ *  reset doesn't read as a huge rate. */
+function windowUse(left: number | undefined, cap: number | undefined, ledgerUsed: number | undefined, at: number, now: number, start: (t: number) => number): WindowUse {
+  if (start(at) !== start(now)) return { left: cap ?? left ?? 0, cap: cap ?? left ?? 0, used: 0, rate: 0 };
+  const l = left ?? 0;
+  const used = cap !== undefined ? Math.max(0, cap - l) : (ledgerUsed ?? 0);
+  return { left: l, cap: cap ?? l + used, used, rate: used / Math.max(1, (at - start(at)) / HOUR) };
 }
 
 function readJson<T>(path: string, fallback: T): T {
@@ -100,7 +146,8 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
 
   // Models billed in Copilot credits have no priority-access budget to show.
   const credit = new Set(listModelEntries(["chat"]).filter((e) => e.credits).map((e) => e.base));
-  const seen = new Map<Budget, Array<{ daily: number; weekly: number; dailyCap: number; weeklyCap: number }>>();
+  const seen = new Map<Budget, Array<{ day: WindowUse; week: WindowUse }>>();
+  const nowMs = now.getTime();
   const profiles = Object.entries(config.profiles).map(([name, entry]) => {
     const scope = profileAccount(name);
     const ledger = readLedger(scope);
@@ -116,16 +163,17 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
       // (docs/hypotheses.md §73): its allowance keys read 0. Without them, keys
       // at 0 that this proxy didn't spend mean the same.
       if (cap ? !cap.daily && !cap.weekly : left && !left.daily && !left.weekly && !used?.dayUsed && !used?.weekUsed) continue;
-      budgets.push({ label: meta.label, ...left, dayUsed: used?.dayUsed, weekUsed: used?.weekUsed });
-      if (!left || !entry.enabled) continue;
+      if (!left || !snap) {
+        budgets.push({ label: meta.label, dayUsed: used?.dayUsed, weekUsed: used?.weekUsed });
+        continue;
+      }
+      const at = Date.parse(snap.updatedAt);
+      const day = windowUse(left.daily, cap?.daily, used?.dayUsed, at, nowMs, dayStart);
+      const week = windowUse(left.weekly, cap?.weekly, used?.weekUsed, at, nowMs, weekStart);
+      budgets.push({ label: meta.label, daily: day.left, weekly: week.left, dayUsed: day.used, weekUsed: week.used });
+      if (!entry.enabled) continue;
       const rows = seen.get(budget) ?? [];
-      const weekly = left.weekly ?? 0;
-      rows.push({
-        daily: left.daily ?? 0,
-        weekly,
-        dailyCap: cap?.daily ?? (left.daily ?? 0) + (used?.dayUsed ?? 0),
-        weeklyCap: cap?.weekly ?? weekly + (used?.weekUsed ?? 0),
-      });
+      rows.push({ day, week });
       seen.set(budget, rows);
     }
     const walls = Object.entries(activeWalls(ledger, now)).filter(([key, w]) => !credit.has(key) && !credit.has(w.model ?? key)).map(([key, w]) => ({
@@ -145,14 +193,30 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
     };
   });
 
-  const totals = [...seen].map(([budget, rows]): BudgetTotal => ({
-    label: METERED_BUDGETS[budget].label,
-    dailyLeft: rows.reduce((s, r) => s + r.daily, 0),
-    weeklyLeft: rows.reduce((s, r) => s + r.weekly, 0),
-    dailyCapacity: rows.reduce((s, r) => s + r.dailyCap, 0),
-    weeklyCapacity: rows.reduce((s, r) => s + r.weeklyCap, 0),
-    profiles: rows.length,
-  }));
+  const sum = (rows: Array<{ day: WindowUse; week: WindowUse }>, w: "day" | "week", k: keyof WindowUse) => rows.reduce((s, r) => s + r[w][k], 0);
+  const runway = (left: number, rate: number) => (rate > 0 ? left / rate : null);
+  const totals = [...seen].map(([budget, rows]): BudgetTotal => {
+    const dailyLeft = sum(rows, "day", "left");
+    const weeklyLeft = sum(rows, "week", "left");
+    const dailyRatePerHour = sum(rows, "day", "rate");
+    const weeklyRatePerHour = sum(rows, "week", "rate");
+    return {
+      label: METERED_BUDGETS[budget].label,
+      dailyLeft,
+      weeklyLeft,
+      dailyCapacity: sum(rows, "day", "cap"),
+      weeklyCapacity: sum(rows, "week", "cap"),
+      dailyUsed: sum(rows, "day", "used"),
+      weeklyUsed: sum(rows, "week", "used"),
+      dailyRatePerHour,
+      weeklyRatePerHour,
+      dailyRunwayHours: runway(dailyLeft, dailyRatePerHour),
+      weeklyRunwayHours: runway(weeklyLeft, weeklyRatePerHour),
+      dailyResetsAt: new Date(dayStart(nowMs) + 24 * HOUR).toISOString(),
+      weeklyResetsAt: new Date(weekStart(nowMs) + 7 * 24 * HOUR).toISOString(),
+      profiles: rows.length,
+    };
+  });
 
   const aux = auxConfig(env);
   return {
@@ -233,7 +297,7 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
 #err{display:none;background:#2a1215;border:1px solid #6b2a2a;color:#fecaca;padding:10px 14px;border-radius:10px}
 @media(max-width:960px){.grid2{grid-template-columns:1fr}.prow{grid-template-columns:14px 10px 1fr 60px 1fr}.prow .wide{display:none}}
 </style></head><body>
-<header><h1>M365 Copilot Proxy</h1><div class="live"><span class="dot" id="dot"></span><span id="st">connecting…</span></div><div class="tools"><button id="pause">Pause</button></div></header>
+<header><h1>M365 Copilot Proxy</h1><div class="live"><span class="dot" id="dot"></span><span id="st">connecting…</span></div><div class="tools"><button id="refresh" title="Read every enabled profile's allowances again: one free Chathub turn each, one at a time">Refresh budgets</button><button id="pause">Pause</button></div></header>
 <main>
 <div id="err"></div>
 <div class="kpis" id="kpis"></div>
@@ -253,6 +317,13 @@ const pct=(l,c)=>c?Math.max(0,Math.min(100,Math.round(100*l/c))):0;
 const meter=(l,c)=>{const p=pct(l,c);return '<div class="meter"><i class="'+(p<20?"low":p<50?"mid":"")+'" style="width:'+p+'%"></i></div>'};
 const ago=iso=>{if(!iso)return "never";const s=Math.max(0,(Date.now()-Date.parse(iso))/1e3);return s<60?Math.round(s)+"s ago":s<3600?Math.round(s/60)+"m ago":s<86400?Math.round(s/3600)+"h ago":Math.round(s/86400)+"d ago"};
 const until=iso=>{const s=(Date.parse(iso)-Date.now())/1e3;return s<=0?"now":s<3600?Math.round(s/60)+"m":s<86400?(s/3600).toFixed(1)+"h":(s/86400).toFixed(1)+"d"};
+const dur=h=>h<1?Math.round(h*60)+"m":h<48?h.toFixed(1)+"h":(h/24).toFixed(1)+"d";
+const pace=(used,rate,left,runway,resetsAt,per)=>{const reset=(Date.parse(resetsAt)-Date.now())/36e5;
+ if(!used)return 'nothing used yet';
+ const r=per==="day"?fmt(Math.round(rate*24*10)/10)+'/day':(Math.round(rate*10)/10)+'/h';
+ if(runway===null)return 'used '+fmt(used)+' · '+r;
+ const short=runway<reset;
+ return 'used '+fmt(used)+' · '+r+' · <span style="color:var('+(short?'--warn':'--ok')+')" title="resets in '+dur(Math.max(0,reset))+'">'+(left<=0?'none left':short?'runs out in '+dur(runway)+', before the reset':'lasts past the reset')+'</span>'};
 const LEVELS=["INFO","WARN","ERROR"];
 const ui={open:new Set(JSON.parse(localStorage.m365open||"[]")),hideOff:localStorage.m365hideOff==="1",lv:new Set(LEVELS),paused:false};
 let last=null,lastAt=0;const prev={};
@@ -264,7 +335,9 @@ function render(s){
  const warming=w.running?'checking '+esc(w.current||"")+' ('+(w.done+1)+'/'+w.total+')':'';
  put("kpis",
   (s.totals.length?s.totals.map(t=>'<div class="card kpi hero"><div class="label">'+esc(t.label)+'</div><div class="value">'+fmt(t.dailyLeft)+' <small>/ '+fmt(t.dailyCapacity)+' today</small></div>'+meter(t.dailyLeft,t.dailyCapacity)
-   +'<div class="sub" style="margin-top:9px">'+fmt(t.weeklyLeft)+' / '+fmt(t.weeklyCapacity)+' this week · '+t.profiles+' profile'+(t.profiles===1?'':'s')+'</div>'+meter(t.weeklyLeft,t.weeklyCapacity)+'</div>').join("")
+   +'<div class="sub" style="margin-top:6px">Today: '+pace(t.dailyUsed,t.dailyRatePerHour,t.dailyLeft,t.dailyRunwayHours,t.dailyResetsAt,"hour")+'</div>'
+   +'<div class="sub" style="margin-top:9px">'+fmt(t.weeklyLeft)+' / '+fmt(t.weeklyCapacity)+' this week · '+t.profiles+' profile'+(t.profiles===1?'':'s')+'</div>'+meter(t.weeklyLeft,t.weeklyCapacity)
+   +'<div class="sub" style="margin-top:6px">Week: '+pace(t.weeklyUsed,t.weeklyRatePerHour,t.weeklyLeft,t.weeklyRunwayHours,t.weeklyResetsAt,"day")+'</div></div>').join("")
    :kpi("Budget","—",warming||"no metering recorded yet","","hero"))
   +kpi("Profiles",enabled.length+' <small>/ '+s.profiles.length+' enabled</small>',(out.length?'<span style="color:var(--err)">'+out.length+' out of budget</span>':'none out of budget')+(unmetered?' · '+unmetered+' not metered yet':'')+(warming?'<br>'+warming:''))
   +kpi("Conversations",fmt(s.conversations.length),'active in the last 30 min · on '+new Set(s.conversations.map(c=>c.profile)).size+' profile(s)')
@@ -280,7 +353,7 @@ function render(s){
    +'<span class="muted" title="active in the last 30 min">'+p.conversations+' conv</span>'
    +'<span class="wide">'+(p.budgets.length?p.budgets.map(b=>'<span class="chip'+(b.daily===0?' low':'')+'" title="left today / this week">'+esc(b.label)+' <b>'+(b.daily??"?")+'</b> / '+(b.weekly??"?")+'</span>').join(""):'<span class="muted">'+(w.running&&w.current===p.name?'checking now…':p.meteringAt?'no metered models':'no metering yet')+'</span>')+'</span>'
    +'<span class="muted wide" title="metering '+esc(p.meteringAt||"never")+'">'+ago(p.meteringAt)+'</span></div>';
-  const det='<div class="pdetail">'+(p.budgets.length?'<table><tr><th>Model</th><th class="num">Left today</th><th class="num">Left this week</th><th class="num">Used via proxy today</th><th class="num">Used via proxy this week</th></tr>'
+  const det='<div class="pdetail">'+(p.budgets.length?'<table><tr><th>Model</th><th class="num">Left today</th><th class="num">Left this week</th><th class="num">Used today</th><th class="num">Used this week</th></tr>'
     +p.budgets.map(b=>'<tr><td>'+esc(b.label)+'</td><td class="num">'+(b.daily??"?")+'</td><td class="num">'+(b.weekly??"?")+'</td><td class="num">'+(b.dayUsed??0)+'</td><td class="num">'+(b.weekUsed??0)+'</td></tr>').join("")+'</table>'
     :'<div class="empty-note">No metering recorded yet.</div>')
    +p.walls.map(w=>'<div class="wall">Out of '+esc(w.model)+' ('+esc(w.window)+'), resets in '+until(w.resetsAt)+': '+esc(w.message)+'</div>').join("")
@@ -308,6 +381,11 @@ $("hideOff").classList.toggle("on",ui.hideOff);
 $("hideOff").addEventListener("click",()=>{ui.hideOff=!ui.hideOff;localStorage.m365hideOff=ui.hideOff?"1":"0";$("hideOff").classList.toggle("on",ui.hideOff);rerender()});
 for(const b of document.querySelectorAll("[data-lv]"))b.addEventListener("click",()=>{const v=b.dataset.lv;ui.lv.has(v)?ui.lv.delete(v):ui.lv.add(v);b.classList.toggle("on",ui.lv.has(v));rerender()});
 for(const id of ["pfilter","cfilter","lfilter"])$(id).addEventListener("input",rerender);
+$("refresh").addEventListener("click",async()=>{const b=$("refresh");b.disabled=true;
+ try{const r=await fetch("/dashboard/refresh",{method:"POST",headers:localStorage.m365key?{authorization:"Bearer "+localStorage.m365key}:{}});
+  b.textContent=r.status===202?"Refreshing…":r.status===409?"Already refreshing":"Refresh failed ("+r.status+")"}
+ catch(e){b.textContent="Refresh failed"}
+ setTimeout(()=>{b.disabled=false;b.textContent="Refresh budgets"},4e3)});
 $("pause").addEventListener("click",()=>{ui.paused=!ui.paused;$("pause").textContent=ui.paused?"Resume":"Pause";$("pause").classList.toggle("on",ui.paused)});
 async function tick(){
  if(!ui.paused){try{

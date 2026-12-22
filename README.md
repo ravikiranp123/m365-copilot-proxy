@@ -1275,21 +1275,27 @@ The pool's size and windowing are tuned with the `M365_AUX_*` variables above.
   each profile's full allowance (M365's `…Word` keys). Today and the week are separate: a profile whose week is at 0
   is still served until today's runs out, so it isn't marked out. Credit-billed models (their `Word` keys are 0) are
   left out.
+  Under each bar: what's been used today and this week, the pace (turns an hour today, a day this week), and whether
+  what's left lasts until the reset at that pace or when it runs out.
 - **Profiles:** one collapsed row each, with a status dot, conversation count and today's budget; open a row for its
-  per-model numbers and when a block resets.
+  per-model numbers left and used and when a block resets.
 - **Conversations:** the ones with a request in the last 30 minutes, the profile each is pinned to, and when its last
   request came.
 - **Aux pool:** its model and each thread slot (busy, idle, not opened).
 - **Log:** the last lines of `debug.log` without DEBUG lines, filterable by level and text.
 
-It reads only files the proxy already writes, plus the aux pool's in-memory state, and makes no M365 call. The page
+It reads only files the proxy already writes, plus the aux pool's in-memory state, and makes no M365 call except the
+Refresh budgets sweep you start. The page
 holds no data; `/dashboard/state` needs the proxy key like every other route. Open `/dashboard#key=<proxy key>` once:
 the browser keeps the key.
 
 **How exact the budget is.** The numbers are M365's own counters as of the last reading. Chathub turns report them
 on every turn; StreamHub turns almost never do, so a profile used over StreamHub shows its last Chathub reading until
-the next one, a restart's warm-up turn, or an `OutOfCredits` answer (recorded at once). "Used" counts drops between
-two readings in the same UTC day or week, including spend from outside the proxy.
+the next one, a restart's warm-up turn, a **Refresh budgets** click, or an `OutOfCredits` answer (recorded at once).
+Refresh budgets (`POST /dashboard/refresh`, proxy key required) reruns the warm-up sweep over every enabled profile:
+one free Chathub turn each, `M365_METERING_WARMUP_GAP_MS` apart. "Used" is the full allowance minus what's left,
+including spend from outside the proxy; a reading from an earlier UTC day or week counts that window as refilled and
+unspent. The pace is the spend over the time from the window's start (00:00 UTC; Monday) to the reading.
 
 ## Config files
 

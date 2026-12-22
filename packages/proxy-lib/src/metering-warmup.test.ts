@@ -36,6 +36,15 @@ describe("warmMetering", () => {
     expect(calls).toEqual(["metered", "bad", "fresh"]);
     expect(meteringWarmupState()).toEqual({ running: false, done: 3, total: 3 });
     expect(warmMetering(["metered", "bad", "fresh"], env, turn)).toBeNull();
+    // The dashboard's Refresh reruns every profile.
+    await warmMetering(["metered", "fresh"], env, turn, { force: true });
+    expect(calls).toEqual(["metered", "bad", "fresh", "metered", "fresh"]);
+  });
+
+  it("a forced refresh runs even with the startup sweep off", async () => {
+    const calls: string[] = [];
+    await warmMetering(["fresh"], { M365_METERING_WARMUP: "0", M365_METERING_WARMUP_GAP_MS: "0" }, async (n) => { calls.push(n); }, { force: true });
+    expect(calls).toEqual(["fresh"]);
   });
 
   it("is off with M365_METERING_WARMUP=0", () => {

@@ -22,9 +22,10 @@ describe("tailLog", () => {
 describe("dashboardState", () => {
   it("gives each metered model its full capacity over enabled profiles and skips credit-billed budgets", () => {
     const dir = mkdtempSync(join(tmpdir(), "dash-state-"));
-    const meter = (name: string, metering: Record<string, number>) => {
+    // Read at 10:00 UTC on Tuesday: 10 h into the day, 34 h into the week.
+    const meter = (name: string, metering: Record<string, number>, updatedAt = "2026-12-22T10:00:00Z") => {
       mkdirSync(join(dir, "profiles", name), { recursive: true });
-      writeFileSync(join(dir, "profiles", name, "metering.json"), JSON.stringify({ updatedAt: "2026-12-22T00:00:00Z", metering }));
+      writeFileSync(join(dir, "profiles", name, "metering.json"), JSON.stringify({ updatedAt, metering }));
     };
     writeFileSync(join(dir, "profiles.json"), JSON.stringify({
       default: "a",
@@ -51,14 +52,28 @@ describe("dashboardState", () => {
     process.env.M365_CONFIG_DIR = dir;
     try {
       const s = dashboardState({ M365_PROFILES_FILE: join(dir, "profiles.json") }, now);
-      expect(s.totals).toEqual([
-        { label: "Opus", dailyLeft: 30, weeklyLeft: 0, dailyCapacity: 40, weeklyCapacity: 75, profiles: 1 },
-        { label: "GPT-6.2 Sol", dailyLeft: 50, weeklyLeft: 95, dailyCapacity: 80, weeklyCapacity: 150, profiles: 2 },
+      expect(s.totals).toMatchObject([
+        { label: "Opus", dailyLeft: 30, weeklyLeft: 0, dailyCapacity: 40, weeklyCapacity: 75, dailyUsed: 10, weeklyUsed: 75, profiles: 1 },
+        { label: "GPT-6.2 Sol", dailyLeft: 50, weeklyLeft: 95, dailyCapacity: 80, weeklyCapacity: 150, dailyUsed: 30, weeklyUsed: 55, profiles: 2 },
       ]);
+      const [opusTotal, solTotal] = s.totals;
+      // Pace: spend over the time from the window's start to the reading.
+      expect(opusTotal.dailyRatePerHour).toBe(1);
+      expect(opusTotal.dailyRunwayHours).toBe(30);
+      expect(opusTotal.weeklyRunwayHours).toBe(0);
+      expect(solTotal.dailyRatePerHour).toBe(3);
+      expect(solTotal.weeklyRatePerHour).toBeCloseTo(55 / 34);
+      expect(solTotal.dailyResetsAt).toBe("2026-12-23T00:00:00.000Z");
+      expect(solTotal.weeklyResetsAt).toBe("2026-12-28T00:00:00.000Z");
       expect(s.profiles.find((p) => p.name === "b")?.budgets.map((b) => b.label)).toEqual(["GPT-6.2 Sol"]);
       expect(s.profiles.find((p) => p.name === "a")?.budgets.map((b) => b.label)).toEqual(["Opus", "GPT-6.2 Sol"]);
       expect(s.profiles.map((p) => [p.name, p.conversations])).toEqual([["a", 2], ["b", 1], ["off", 0]]);
       expect(s.conversations.map((c) => c.key)).toEqual(["c2", "c3", "c1"]);
+
+      // A reading from yesterday: today's allowance has refilled since; the week's hasn't.
+      meter("b", { GPT62SolQueryDaily: 10, GPT62SolQueryWeekly: 20, ...sol }, "2026-12-21T20:00:00Z");
+      const t = dashboardState({ M365_PROFILES_FILE: join(dir, "profiles.json") }, now);
+      expect(t.profiles.find((p) => p.name === "b")?.budgets).toEqual([{ label: "GPT-6.2 Sol", daily: 40, weekly: 20, dayUsed: 0, weekUsed: 55 }]);
     } finally {
       if (prev === undefined) delete process.env.M365_CONFIG_DIR;
       else process.env.M365_CONFIG_DIR = prev;

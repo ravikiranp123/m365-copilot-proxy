@@ -10,6 +10,8 @@
 // fresh thread, and the throttle counts threads (§9 F13), so profiles go one at
 // a time, `M365_METERING_WARMUP_GAP_MS` apart (default 15 s), and each profile
 // is tried at most once per process. `M365_METERING_WARMUP=0` turns it off.
+// The dashboard's Refresh button (POST /dashboard/refresh) reruns the sweep over
+// every enabled profile on demand (`force`), even with the startup sweep off.
 import { setTimeout as sleep } from "node:timers/promises";
 import { CopilotSession, createLogger, envFlag, getToken, profileAccount, readMetering, runInAccount, type EnvLike } from "@m365-copilot/core";
 
@@ -34,15 +36,16 @@ export function meteringWarmupState(): WarmupState {
 }
 
 /** Start (in the background) a warmup turn for each named profile not tried in
- *  this process; a no-op while one is running. `turn` is the test seam for the
- *  M365 call. */
+ *  this process, or for every named profile with `force`; a no-op while one is
+ *  running. `turn` is the test seam for the M365 call. */
 export function warmMetering(
   names: readonly string[],
   env: EnvLike = process.env,
   turn: (name: string) => Promise<void> = meteringTurn,
+  opts: { force?: boolean } = {},
 ): Promise<void> | null {
-  if (state.running || !envFlag("M365_METERING_WARMUP", true, env)) return null;
-  const todo = names.filter((n) => !tried.has(n));
+  if (state.running || (!opts.force && !envFlag("M365_METERING_WARMUP", true, env))) return null;
+  const todo = opts.force ? [...names] : names.filter((n) => !tried.has(n));
   if (todo.length === 0) return null;
   const gap = Number(env.M365_METERING_WARMUP_GAP_MS ?? 15_000);
   state = { running: true, done: 0, total: todo.length };
