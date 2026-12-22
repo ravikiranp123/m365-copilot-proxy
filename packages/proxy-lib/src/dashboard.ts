@@ -16,16 +16,20 @@ import {
   readMetering,
 } from "@m365-copilot/core";
 import { auxConfig, auxPool } from "./aux-pool.js";
-import { conversationsFile, loadProfilesConfig, profilesFile } from "./profile-registry.js";
+import { conversationsFile, loadProfilesConfig, parsePin, profilesFile } from "./profile-registry.js";
 import { meteringWarmupState, type WarmupState } from "./metering-warmup.js";
 
 type Budget = keyof typeof METERED_BUDGETS;
 
+/** A conversation shows while its last request is at most this old. */
+export const ACTIVE_CONVERSATION_MS = 30 * 60_000;
+
 /** One metered model over the enabled profiles that report it. */
 export interface BudgetTotal {
   label: string;
-  /** Sum of the last reported remaining allowance; a profile's daily figure is
-   *  capped by its weekly one (30 left today with the week at 0 is 0 usable). */
+  /** Sum of the last reported remaining allowances. Daily and weekly are each
+   *  their own: a profile with the week at 0 is still served from what's left
+   *  today. */
   dailyLeft: number;
   weeklyLeft: number;
   /** Full capacity: the sum of each profile's reported allowance (the `…Word`
@@ -42,12 +46,14 @@ export interface DashboardState {
     name: string;
     enabled: boolean;
     isDefault: boolean;
+    /** Conversations active in the last ACTIVE_CONVERSATION_MS. */
     conversations: number;
     meteringAt?: string;
     budgets: Array<{ label: string; daily?: number; weekly?: number; dayUsed?: number; weekUsed?: number }>;
     walls: Array<{ model: string; window: string; resetsAt: string; message: string }>;
   }>;
-  conversations: Array<{ key: string; profile: string }>;
+  /** Conversations active in the last ACTIVE_CONVERSATION_MS, newest first. */
+  conversations: Array<{ key: string; profile: string; lastActive: string }>;
   aux: { enabled: boolean; model: string; threads: number; slots: Array<{ key: string; busy: boolean }> };
   logs: string[];
   warmup: WarmupState;
@@ -80,9 +86,17 @@ export function tailLog(path: string, maxLines = 300, tailBytes = 512 * 1024): s
 
 export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new Date()): DashboardState {
   const config = loadProfilesConfig(profilesFile(env));
-  const pins = readJson<Record<string, string>>(conversationsFile(profilesFile(env)), {});
+  // conversations.json's `at` is written at most once a minute per conversation,
+  // so "active" is accurate to about a minute. Old-format pins carry no `at`.
+  const since = now.getTime() - ACTIVE_CONVERSATION_MS;
+  const active: Array<{ key: string; profile: string; at: number }> = [];
+  for (const [key, value] of Object.entries(readJson<Record<string, unknown>>(conversationsFile(profilesFile(env)), {}))) {
+    const pin = parsePin(value);
+    if (pin?.at !== undefined && pin.at >= since) active.push({ key, profile: pin.profile, at: pin.at });
+  }
+  active.sort((a, b) => b.at - a.at);
   const counts: Record<string, number> = {};
-  for (const p of Object.values(pins)) counts[p] = (counts[p] ?? 0) + 1;
+  for (const c of active) counts[c.profile] = (counts[c.profile] ?? 0) + 1;
 
   // Models billed in Copilot credits have no priority-access budget to show.
   const credit = new Set(listModelEntries(["chat"]).filter((e) => e.credits).map((e) => e.base));
@@ -107,7 +121,7 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
       const rows = seen.get(budget) ?? [];
       const weekly = left.weekly ?? 0;
       rows.push({
-        daily: left.weekly === undefined ? (left.daily ?? 0) : Math.min(left.daily ?? weekly, weekly),
+        daily: left.daily ?? 0,
         weekly,
         dailyCap: cap?.daily ?? (left.daily ?? 0) + (used?.dayUsed ?? 0),
         weeklyCap: cap?.weekly ?? weekly + (used?.weekUsed ?? 0),
@@ -145,7 +159,7 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
     now: now.toISOString(),
     totals,
     profiles,
-    conversations: Object.entries(pins).map(([key, profile]) => ({ key, profile })),
+    conversations: active.map((c) => ({ key: c.key, profile: c.profile, lastActive: new Date(c.at).toISOString() })),
     aux: { enabled: aux.enabled, model: aux.model, threads: aux.threads, slots: auxPool.snapshot() },
     logs: tailLog(resolve(configDir(), env.M365_LOG_FILE || "debug.log")),
     warmup: meteringWarmupState(),
@@ -225,7 +239,7 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
 <div class="kpis" id="kpis"></div>
 <section class="card"><h2>Profiles <span class="count" id="pcount"></span><span class="tools"><input type="search" id="pfilter" placeholder="Filter profiles"><button id="hideOff">Hide disabled</button><button id="expand">Expand all</button></span></h2><div id="profiles"></div></section>
 <div class="grid2">
-<section class="card"><h2>Conversations <span class="count" id="ccount"></span><span class="tools"><input type="search" id="cfilter" placeholder="Filter by id or profile"></span></h2><div id="convs" class="scroll"></div></section>
+<section class="card"><h2>Conversations <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">last 30 min</span> <span class="count" id="ccount"></span><span class="tools"><input type="search" id="cfilter" placeholder="Filter by id or profile"></span></h2><div id="convs" class="scroll"></div></section>
 <section class="card"><h2>Aux pool</h2><div id="aux"></div></section>
 </div>
 <section class="card"><h2>Recent log<span class="tools"><button class="on" data-lv="INFO">info</button><button class="on" data-lv="WARN">warn</button><button class="on" data-lv="ERROR">error</button><input type="search" id="lfilter" placeholder="Filter log"></span></h2><div id="logs"></div></section>
@@ -253,7 +267,7 @@ function render(s){
    +'<div class="sub" style="margin-top:9px">'+fmt(t.weeklyLeft)+' / '+fmt(t.weeklyCapacity)+' this week · '+t.profiles+' profile'+(t.profiles===1?'':'s')+'</div>'+meter(t.weeklyLeft,t.weeklyCapacity)+'</div>').join("")
    :kpi("Budget","—",warming||"no metering recorded yet","","hero"))
   +kpi("Profiles",enabled.length+' <small>/ '+s.profiles.length+' enabled</small>',(out.length?'<span style="color:var(--err)">'+out.length+' out of budget</span>':'none out of budget')+(unmetered?' · '+unmetered+' not metered yet':'')+(warming?'<br>'+warming:''))
-  +kpi("Conversations",fmt(s.conversations.length),'on '+new Set(s.conversations.map(c=>c.profile)).size+' profile(s)')
+  +kpi("Conversations",fmt(s.conversations.length),'active in the last 30 min · on '+new Set(s.conversations.map(c=>c.profile)).size+' profile(s)')
   +kpi("Aux threads",busy+' <small>busy · '+s.aux.slots.length+'/'+s.aux.threads+' open</small>',s.aux.enabled?'model '+esc(s.aux.model):'pool off'));
  const q=$("pfilter").value.trim().toLowerCase();
  const list=s.profiles.filter(p=>(!ui.hideOff||p.enabled)&&(!q||p.name.toLowerCase().includes(q)));
@@ -263,20 +277,20 @@ function render(s){
   const title={off:"disabled",out:"out of budget",ok:"has budget",unk:"no metering yet"}[st];
   const head='<div class="prow" data-n="'+esc(p.name)+'"><span class="caret">▶</span><span class="sdot s-'+st+'" title="'+title+'"></span>'
    +'<span><span class="name">'+esc(p.name)+'</span>'+(p.isDefault?'<span class="badge def">default</span>':'')+(p.enabled?'':'<span class="badge">disabled</span>')+(p.walls.length?'<span class="badge out">out: '+esc(p.walls.map(w=>w.model).join(", "))+'</span>':'')+'</span>'
-   +'<span class="muted">'+p.conversations+' conv</span>'
+   +'<span class="muted" title="active in the last 30 min">'+p.conversations+' conv</span>'
    +'<span class="wide">'+(p.budgets.length?p.budgets.map(b=>'<span class="chip'+(b.daily===0?' low':'')+'" title="left today / this week">'+esc(b.label)+' <b>'+(b.daily??"?")+'</b> / '+(b.weekly??"?")+'</span>').join(""):'<span class="muted">'+(w.running&&w.current===p.name?'checking now…':p.meteringAt?'no metered models':'no metering yet')+'</span>')+'</span>'
    +'<span class="muted wide" title="metering '+esc(p.meteringAt||"never")+'">'+ago(p.meteringAt)+'</span></div>';
   const det='<div class="pdetail">'+(p.budgets.length?'<table><tr><th>Model</th><th class="num">Left today</th><th class="num">Left this week</th><th class="num">Used via proxy today</th><th class="num">Used via proxy this week</th></tr>'
     +p.budgets.map(b=>'<tr><td>'+esc(b.label)+'</td><td class="num">'+(b.daily??"?")+'</td><td class="num">'+(b.weekly??"?")+'</td><td class="num">'+(b.dayUsed??0)+'</td><td class="num">'+(b.weekUsed??0)+'</td></tr>').join("")+'</table>'
     :'<div class="empty-note">No metering recorded yet.</div>')
    +p.walls.map(w=>'<div class="wall">Out of '+esc(w.model)+' ('+esc(w.window)+'), resets in '+until(w.resetsAt)+': '+esc(w.message)+'</div>').join("")
-   +'<div class="muted" style="font-size:12px;margin-top:8px">'+p.conversations+' conversation(s) · metering '+(p.meteringAt?'as of '+esc(new Date(p.meteringAt).toLocaleString()):'never recorded')+'</div></div>';
+   +'<div class="muted" style="font-size:12px;margin-top:8px">'+p.conversations+' conversation(s) in the last 30 min · metering '+(p.meteringAt?'as of '+esc(new Date(p.meteringAt).toLocaleString()):'never recorded')+'</div></div>';
   return '<div class="prof'+(ui.open.has(p.name)?" open":"")+'">'+head+det+'</div>';
  }).join(""):'<div class="empty-note">No profiles match.</div>');
  const cq=$("cfilter").value.trim().toLowerCase();
  const cs=s.conversations.filter(c=>!cq||(c.key+" "+c.profile).toLowerCase().includes(cq));
  put("ccount",String(s.conversations.length));
- put("convs",cs.length?'<table><tr><th>Conversation</th><th>Profile</th></tr>'+cs.map(c=>'<tr><td title="'+esc(c.key)+'"><code>'+esc(c.key.length>40?c.key.slice(0,18)+"…"+c.key.slice(-12):c.key)+'</code>'+(c.key.startsWith("aux:")?'<span class="badge">aux</span>':'')+'</td><td><span class="badge prof-b">'+esc(c.profile)+'</span></td></tr>').join("")+'</table>':'<div class="empty-note">'+(s.conversations.length?'No conversations match.':'No conversations pinned yet.')+'</div>');
+ put("convs",cs.length?'<table><tr><th>Conversation</th><th>Profile</th><th class="num">Last request</th></tr>'+cs.map(c=>'<tr><td title="'+esc(c.key)+'"><code>'+esc(c.key.length>40?c.key.slice(0,18)+"…"+c.key.slice(-12):c.key)+'</code>'+(c.key.startsWith("aux:")?'<span class="badge">aux</span>':'')+'</td><td><span class="badge prof-b">'+esc(c.profile)+'</span></td><td class="num muted" title="'+esc(c.lastActive)+'">'+ago(c.lastActive)+'</td></tr>').join("")+'</table>':'<div class="empty-note">'+(s.conversations.length?'No conversations match.':'No conversations in the last 30 minutes.')+'</div>');
  const slots=[];
  for(let i=0;i<Math.max(s.aux.threads,s.aux.slots.length);i++){const x=s.aux.slots[i];slots.push(x?'<div class="slot'+(x.busy?" busy":"")+'"><b>'+esc(x.key)+'</b>'+(x.busy?"serving a request":"idle")+'</div>':'<div class="slot empty"><b>aux:'+i+'</b>not opened yet</div>')}
  put("aux",'<div style="margin-bottom:12px">'+(s.aux.enabled?'<span style="color:var(--ok)">● on</span>':'<span class="muted">○ off</span>')+' <span class="muted">· model</span> <code>'+esc(s.aux.model)+'</code> <span class="muted">· max '+s.aux.threads+' thread(s)</span></div><div class="slots">'+slots.join("")+'</div>');

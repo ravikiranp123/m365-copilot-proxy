@@ -162,7 +162,8 @@ export async function cmdRemove(name, opts = {}) {
   const conv = readJson(convPath, {});
   let changed = false;
   for (const [key, p] of Object.entries(conv)) {
-    if (p === name) {
+    // `{ profile, at }`, or a plain profile name (the old format).
+    if ((typeof p === "string" ? p : p?.profile) === name) {
       delete conv[key];
       changed = true;
     }

@@ -8,9 +8,13 @@
 //
 // Two JSON files, both in the config dir (or beside M365_PROFILES_FILE):
 //   profiles.json       { default, profiles: { <name>: { enabled, nativeMcpAgentId? } } }
-//   conversations.json  { <conversationKey>: <profileName> }
+//   conversations.json  { <conversationKey>: { profile, at } }
 // The conversation map is sticky: it is written on every assignment and move
 // and read at startup, so a conversation keeps its profile across restarts.
+// `at` is the conversation's last request (written at most once a minute while
+// it is active); a pin idle longer than M365_CONVERSATION_TTL_HOURS (the session
+// pool's TTL, 24 h by default) is dropped on the next write, so the map stays
+// bounded. A plain `<profileName>` value (the old format) still reads.
 // profiles.json is reloaded when its mtime changes, so `pnpm profiles …` edits
 // take effect without a restart.
 
@@ -27,6 +31,7 @@ import {
   type AccountScope,
   type EnvLike,
 } from "@m365-copilot/core";
+import { conversationTtlMs } from "./conversation-ttl.js";
 
 /** One profile's settings in profiles.json. */
 export interface ProfileEntry {
@@ -42,6 +47,26 @@ export interface ProfilesConfig {
 }
 
 const DEFAULT_PROFILE = "default";
+
+/** A conversation's pin: its profile and its last request (epoch ms). */
+interface Pin {
+  profile: string;
+  at: number;
+}
+
+/** How often a pin's `at` is written while its conversation stays active. */
+const PIN_TOUCH_WRITE_MS = 60_000;
+
+/** One conversations.json value in either format; `at` undefined for the old
+ *  plain-string one. Null when it isn't a pin. */
+export function parsePin(value: unknown): { profile: string; at?: number } | null {
+  if (typeof value === "string") return { profile: value };
+  if (!value || typeof value !== "object") return null;
+  const { profile, at } = value as { profile?: unknown; at?: unknown };
+  if (typeof profile !== "string") return null;
+  const ms = typeof at === "string" ? Date.parse(at) : NaN;
+  return Number.isFinite(ms) ? { profile, at: ms } : { profile };
+}
 
 /** Set by the handler on a priority-access 429 returned whole, before any byte
  *  streams to the client (non-stream path). `withProfile` reads it to replay the
@@ -107,9 +132,11 @@ export class ProfileRegistry {
   private readonly path: string;
   private readonly convPath: string;
   private config: ProfilesConfig = { default: DEFAULT_PROFILE, profiles: {} };
-  private conversations = new Map<string, string>();
+  private conversations = new Map<string, Pin>();
   private mtimeMs = -1;
   private convMtimeMs = -1;
+  /** When conversations.json was last written by this registry (epoch ms). */
+  private convSavedAt = 0;
 
   constructor(opts: { profilesFile?: string } = {}) {
     this.path = opts.profilesFile ?? profilesFile();
@@ -136,7 +163,7 @@ export class ProfileRegistry {
 
   /** The conversation keys pinned to `name`. */
   conversationsFor(name: string): string[] {
-    return [...this.conversations.entries()].filter(([, p]) => p === name).map(([k]) => k);
+    return [...this.conversations.entries()].filter(([, p]) => p.profile === name).map(([k]) => k);
   }
 
   /** Whether `name` is a known, enabled profile. An unlisted name is treated as
@@ -218,8 +245,11 @@ export class ProfileRegistry {
     } else if (conversationKey) {
       // Ignore a pin to a profile that is no longer listed (a removed profile):
       // it falls through to a fresh assignment on an enabled profile.
-      const pinned = this.conversations.get(conversationKey);
-      if (pinned && this.isListedProfile(pinned)) return { name: pinned, model, scope: this.scopeFor(pinned) };
+      const pinned = this.conversations.get(conversationKey)?.profile;
+      if (pinned && this.isListedProfile(pinned)) {
+        this.pin(conversationKey, pinned);
+        return { name: pinned, model, scope: this.scopeFor(pinned) };
+      }
     }
 
     const name = (this.isEnabled(this.defaultProfile) ? this.defaultProfile : candidates[0]) ?? this.defaultProfile;
@@ -262,16 +292,17 @@ export class ProfileRegistry {
     return { name: withBudget, model: intended.model, scope: this.scopeFor(withBudget) };
   }
 
-  /** Pin `conversationKey` to `name` and persist (used on assignment and on move). */
-  pin(conversationKey: string, name: string): void {
-    if (this.conversations.get(conversationKey) === name) return;
-    this.conversations.set(conversationKey, name);
-    this.saveConversations();
+  /** Pin `conversationKey` to `name` and mark it active now. A new or changed pin
+   *  is written at once; the same pin's `at` at most once a minute. */
+  pin(conversationKey: string, name: string, now = Date.now()): void {
+    const known = this.conversations.get(conversationKey);
+    this.conversations.set(conversationKey, { profile: name, at: now });
+    if (known?.profile !== name || now - this.convSavedAt >= PIN_TOUCH_WRITE_MS) this.saveConversations(now);
   }
 
   /** The profile currently pinned to `conversationKey`, if any. */
   pinnedProfile(conversationKey: string): string | undefined {
-    return this.conversations.get(conversationKey);
+    return this.conversations.get(conversationKey)?.profile;
   }
 
   private reloadIfChanged(): void {
@@ -313,16 +344,31 @@ export class ProfileRegistry {
       return;
     }
     try {
-      const raw = JSON.parse(readFileSync(this.convPath, "utf-8")) as Record<string, string>;
-      this.conversations = new Map(Object.entries(raw).filter(([, v]) => typeof v === "string"));
+      const raw = JSON.parse(readFileSync(this.convPath, "utf-8")) as Record<string, unknown>;
+      // An old-format pin has no `at`: it counts as active from this load.
+      const now = Date.now();
+      const map = new Map<string, Pin>();
+      for (const [key, value] of Object.entries(raw)) {
+        const pin = parsePin(value);
+        if (pin) map.set(key, { profile: pin.profile, at: pin.at ?? now });
+      }
+      this.conversations = map;
     } catch {
       // A corrupt map is not fatal: start empty, it is rebuilt from assignments.
     }
     this.convMtimeMs = this.convMtime();
   }
 
-  private saveConversations(): void {
-    writeJsonPrivate(this.convPath, Object.fromEntries(this.conversations));
+  /** Write the map, first dropping pins idle past the conversation TTL. */
+  private saveConversations(now = Date.now()): void {
+    const cutoff = now - conversationTtlMs();
+    const out: Record<string, { profile: string; at: string }> = {};
+    for (const [key, pin] of this.conversations) {
+      if (pin.at < cutoff) this.conversations.delete(key);
+      else out[key] = { profile: pin.profile, at: new Date(pin.at).toISOString() };
+    }
+    writeJsonPrivate(this.convPath, out);
+    this.convSavedAt = now;
     // Track our own write's mtime so reloadConversationsIfChanged() doesn't treat
     // it as an external change and reload it back in.
     this.convMtimeMs = this.convMtime();

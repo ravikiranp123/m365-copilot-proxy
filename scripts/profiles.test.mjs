@@ -72,9 +72,10 @@ describe("profiles CLI", () => {
   it("rm drops the profile's conversation pins", async () => {
     await cmdAdd("ato", { profilesFile, email: "a", password: "p", mfa: "m", sign: () => {} });
     const convPath = join(home, ".config", "opencode-m365", "conversations.json");
-    writeFileSync(convPath, JSON.stringify({ c1: "ato", c2: "keep" }));
+    const at = "2026-12-22T00:00:00.000Z";
+    writeFileSync(convPath, JSON.stringify({ c1: "ato", c2: "keep", c3: { profile: "ato", at }, c4: { profile: "keep", at } }));
     await cmdRemove("ato", { profilesFile });
-    expect(JSON.parse(readFileSync(convPath, "utf-8"))).toEqual({ c2: "keep" });
+    expect(JSON.parse(readFileSync(convPath, "utf-8"))).toEqual({ c2: "keep", c4: { profile: "keep", at } });
   });
 
   it("saves the profile disabled when sign-in fails (no broken live profile)", async () => {

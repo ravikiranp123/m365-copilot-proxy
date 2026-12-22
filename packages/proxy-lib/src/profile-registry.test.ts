@@ -45,7 +45,31 @@ describe("ProfileRegistry routing", () => {
     // Persisted and sticky: a fresh registry (restart) keeps the pin.
     const reg2 = new ProfileRegistry({ profilesFile: profilesPath });
     expect(reg2.resolve("conv-1", "claude-opus-4.8").name).toBe("ato");
-    expect(JSON.parse(readFileSync(convPath(), "utf-8"))).toEqual({ "conv-1": "ato" });
+    expect(JSON.parse(readFileSync(convPath(), "utf-8"))).toEqual({ "conv-1": { profile: "ato", at: expect.any(String) } });
+  });
+
+  it("reads old-format pins, records each pin's last request, and drops pins idle past the TTL", () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const now = Date.now();
+    const iso = (ms: number) => new Date(ms).toISOString();
+    writeFileSync(convPath(), JSON.stringify({
+      old: "beta",
+      stale: { profile: "beta", at: iso(now - 25 * 3_600_000) },
+      fresh: { profile: "beta", at: iso(now - 3_600_000) },
+    }));
+    const reg = new ProfileRegistry({ profilesFile: profilesPath });
+    expect(reg.resolve("old", "m").name).toBe("beta");
+    // A new pin writes the map; the 25 h idle pin is past the 24 h TTL and goes.
+    reg.resolve("new", "m");
+    const saved = JSON.parse(readFileSync(convPath(), "utf-8")) as Record<string, { profile: string; at: string }>;
+    expect(Object.keys(saved).sort()).toEqual(["fresh", "new", "old"]);
+    expect(saved.old.profile).toBe("beta");
+    expect(Date.parse(saved.old.at)).toBeGreaterThanOrEqual(now);
+    expect(reg.pinnedProfile("stale")).toBeUndefined();
+    // Touching an existing pin within a minute of the last write doesn't rewrite.
+    const before = readFileSync(convPath(), "utf-8");
+    reg.resolve("fresh", "m");
+    expect(readFileSync(convPath(), "utf-8")).toBe(before);
   });
 
   it("an explicit <profile>/<model> prefix wins and pins the conversation", () => {

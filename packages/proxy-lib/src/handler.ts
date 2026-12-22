@@ -83,6 +83,7 @@ import { estimateTokens, reportsUsage } from "./usage.js";
 import { McpToolBridge } from "./mcp-bridge.js";
 import { tryNativeTurn, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
 import { PRIORITY_ACCESS_EXHAUSTED_HEADER, anyProfileHasNativeAgent, profileRegistryFromEnv, withProfile } from "./profile-registry.js";
+import { conversationTtlMs } from "./conversation-ttl.js";
 import { matchAuxRequest } from "./aux-rules.js";
 import { auxBody, auxConfig, auxPool, type AuxSlot } from "./aux-pool.js";
 import {
@@ -328,17 +329,7 @@ export function executedOnlyFirstNote(fabricated: boolean, droppedCalls: number,
 
 // --- Session pool: maps conversation fingerprint → M365 session ---
 
-/** How long an idle conversation stays in the pool, in hours
- *  (M365_CONVERSATION_TTL_HOURS). M365 keeps a conversation much longer: one
- *  idle for 21 h still recalled its earlier turns (docs/hypotheses.md §46 F126).
- *  An evicted conversation's next request replays the whole history into a
- *  fresh M365 conversation, and a long history can be too big for M365 to keep
- *  (F125). It was 30 minutes. */
-const DEFAULT_CONVERSATION_TTL_HOURS = 24;
-export function conversationTtlMs(): number {
-  const hours = Number(process.env.M365_CONVERSATION_TTL_HOURS);
-  return (Number.isFinite(hours) && hours > 0 ? hours : DEFAULT_CONVERSATION_TTL_HOURS) * 3_600_000;
-}
+export { conversationTtlMs };
 /** How long an idle Cowork or Code conversation stays, in minutes
  *  (M365_RUNTIME_CONVERSATION_TTL_MINUTES). Chat's are temporary chats, out of
  *  the user's sight; the runtime has no such mode, and lists each conversation

@@ -32,9 +32,13 @@ Two JSON files in the config dir drive routing:
 - **`profiles.json`** — `{ "default": "<name>", "profiles": { "<name>": { "enabled": true, "nativeMcpAgentId"?: "T_…" } } }`.
   Reloaded when it changes on disk, so `pnpm profiles …` edits take effect without
   a restart.
-- **`conversations.json`** — `{ "<conversationKey>": "<profile>" }`. Written on
-  every assignment and move, read at startup, so a conversation keeps its profile
-  across restarts.
+- **`conversations.json`** — `{ "<conversationKey>": { "profile": "<profile>", "at": "<ISO time>" } }`.
+  Written on every assignment and move, read at startup, so a conversation keeps
+  its profile across restarts. `at` is the conversation's last request, written at
+  most once a minute. A pin idle longer than `M365_CONVERSATION_TTL_HOURS` (24 by
+  default, the same idle time after which the proxy forgets the M365 conversation)
+  is dropped, so the file doesn't grow without bound. The older
+  `{ "<conversationKey>": "<profile>" }` form still reads.
 
 ## Routing
 

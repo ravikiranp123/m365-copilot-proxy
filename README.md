@@ -1272,11 +1272,13 @@ The pool's size and windowing are tuned with the `M365_AUX_*` variables above.
 `GET /dashboard` is a read-only page that refreshes every second. It shows:
 
 - **Capacity per metered model:** what's left today and this week across the enabled profiles, against the sum of
-  each profile's full allowance (M365's `…Word` keys). Today is capped by the week. Credit-billed models (their
-  `Word` keys are 0) are left out.
+  each profile's full allowance (M365's `…Word` keys). Today and the week are separate: a profile whose week is at 0
+  is still served until today's runs out, so it isn't marked out. Credit-billed models (their `Word` keys are 0) are
+  left out.
 - **Profiles:** one collapsed row each, with a status dot, conversation count and today's budget; open a row for its
   per-model numbers and when a block resets.
-- **Conversations:** which conversation is pinned to which profile.
+- **Conversations:** the ones with a request in the last 30 minutes, the profile each is pinned to, and when its last
+  request came.
 - **Aux pool:** its model and each thread slot (busy, idle, not opened).
 - **Log:** the last lines of `debug.log` without DEBUG lines, filterable by level and text.
 
