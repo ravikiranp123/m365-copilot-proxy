@@ -10251,6 +10251,12 @@ apart. Output: `.probe-runtime/claude-auto-metering/ato-weekly0-20261222T202816.
 and `gatingBudgetOf` maps `claude-auto` to Opus's budget for profile routing, the pre-turn 429 and the
 refusal wall. The dashboard counts a profile's today as 0 when its week is 0.
 
+### F236 — 9 StreamHub `Claude_Auto` pings on an account with 7 Opus turns left today all answered and lowered nothing 🟢 (n=9)
+testuser10003 (premium), Opus at 7 today / 34 this week. A `Magic` read, 8 `Claude_Auto` "pong" turns over
+StreamHub on the paid scenario 15 s apart, a read, a 9th turn, a read. Every turn ended `Success` with "pong"
+(6–8 s), and all three reads gave 7 / 34. More `Claude_Auto` turns than today's Opus allowance left
+neither ran it down nor got refused. Output: `.probe-runtime/claude-auto-metering/testuser10003-pings-*.jsonl`.
+
 ### Opus allowance across the enabled profiles, 2026-12-22 ~20:35 UTC
 One `Magic` read per profile (`scripts/metering.mjs`), `ClaudeOpusQueryDaily` / `ClaudeOpusQuery75`:
 
