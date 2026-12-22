@@ -1078,8 +1078,8 @@ variable to its stderr, and to the debug log when the log is on.
 
 The on/off variables are the ones described below as "Set to `1` …", and
 `M365_NO_CONFAB_RETRY`, `M365_NO_FENCE_RETRY`, `M365_REPORT_USAGE`,
-`M365_FORCE_AGENT`, `M365_WORK_IQ` and `M365_CLIENT_SESSION_HEADERS` (the last
-three on unless turned off), and three that other sections describe:
+`M365_FORCE_AGENT`, `M365_WORK_IQ`, `M365_CLIENT_SESSION_HEADERS` and
+`M365_AUX_POOL` (the last four on unless turned off), and three that other sections describe:
 `M365_SAVE_HISTORY`, `M365_NO_CODE_INTERPRETER` and `M365_NO_IMAGE_GEN`.
 
 | Variable | Description |
@@ -1149,6 +1149,16 @@ three on unless turned off), and three that other sections describe:
 | `M365_CACHE_FILE` | Override MSAL token cache location. The cache is replaced by renaming a temporary file in the same directory, so the path must be an ordinary file in a writable directory: a single file bind-mounted into a container (or on another filesystem from its directory) fails with `EBUSY`/`EXDEV` and the proxy reports a cache write error instead of carrying on. Mount the cache's directory instead. The error's `cause` carries the OS error code. |
 | `M365_SECRETS_FILE` | Override credentials file location |
 | `CHROMIUM_PATH` | Path to Chromium binary for automated login |
+| `M365_AUX_RULES_FILE` | Where the auxiliary-request rules are read from (default `~/.config/opencode-m365/aux-rules.json`). The file recognises a harness's auxiliary requests — omp composer predictions and prompt-cache warms, another harness's title or suggestion calls — so they are served on the shared aux pool instead of opening a thread per session on the session's model. Edits apply without a restart (reloaded on mtime change); without the file the feature is dormant. See [Aux requests](#aux-requests). |
+| `M365_AUX_POOL` | On by default. `0` (or `false`/`off`/`no`) sends a rule-matched aux request back to the normal path, still with no tools and still keyed apart from the main conversation (never advancing it). On, matched requests are served on the shared aux pool. |
+| `M365_AUX_MODEL` | The cheap model the aux pool runs on (default `claude-opus-4.8`). Any model ID. |
+| `M365_AUX_THREADS` | How many shared M365 threads the aux pool uses at most (default `2`, at least `1`). Created lazily; lowering it never closes an open thread. |
+| `M365_AUX_WINDOW` | How many trailing messages of the conversation each aux turn sees (default `6`, at least `1`). |
+| `M365_AUX_MESSAGE_CHARS` | Per-message character cap on each window message except the final one (default `2000`, at least `0`; `0` disables the cap). |
+| `M365_AUX_MAX_CHARS` | Total character cap on the rendered window (default `16000`, at least `1000`). The oldest window messages are dropped first; the final message is always kept whole, even when it alone is over the cap. |
+| `M365_AUX_WAIT_MS` | How long to wait for a free aux thread when all are busy (default `0`, at least `0`). `0` returns an empty reply at once; a positive value waits that many milliseconds for a thread before giving the empty reply. |
+| `M365_AUX_FULL_MAX_CHARS` | Total character cap on a `fullContext` rule's whole-conversation render (default `0`, at least `0`; `0` = no aux-specific cap, leaving the handler's replay chunking to size it). Over the cap, the system messages and the newest messages that fit are kept, the final message always whole. |
+| `M365_AUX_OPENER` | The sentence prefixed to every aux message, telling the model each message is an independent request and to answer only the current one. A built-in default is used when unset. |
 
 ### Usage / context-window % in responses
 
@@ -1198,6 +1208,60 @@ were charged in Copilot credits.
 Clients that ignore unknown extension fields keep working; curious users can
 read them. See [docs/hypotheses.md §0](docs/hypotheses.md) for the full
 findings dump and [§2](docs/hypotheses.md) for what we tried and didn't find.
+
+## Aux requests
+
+Some harnesses fire requests that reuse the live session — the same opener, the
+same tools, the same session key — but are **not** part of the real
+conversation: omp's composer predictions and prompt-cache warms, another
+harness's title or suggestion calls. Served on the session's own (possibly
+metered) model, each opens a fresh M365 thread carrying the whole history, which
+burns the account's thread budget and, on a metered model, its allowance.
+
+The proxy recognises these from a **user file** of rules and serves a matched
+request on a small shared pool of throwaway threads instead: a short window of
+the conversation, the cheap `M365_AUX_MODEL`, and no tools. Every aux message
+carries an opener telling the model to answer only the current message, so one
+pool of threads serves every session.
+
+To turn it on, copy the example file:
+
+```sh
+cp docs/aux-rules.example.json ~/.config/opencode-m365/aux-rules.json
+```
+
+Edits apply without a restart (the file is reloaded when its mtime changes), and
+without the file the feature is dormant. Each top-level key is a label (a harness
+name) shown in the logs; a rule matches when all of its conditions hold for
+**one** message of the request, and the rules within an entry are OR-ed. A rule's
+conditions are:
+
+- text: `contains`, `notContains`, `startsWith`, `endsWith`, `regex` (with an
+  optional `flags`; `g`/`y` are stripped) — a rule needs at least one;
+- `in`: which message(s) to test — `last-user` (default: the trailing run of user
+  messages, each checked on its own), `system`, or `last` (the final message);
+- `tools`: `true`/`false` — the request must (or must not) carry a non-empty tools
+  array; omitted means it isn't checked.
+
+Each rule may also carry `name` (shown in the logs as `<label>/<name>`), `enabled`
+(default true — a rule can stay in the file but off), `fullContext` (default: the
+entry's own `fullContext`, else false), and `note` (free text, ignored by the
+matcher).
+
+A `fullContext: true` rule sends the **whole** conversation to the aux thread
+(skipping the window and per-message caps, bounded by `M365_AUX_FULL_MAX_CHARS`)
+for a task that needs the full history — a recap or a handoff summary. Tools are
+dropped in both modes, so a rule must never need tools.
+
+The shipped example file covers omp, Hermes, Claude Code, Codex, opencode, Crush
+and Aider. Full-history tasks (compaction, condensing, memory extraction over a
+transcript) are included as `fullContext: true`, `enabled: false` entries — turn
+one on only if you want the aux pool to serve it. Requests that carry tools or
+are indistinguishable from a normal turn by text (omp's read-only `/btw`, pi's and
+Crush's cache warming, safety classifiers) are deliberately not routed. More
+harnesses are easy to add.
+
+The pool's size and windowing are tuned with the `M365_AUX_*` variables above.
 
 ## Config files
 
