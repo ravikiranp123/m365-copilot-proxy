@@ -1245,8 +1245,10 @@ conditions are:
 
 Each rule may also carry `name` (shown in the logs as `<label>/<name>`), `enabled`
 (default true — a rule can stay in the file but off), `fullContext` (default: the
-entry's own `fullContext`, else false), and `note` (free text, ignored by the
-matcher).
+entry's own `fullContext`, else false), `route` (default true; `false` means a
+match keeps the request on its main thread and stops matching, so a narrow
+exclusion can sit above a broad catch-all), and `note` (free text, ignored by the
+matcher). A request whose role is `developer` is matched as `system`.
 
 A `fullContext: true` rule sends the **whole** conversation to the aux thread
 (skipping the window and per-message caps, bounded by `M365_AUX_FULL_MAX_CHARS`)
