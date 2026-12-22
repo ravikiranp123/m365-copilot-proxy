@@ -231,6 +231,11 @@ export class AuxPool {
     this.waiters = [];
   }
 
+  /** Open slots and whether each is serving a request, for the dashboard. */
+  snapshot(): Array<{ key: string; busy: boolean }> {
+    return this.slots.map((s) => ({ key: s.key, busy: s.busy }));
+  }
+
   /** Open slots, for tests. */
   get size(): number {
     return this.slots.length;

@@ -58,7 +58,7 @@ export function profilesFile(env: EnvLike = process.env): string {
   return env.M365_PROFILES_FILE || join(configDir(), "profiles.json");
 }
 
-function conversationsFile(profilesPath: string): string {
+export function conversationsFile(profilesPath: string): string {
   return join(dirname(profilesPath), "conversations.json");
 }
 

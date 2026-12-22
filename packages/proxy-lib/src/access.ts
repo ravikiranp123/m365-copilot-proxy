@@ -93,7 +93,10 @@ export function checkAccess(
   }
   const mcp = checkMcpAccessForPath(req.pathname, proxyKey);
   if (mcp) return mcp;
-  if (!proxyKey || req.method === "OPTIONS" || req.pathname === "/health") return { kind: "allow" };
+  // /dashboard is the static page only; its data (/dashboard/state) needs the key.
+  if (!proxyKey || req.method === "OPTIONS" || req.pathname === "/health" || req.pathname === "/dashboard") {
+    return { kind: "allow" };
+  }
   const bearer = /^Bearer\s+(.+)$/i.exec(req.authorization ?? "")?.[1]?.trim();
   const given = bearer ?? req.apiKey?.trim();
   if (given && sameKey(given, proxyKey)) return { kind: "allow" };

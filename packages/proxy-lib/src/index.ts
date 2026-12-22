@@ -26,6 +26,7 @@ export {
   stripGatewayToolTipsFromMessages,
 } from "./harness.js";
 export { checkAccess, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy } from "./access.js";
+export { DASHBOARD_HTML, dashboardState, tailLog, type DashboardState } from "./dashboard.js";
 
 // Native MCP, bridge, callback handler and keyed-/mcp access: one barrel so this
 // upstream index carries a single native export line (merge-friendly).
