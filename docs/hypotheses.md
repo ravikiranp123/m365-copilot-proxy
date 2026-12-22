@@ -10160,3 +10160,41 @@ restatement pattern StreamHub has sent since §40 F107.
   the other 11,275 turns. Live verification on `claude-opus-5.5` confirmed unstreamed short replies, a
   streamed 4-line reply where `isLastUpdate` stripped `[idx]:\n    ` while the re-sent delta kept it, and a
   tool-agent (`3PDeclarativeAgent`) `bash` tool call.
+
+---
+
+## 80. Dec 22 2026 — `Claude_Auto` over StreamHub, metering re-read (E-METER)
+
+StreamHub turns carry no `metering` map, so the proxy can't see what they spend. `Claude_Opus` over
+StreamHub is charged (§62 F173, §72 F209); this re-checks whether `Claude_Auto` over StreamHub is too.
+
+**Prediction:** with the allowances read by a Chathub paid-scenario `Magic` turn before and after each
+turn, a StreamHub `Claude_Auto` turn leaves `ClaudeOpusQueryDaily` and `ClaudeOpusQuery75` unchanged, and a
+StreamHub `Claude_Opus` turn lowers both by 1. Falsified by a `Claude_Auto` turn after which either key is
+lower, or by a control that leaves both unchanged.
+
+**Method:** `scripts/claude-auto-metering.mjs --reps 3 --control` on a premium test account
+(service `1.0.03641.75493`), 45 s apart, each turn agent-less in a fresh conversation, all under
+`OfficeWebPaidCopilot`: a `Magic` read, then three times a StreamHub `Claude_Auto` self-ID turn
+(`Reply with your model name and version, a semicolon, and your knowledge cutoff (YYYY-mm)`) and a read,
+then a StreamHub `Claude_Opus` turn and a read. Output:
+`.probe-runtime/claude-auto-metering/testuser10001-20261222T195920.jsonl`.
+
+### F232 — StreamHub `Claude_Auto` turns lowered no Opus allowance; the StreamHub `Claude_Opus` control lowered both by 1 🟢 (n=3 + 1 control)
+
+| Read | `ClaudeOpusQueryDaily` | `ClaudeOpusQuery75` | `ClaudeOpus55QueryDailyWord` | `ClaudeOpus55QueryWeeklyWord` |
+|---|---|---|---|---|
+| baseline | 40 | 30 | 40 | 75 |
+| after `Claude_Auto` 1 | 40 | 30 | 40 | 75 |
+| after `Claude_Auto` 2 | 40 | 30 | 40 | 75 |
+| after `Claude_Auto` 3 | 40 | 30 | 40 | 75 |
+| after `Claude_Opus` (control) | 39 | 29 | 40 | 75 |
+
+- All three `Claude_Auto` turns self-identified as Claude Opus 5.5 with cutoff `2026-06`, in 6–10 s.
+- No turn carried a `billing_info` item.
+- The control shows the reads include StreamHub spend: the `Magic` read after it reported one less on both
+  keys. So a StreamHub turn that M365 charges does show up in the next Chathub read; the `Claude_Auto`
+  turns did not.
+- The two `ClaudeOpus55…Word` keys moved on neither turn kind.
+
+Same result as §62 F173 (Nov 23) and §72 F209 (Dec 15). `claude-auto` stays in `STREAMHUB_MODELS`.

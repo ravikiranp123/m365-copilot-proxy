@@ -272,12 +272,13 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
 - **`claude-auto` (`Claude_Auto`) answers as Opus 5.5, and M365 doesn't charge its StreamHub turns to
   Opus's budget.** The tone self-IDs as Opus 5.5 on the paid scenario. Over Chathub's paid scenario each
   turn lowers `ClaudeOpusQuery*` by 1, as `Claude_Opus` does (6/6 Chathub paid turns on Dec 15); over
-  StreamHub it lowered nothing (0 of 47 turns on Nov 23, 37 of them through the proxy, and 0 of 8 on Dec 15,
-  §72 F209), while StreamHub's `Claude_Opus` and `Claude_Sonnet` turns still spent their budgets (7 of 7,
+  StreamHub it lowered nothing (0 of 47 turns on Nov 23, 37 of them through the proxy, 0 of 8 on Dec 15,
+  §72 F209, and 0 of 3 on Dec 22 with a StreamHub `Claude_Opus` control lowering both, §80 F232), while
+  StreamHub's `Claude_Opus` and `Claude_Sonnet` turns still spent their budgets (7 of 7,
   3 of 3; re-confirmed Dec 15: 4/4 `Claude_Opus` StreamHub turns and 1/1 `Claude_Sonnet` `officeweb` turn).
   StreamHub carries no `metering` on almost every turn (4 `Claude_Opus` turns of about 600 did, Dec 22,
   hypotheses-native §79 F231), so the allowances were read with Chathub paid-scenario turns before
-  and after (E-METER repeats it with `scripts/metering.mjs`). So `claude-auto` is sent over StreamHub whatever
+  and after (E-METER repeats it with `scripts/claude-auto-metering.mjs`). So `claude-auto` is sent over StreamHub whatever
   `M365_TRANSPORT` says (`STREAMHUB_MODELS`, `getTransportForModel`), under the paid scenario
   (`PAID_SCENARIO_TONES`), agent-less, and isn't in `meteredBudgetOf`. Don't route it over Chathub.
   The web client's own "Opus 5.5" item sends `Claude_Opus`, and its selector has no `Claude_Auto` item
