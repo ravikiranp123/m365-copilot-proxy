@@ -66,6 +66,16 @@ export interface AccessRequest {
   origin: string | null;
   authorization: string | null;
   apiKey: string | null;
+  /** The request's Host (and X-Forwarded-Host behind a reverse proxy): an Origin
+   *  naming one of them is the proxy's own page, such as /dashboard. */
+  hosts?: ReadonlyArray<string | null>;
+}
+
+/** Whether `origin` is the host the request was sent to: the proxy's own page. */
+function sameOrigin(origin: string, hosts: ReadonlyArray<string | null> = []): boolean {
+  let host: string;
+  try { host = new URL(origin).host.toLowerCase(); } catch { return false; }
+  return hosts.some((h) => !!h && h.split(",")[0]!.trim().toLowerCase() === host);
 }
 
 export type AccessDecision =
@@ -84,7 +94,12 @@ export function checkAccess(
   policy: CorsPolicy = corsPolicy(),
   proxyKey: string | undefined = configuredProxyKey(),
 ): AccessDecision {
-  if (req.origin !== null && !originAllowed(policy, req.origin)) {
+  // The proxy's own page (/dashboard's Refresh is a POST, and a browser sends
+  // Origin on every POST) passes the Origin check, but only when a key is set:
+  // the key then stands between it and the account. Without a key the strict
+  // rule stays, since a DNS-rebound page's Origin is the Host it reached too.
+  const ownPage = !!proxyKey && req.origin !== null && sameOrigin(req.origin, req.hosts);
+  if (req.origin !== null && !ownPage && !originAllowed(policy, req.origin)) {
     return {
       kind: "deny",
       status: 403,

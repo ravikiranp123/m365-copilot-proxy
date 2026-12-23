@@ -203,6 +203,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
       origin,
       authorization: req.headers.get("authorization"),
       apiKey: req.headers.get("x-api-key"),
+      hosts: [req.headers.get("host") ?? new URL(req.url).host, req.headers.get("x-forwarded-host")],
     });
     if (access.kind === "deny") {
       return withCors(json(access.status, { error: { message: access.message, type: "invalid_request_error" } }));
