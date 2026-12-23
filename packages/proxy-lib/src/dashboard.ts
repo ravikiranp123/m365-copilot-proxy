@@ -1,6 +1,7 @@
 // Live dashboard (GET /dashboard, GET /dashboard/state): a read-only view of
-// what the proxy already records — profiles.json, conversations.json, each
-// profile's metering.json and budget ledger, the in-memory aux pool, and the
+// what the proxy already records — profiles.json, conversations.json,
+// tool-bindings.json, each profile's metering.json and budget ledger, the
+// in-memory aux pool, and the
 // tail of the debug log. Nothing here writes or calls M365; the page's Refresh
 // button calls POST /dashboard/refresh, which reruns the metering sweep.
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
@@ -18,6 +19,7 @@ import {
 } from "@m365-copilot/core";
 import { auxConfig, auxPool } from "./aux-pool.js";
 import { conversationsFile, loadProfilesConfig, parsePin, profilesFile } from "./profile-registry.js";
+import { parseToolBinding, toolBindingsFile, toolProfileIdleMs } from "./tool-bindings.js";
 import { meteringWarmupState, type WarmupState } from "./metering-warmup.js";
 
 type Budget = keyof typeof METERED_BUDGETS;
@@ -68,6 +70,17 @@ export interface DashboardState {
      *  unspent day (week), since the allowance has refilled since. */
     budgets: Array<{ label: string; daily?: number; weekly?: number; dayUsed?: number; weekUsed?: number }>;
     walls: Array<{ model: string; window: string; resetsAt: string; message: string }>;
+    /** The tool profile this profile serves (native tool requests), or null when free. */
+    toolBinding: {
+      toolProfile: string;
+      userAgent?: string;
+      /** Since its last tool traffic. */
+      idleSeconds: number;
+      /** `tools/call`s in flight as of the last write. */
+      calls: number;
+      /** Idle past M365_TOOL_PROFILE_IDLE_MS with no call: freed on the next native tool request. */
+      expired: boolean;
+    } | null;
   }>;
   /** Conversations active in the last ACTIVE_CONVERSATION_MS, newest first. */
   conversations: Array<{ key: string; profile: string; lastActive: string }>;
@@ -143,6 +156,9 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
   const counts: Record<string, number> = {};
   for (const c of active) counts[c.profile] = (counts[c.profile] ?? 0) + 1;
 
+  const idleMs = toolProfileIdleMs(env);
+  const bindings = readJson<Record<string, unknown>>(toolBindingsFile(profilesFile(env)), {});
+
   // Models billed in Copilot credits have no priority-access budget to show.
   const credit = new Set(listModelEntries(["chat"]).filter((e) => e.credits).map((e) => e.base));
   const seen = new Map<Budget, Array<{ day: WindowUse; week: WindowUse }>>();
@@ -181,6 +197,8 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
       resetsAt: w.resetsAt,
       message: w.message.slice(0, 200),
     }));
+    const b = parseToolBinding(bindings[name]);
+    const idle = b ? Math.max(0, nowMs - b.at) : 0;
     return {
       name,
       enabled: entry.enabled,
@@ -189,6 +207,9 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
       meteringAt: snap?.updatedAt,
       budgets,
       walls,
+      toolBinding: b
+        ? { toolProfile: b.toolProfile, ...(b.userAgent ? { userAgent: b.userAgent } : {}), idleSeconds: Math.round(idle / 1000), calls: b.calls, expired: b.calls === 0 && idle >= idleMs }
+        : null,
     };
   });
 
@@ -345,17 +366,20 @@ function render(s){
  const list=s.profiles.filter(p=>(!ui.hideOff||p.enabled)&&(!q||p.name.toLowerCase().includes(q)));
  put("pcount",list.length===s.profiles.length?String(list.length):list.length+' of '+s.profiles.length);
  put("profiles",list.length?list.map(p=>{
+  const tb=p.toolBinding;
   const st=!p.enabled?"off":p.walls.length?"out":p.meteringAt?"ok":"unk";
   const title={off:"disabled",out:"out of budget",ok:"has budget",unk:"no metering yet"}[st];
   const head='<div class="prow" data-n="'+esc(p.name)+'"><span class="caret">▶</span><span class="sdot s-'+st+'" title="'+title+'"></span>'
-   +'<span><span class="name">'+esc(p.name)+'</span>'+(p.isDefault?'<span class="badge def">default</span>':'')+(p.enabled?'':'<span class="badge">disabled</span>')+(p.walls.length?'<span class="badge out">out: '+esc(p.walls.map(w=>w.model).join(", "))+'</span>':'')+'</span>'
+   +'<span><span class="name">'+esc(p.name)+'</span>'+(p.isDefault?'<span class="badge def">default</span>':'')+(p.enabled?'':'<span class="badge">disabled</span>')+(p.walls.length?'<span class="badge out">out: '+esc(p.walls.map(w=>w.model).join(", "))+'</span>':'')+(tb?'<span class="badge" title="tool profile this profile serves">'+esc(tb.toolProfile)+'</span>':'')+'</span>'
    +'<span class="muted" title="active in the last 30 min">'+p.conversations+' conv</span>'
    +'<span class="wide">'+(p.budgets.length?p.budgets.map(b=>'<span class="chip'+(b.daily===0||b.weekly===0?' low':'')+'" title="left today / this week">'+esc(b.label)+' <b>'+(b.daily??"?")+'</b> / '+(b.weekly??"?")+'</span>').join(""):'<span class="muted">'+(w.running&&w.current===p.name?'checking now…':p.meteringAt?'no metered models':'no metering yet')+'</span>')+'</span>'
    +'<span class="muted wide" title="metering '+esc(p.meteringAt||"never")+'">'+ago(p.meteringAt)+'</span></div>';
+  const tbLine=tb?'<div class="muted" style="font-size:12px;margin-top:8px">Tool profile <code>'+esc(tb.toolProfile)+'</code> from <code>'+esc(tb.userAgent||"unknown client")+'</code> · idle '+(tb.idleSeconds<60?tb.idleSeconds+'s':dur(tb.idleSeconds/3600))+(tb.calls?' · '+tb.calls+' tool call(s) in flight':'')+(tb.expired?' · free on the next native tool request':'')+'</div>':'<div class="muted" style="font-size:12px;margin-top:8px">No tool profile bound: free for any harness.</div>';
   const det='<div class="pdetail">'+(p.budgets.length?'<table><tr><th>Model</th><th class="num">Left today</th><th class="num">Left this week</th><th class="num">Used today</th><th class="num">Used this week</th></tr>'
     +p.budgets.map(b=>'<tr><td>'+esc(b.label)+'</td><td class="num">'+(b.daily??"?")+'</td><td class="num">'+(b.weekly??"?")+'</td><td class="num">'+(b.dayUsed??0)+'</td><td class="num">'+(b.weekUsed??0)+'</td></tr>').join("")+'</table>'
     :'<div class="empty-note">No metering recorded yet.</div>')
    +p.walls.map(w=>'<div class="wall">Out of '+esc(w.model)+' ('+esc(w.window)+'), resets in '+until(w.resetsAt)+': '+esc(w.message)+'</div>').join("")
+   +tbLine
    +'<div class="muted" style="font-size:12px;margin-top:8px">'+p.conversations+' conversation(s) in the last 30 min · metering '+(p.meteringAt?'as of '+esc(new Date(p.meteringAt).toLocaleString()):'never recorded')+'</div></div>';
   return '<div class="prof'+(ui.open.has(p.name)?" open":"")+'">'+head+det+'</div>';
  }).join(""):'<div class="empty-note">No profiles match.</div>');

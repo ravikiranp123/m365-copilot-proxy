@@ -81,6 +81,38 @@ describe("dashboardState", () => {
   });
 });
 
+describe("dashboardState tool-profile bindings", () => {
+  it("shows each profile's tool profile, client and idle time, and which would be freed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "dash-tools-"));
+    writeFileSync(join(dir, "profiles.json"), JSON.stringify({
+      default: "a",
+      profiles: { a: { enabled: true }, b: { enabled: true }, c: { enabled: true }, free: { enabled: true } },
+    }));
+    const now = new Date("2026-12-22T12:00:00Z");
+    const ago = (s: number) => new Date(now.getTime() - s * 1000).toISOString();
+    writeFileSync(join(dir, "tool-bindings.json"), JSON.stringify({
+      a: { toolProfile: "tp_aaaaaaaa", userAgent: "omp/14", at: ago(120), calls: 0 },
+      b: { toolProfile: "tp_bbbbbbbb", at: ago(360), calls: 0 },
+      c: { toolProfile: "tp_cccccccc", at: ago(360), calls: 1 },
+    }));
+    const prev = process.env.M365_CONFIG_DIR;
+    process.env.M365_CONFIG_DIR = dir;
+    try {
+      const s = dashboardState({ M365_PROFILES_FILE: join(dir, "profiles.json") }, now);
+      expect(Object.fromEntries(s.profiles.map((p) => [p.name, p.toolBinding]))).toEqual({
+        a: { toolProfile: "tp_aaaaaaaa", userAgent: "omp/14", idleSeconds: 120, calls: 0, expired: false },
+        b: { toolProfile: "tp_bbbbbbbb", idleSeconds: 360, calls: 0, expired: true },
+        // A tools/call in flight holds the binding however long it idles.
+        c: { toolProfile: "tp_cccccccc", idleSeconds: 360, calls: 1, expired: false },
+        free: null,
+      });
+    } finally {
+      if (prev === undefined) delete process.env.M365_CONFIG_DIR;
+      else process.env.M365_CONFIG_DIR = prev;
+    }
+  });
+});
+
 describe("dashboard access", () => {
   const req = (pathname: string, authorization: string | null = null) =>
     ({ method: "GET", pathname, origin: null, authorization, apiKey: null });

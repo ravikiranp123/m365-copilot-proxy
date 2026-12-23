@@ -82,13 +82,14 @@ export function toolBindingsFile(profilesPath: string): string {
   return join(dirname(profilesPath), "tool-bindings.json");
 }
 
-/** One tool-bindings.json value; null when it isn't a binding. */
+/** One tool-bindings.json value as written (`calls` as of the last write); null
+ *  when it isn't a binding. */
 export function parseToolBinding(value: unknown): ToolBinding | null {
   if (!value || typeof value !== "object") return null;
-  const { toolProfile, userAgent, at } = value as { toolProfile?: unknown; userAgent?: unknown; at?: unknown };
+  const { toolProfile, userAgent, at, calls } = value as { toolProfile?: unknown; userAgent?: unknown; at?: unknown; calls?: unknown };
   const ms = typeof at === "string" ? Date.parse(at) : NaN;
   if (typeof toolProfile !== "string" || !Number.isFinite(ms)) return null;
-  return { toolProfile, ...(typeof userAgent === "string" ? { userAgent } : {}), at: ms, calls: 0 };
+  return { toolProfile, ...(typeof userAgent === "string" ? { userAgent } : {}), at: ms, calls: typeof calls === "number" ? calls : 0 };
 }
 
 export class ToolBindings {
@@ -189,8 +190,9 @@ export class ToolBindings {
     try {
       const raw = JSON.parse(readFileSync(this.file, "utf-8")) as Record<string, unknown>;
       for (const [profile, value] of Object.entries(raw)) {
+        // A call in flight didn't outlive the process that wrote it.
         const b = parseToolBinding(value);
-        if (b) this.bindings.set(profile, b);
+        if (b) this.bindings.set(profile, { ...b, calls: 0 });
       }
     } catch {
       // A corrupt file is not fatal: every profile starts free.
