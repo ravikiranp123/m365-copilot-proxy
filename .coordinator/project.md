@@ -1,0 +1,33 @@
+# m365-copilot-proxy
+
+- Name: m365-coordinator
+- Path: /Users/ravi/projects/proxies/m365-copilot-proxy
+- Level: repo coordinator
+- Reports to: proxies-coordinator, term_23775f58-0484-4b32-9ff3-07a15b8bc729
+  (top coordinator: term_c20e36dc-80e6-4ca9-b94a-d393a1202701)
+- This thread: term_98cb1aae-36da-4975-8a15-1897f1b020bc
+- Background notes (read only): /Users/ravi/projects/.coordinator/projects/m365-copilot-proxy.md
+
+## Current state (2026-12-24)
+- Single worktree: main checkout on `staging` at 7d4434a = `fork/staging`.
+- `main` = `origin/main` = ae09c05 (`fork/main` fast-forwarded to it).
+- Last full unit run on 7d4434a: 1995 pass, 0 fail.
+- Working tree: uncommitted `resolve()` debug lines in `packages/proxy-lib/src/handler.ts`
+  (11+/2-), part of the tools-not-found investigation. Kept uncommitted on purpose; backup at
+  /tmp/resolve-debug-lines.patch.
+- Branches left: `feat/aux-pool` (kept as is), `experiments/*` (13), `archive/*` (10);
+  `feat/client-session-identity` and `feat/native-mcp-tools` exist on `fork` for upstream PRs.
+- No Orca orchestration messages pending for this thread.
+
+## Open
+1. Tools-not-found bug: after a proxy restart every turn starts a fresh M365 conversation
+   (`SessionPool.resolve` miss, `packages/proxy-lib/src/handler.ts` ~446-452), and on those
+   fresh turns M365 sometimes skips `server/discover`/`tools/list`, so the model has no tools.
+   Scope: tools not being detected only; bash tool-policy rejections and single failed tool calls
+   are out of scope. Next: restart proxy with the debug lines, capture which `resolve` state
+   rejects the continuation, then a fix plus a regression test (text turn, aux request, next turn).
+2. Debug lines in handler.ts: stay uncommitted until item 1 is resolved; never part of a
+   coordinator commit.
+
+## Done
+- 2026-12-24: `.coordinator/` and `BOARD.md` initialised.
