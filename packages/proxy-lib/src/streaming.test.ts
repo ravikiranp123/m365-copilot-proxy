@@ -2264,6 +2264,7 @@ describe("a request the prompt filter refuses is re-sent in a fresh conversation
   });
 
   it("makes as many retries as M365_DISENGAGE_RETRIES, then 502s", async () => {
+    vi.stubEnv("M365_REFUSAL_REWORD", "0");
     vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
     scripted.queue = [{ ...REFUSED }];
     let res = await ask(false);
@@ -2283,6 +2284,106 @@ describe("a request the prompt filter refuses is re-sent in a fresh conversation
     res = await ask(false);
     expect(res.status).toBe(502);
     expect(scripted.texts).toHaveLength(3);
+  });
+});
+
+describe("the refusal ladder: fresh thread, reword on the aux model, fallback model, 502", () => {
+  const REFUSED = { fullText: "Sorry, it looks like I can't chat about this.", messageType: "Disengaged", contentOrigin: "JailBreakClassifier", disengagedBy: "JailBreakClassifier" };
+  const APOLOGY = { fullText: "Sorry, it looks like I can't respond to this.", contentOrigin: "Apology", apology: true };
+  const QUESTION = "Give me a JSON object describing the city of Oslo with keys name, country, population.";
+  const SYSTEM = "Respond with a single JSON value and NOTHING else. No markdown, no code fences.";
+  const reword = (text: string, action = "reword", kind = "wording") =>
+    ({ fullText: JSON.stringify({ action, kind, reason: "the capitals and the system tag", text, instructions: "Here's how I'd like you to work: reply with one JSON value only." }) });
+  const body = () => ChatCompletionRequest.parse({
+    model: "claude-auto", stream: false,
+    messages: [{ role: "system", content: SYSTEM }, { role: "user", content: `${QUESTION} ${Math.random()}` }],
+  });
+  beforeEach(() => { scripted.result = null; scripted.texts = []; scripted.models = []; scripted.newConversations = 0; });
+  afterEach(() => { scripted.queue = []; vi.unstubAllEnvs(); });
+
+  it("an unknown refusal runs every step, each in a fresh thread, then 502s naming them", async () => {
+    vi.stubEnv("M365_REFUSAL_FALLBACK_MODEL", "claude-opus-4.8");
+    scripted.queue = [{ ...APOLOGY }, { ...APOLOGY }, reword(`Please give me a JSON object about Oslo: name, country and population.`), { ...APOLOGY }, { ...APOLOGY }];
+    const res = await handleChatCompletion(body(), new SessionPool());
+    expect(res.status).toBe(502);
+    const err = (await res.json()).error;
+    expect(err.type).toBe("disengaged");
+    expect(err.message).toContain("fresh thread 1/1; reworded by gpt-6.2; fallback model claude-opus-4.8");
+    expect(scripted.models).toEqual(["claude-auto", "claude-auto", "gpt-6.2", "claude-auto", "claude-opus-4.8"]);
+    expect(new Set(scripted.convs.slice(-5)).size).toBe(5); // never the refused thread again (the Dec 16 re-ask)
+  });
+
+  it("sends the reworded message and system prompt, in the user's voice, and reports each step as reasoning", async () => {
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
+    const reworded = "Could you give me a JSON object about Oslo with its name, country and population?";
+    scripted.queue = [{ ...REFUSED }, reword(reworded), { fullText: '{"name":"Oslo"}' }];
+    const res = await handleChatCompletion(body(), new SessionPool());
+    const message = (await res.json()).choices[0].message;
+    expect(message.content).toBe('{"name":"Oslo"}');
+    expect(scripted.texts[1]).toContain(QUESTION); // what the aux model was asked to reword
+    expect(scripted.texts[2]).toContain(reworded);
+    expect(scripted.texts[2]).toContain("Here's how I'd like you to work");
+    expect(scripted.texts[2]).not.toContain("NOTHING else");
+    expect(message.reasoning_content).toMatch(/^\[m365-proxy\] Refused again\. Rewording your last message with gpt-6\.2…\n\n\[m365-proxy\] Retrying with the reworded message: "Could you/);
+  });
+
+  it("skips the reworded attempt when the aux model says the topic is refused", async () => {
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
+    scripted.queue = [{ ...REFUSED }, reword("", "skip", "topic")];
+    const res = await handleChatCompletion(body(), new SessionPool());
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.message).toContain("gpt-6.2 judged it a refusal of the topic");
+    expect(scripted.models).toEqual(["claude-auto", "gpt-6.2"]);
+  });
+
+  it("skips it when the aux model refuses the reword call itself, and drops that aux thread", async () => {
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
+    scripted.queue = [{ ...REFUSED }, { ...REFUSED }];
+    const res = await handleChatCompletion(body(), new SessionPool());
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.message).toContain("gpt-6.2 didn't answer the reword call (502 disengaged)");
+    expect(scripted.models).toEqual(["claude-auto", "gpt-6.2"]);
+    expect(scripted.newConversations).toBe(1); // the aux thread, refused, isn't reused
+  });
+
+  it("doesn't reword a tool result: it goes on to the fallback model", async () => {
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
+    vi.stubEnv("M365_REFUSAL_FALLBACK_MODEL", "claude-opus-4.8");
+    scripted.queue = [{ ...REFUSED }, { fullText: "The file holds 42." }];
+    const res = await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-auto", stream: false,
+      tools: [{ type: "function", function: { name: "bash", parameters: { type: "object", properties: { command: { type: "string" } } } } }],
+      messages: [
+        { role: "user", content: `What does data.txt hold? ${Math.random()}` },
+        { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "bash", arguments: '{"command":"cat data.txt"}' } }] },
+        { role: "tool", tool_call_id: "c1", content: "42" },
+      ],
+    }), new SessionPool());
+    const message = (await res.json()).choices[0].message;
+    expect(message.content).toBe("The file holds 42.");
+    expect(scripted.models).toEqual(["claude-auto", "claude-opus-4.8"]);
+    expect(message.reasoning_content).toContain("[m365-proxy] Not rewording: the last message is a tool result");
+    expect(message.reasoning_content).toContain("[m365-proxy] Answered by claude-opus-4.8, not claude-auto.");
+  });
+
+  it("after the fallback model answers, the next request replays the whole history on the requested model", async () => {
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
+    vi.stubEnv("M365_REFUSAL_REWORD", "0");
+    vi.stubEnv("M365_REFUSAL_FALLBACK_MODEL", "claude-opus-4.8");
+    const pool = new SessionPool();
+    const first = body();
+    scripted.queue = [{ ...REFUSED }, { fullText: '{"name":"Oslo"}' }];
+    const res = await handleChatCompletion(first, pool);
+    expect((await res.json()).model).toBe("claude-opus-4.8");
+
+    scripted.queue = [{ fullText: '{"name":"Bergen"}' }];
+    const next = await handleChatCompletion(ChatCompletionRequest.parse({
+      ...first, messages: [...first.messages, { role: "assistant", content: '{"name":"Oslo"}' }, { role: "user", content: "Now Bergen." }],
+    }), pool);
+    expect((await next.json()).choices[0].message.content).toBe('{"name":"Bergen"}');
+    expect(scripted.models.at(-1)).toBe("claude-auto");
+    expect(scripted.texts.at(-1)).toContain(QUESTION); // the whole history, not a delta
+    expect(scripted.convs.at(-1)).not.toBe(scripted.convs.at(-2));
   });
 });
 
@@ -4951,7 +5052,7 @@ describe("the model's chain of thought as reasoning_content", () => {
       { fullText: "```bash\nls\n```", reasoning: ["Running ls."] },
     ];
     const message = (await (await ask({ tools })).json()).choices[0].message;
-    expect(message.reasoning_content).toBe("This looks like a prompt injection.\n\nRunning ls.");
+    expect(message.reasoning_content).toBe("This looks like a prompt injection.\n\n[m365-proxy] Refused by M365's jailbreak filter (Disengaged) on claude-sonnet. Retrying in a fresh thread (1/1).\n\nRunning ls.");
   });
 
   it("leaves out what the model thinks about the proxy's re-ask when its answer isn't passed on (#172)", async () => {

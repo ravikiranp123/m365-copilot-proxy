@@ -86,8 +86,8 @@ import { tryNativeTurn, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } 
 import { PRIORITY_ACCESS_EXHAUSTED_HEADER, anyProfileHasNativeAgent, profileRegistryFromEnv, withProfile } from "./profile-registry.js";
 import { conversationTtlMs } from "./conversation-ttl.js";
 import { matchAuxRequest } from "./aux-rules.js";
-import { auxBody, auxConfig, auxPool, type AuxSlot } from "./aux-pool.js";
-import { describeRefusal, refusalKind } from "./refusal.js";
+import { auxBody, auxConfig, auxPool, rewordAuxConfig, rewordPool, type AuxSlot } from "./aux-pool.js";
+import { applyRewrites, describeRefusal, parseRewordReply, refusalKind, rewordFits, rewordPrompt, type Rewrite } from "./refusal.js";
 import {
   cleanHarnessMessages,
   harnessPromptMode,
@@ -258,6 +258,9 @@ export interface ConversationState {
   runtime: boolean;
   /** Requests running in it now: the pool doesn't drop it for idleness meanwhile. */
   activeRequests: number;
+  /** Messages the refusal ladder reworded, by their original text: every later
+   *  request sends the rewrite, so a replay of the history isn't refused again. */
+  rewrites: Map<string, Rewrite>;
   /** The native MCP turn held open across HTTP requests, when one is in flight
    *  (M365_NATIVE_MCP_AGENT_ID). Null on the prompt-emulated path. */
   nativeTurn?: NativeTurn | null;
@@ -278,6 +281,7 @@ export function freshConversationState(session: TurnSession, runtime: boolean): 
     replayNext: false,
     runtime,
     activeRequests: 0,
+    rewrites: new Map(),
   };
 }
 
@@ -671,14 +675,58 @@ function contentFilteredResponse(model: string): Response {
   });
 }
 
-/** The 502 for a request the prompt filter still refused after its retries. */
-function disengagedResponse(): Response {
+/** The 502 for a request the prompt filter still refused after the steps it tried. */
+function disengagedResponse(steps: string[] = []): Response {
+  const tried = steps.length > 0 ? ` Tried: ${steps.join("; ")}.` : "";
   return jsonResponse(502, {
     error: {
-      message: "M365 Copilot disengaged from this request (its safety filter declined to answer), after the fresh-conversation retries M365_DISENGAGE_RETRIES allows. Common causes: too many tools, jailbreak-shaped instructions, or pairing a non-default model with the tool agent. Reduce the toolset or use the default model.",
+      message: `M365 Copilot disengaged from this request (its safety filter declined to answer).${tried} Common causes: jailbreak-shaped instructions (capitals, MUST/NEVER rules, <system> tags), too many tools, or pairing a non-default model with the tool agent.`,
       type: "disengaged",
     },
   });
+}
+
+/**
+ * The refusal ladder's reword call: the latest user message, and the harness's
+ * one plain-text system prompt when there is one, rewritten in the user's voice
+ * by the reword aux model (rewordAuxConfig) on its own pooled thread. On success
+ * the rewrites go into `rewrites` (the conversation's) and the reworded message
+ * is returned; otherwise why it was skipped. A tool result is never reworded:
+ * that would change the data the model reads.
+ */
+async function rewordRefused(
+  messages: ParsedMessage[],
+  pool: SessionPool,
+  rewrites: Map<string, Rewrite>,
+  signal?: AbortSignal,
+): Promise<{ text: string } | { skip: string }> {
+  if (messages[messages.length - 1]?.role === "tool") return { skip: "the last message is a tool result, which isn't reworded" };
+  const user = [...messages].reverse().find((m) => m.role === "user");
+  if (typeof user?.content !== "string" || !user.content.trim()) return { skip: "there's no plain-text user message to reword" };
+  const systems = messages.filter((m) => m.role === "system");
+  const system = systems.length === 1 && typeof systems[0].content === "string" ? systems[0].content : null;
+  const cfg = rewordAuxConfig();
+  const slot = await rewordPool.acquire(cfg);
+  if (!slot) return { skip: "the reword thread is busy" };
+  try {
+    const req = { model: cfg.model, stream: false, messages: [{ role: "user", content: `${cfg.opener}\n\n${rewordPrompt(user.content, system)}` }] } as ChatBody;
+    const res = await handleChatCompletion(req, pool, { signal, auxSlot: slot });
+    if (!res.ok) {
+      slot.conv.session.newConversation(); // a refused thread stays refused
+      return { skip: `${cfg.model} didn't answer the reword call (${res.status} ${(await res.json().catch(() => null))?.error?.type ?? "error"})` };
+    }
+    const reply = String((await res.json())?.choices?.[0]?.message?.content ?? "");
+    log.info(`Reword reply from ${cfg.model}: ${JSON.stringify(trunc(reply, 400))}`);
+    const verdict = parseRewordReply(reply);
+    if (!verdict) return { skip: `${cfg.model}'s reply wasn't the JSON asked for` };
+    if (verdict.action !== "reword" || verdict.kind === "topic") return { skip: `${cfg.model} judged it a refusal of the topic (${verdict.reason || "no reason given"})` };
+    if (!rewordFits(user.content, verdict.text)) return { skip: `the rewrite is ${verdict.text.length} chars for ${user.content.length}, outside 0.3–3×` };
+    rewrites.set(user.content, { role: "user", content: verdict.text });
+    if (system && verdict.instructions && rewordFits(system, verdict.instructions)) rewrites.set(system, { role: "user", content: verdict.instructions });
+    return { text: verdict.text };
+  } finally {
+    rewordPool.release(slot);
+  }
 }
 
 /** What a session's run() streams for one turn. */
@@ -1298,6 +1346,8 @@ export async function handleChatCompletion(
   }
   const conv = opts.auxSlot?.conv ?? pool.resolve(body.messages, body.tools, sessionKey, route.backend, sessionKeySource);
   const { session } = conv;
+  // What the refusal ladder reworded in this conversation goes out reworded (runBuffered).
+  body.messages = applyRewrites(body.messages, conv.rewrites);
   // The harness saved a long command to a script (longCommandAsScript); run it.
   const last = body.messages[body.messages.length - 1];
   const run = conv.chain && last?.role === "tool" && last.tool_call_id === conv.chain.writeId ? conv.chain.run : null;
@@ -1502,6 +1552,15 @@ export async function handleChatCompletion(
     reasoning += delta;
     liveReasoning?.(delta);
   };
+  // What the proxy is doing about a refusal, for the user to read while it
+  // happens: `[m365-proxy] …` lines in the reasoning, which no endpoint sends
+  // back to the model (Chat drops `reasoning_content`, Messages thinking blocks,
+  // Responses reasoning items). Sent whatever M365_NO_REASONING says: that
+  // hides the model's chain of thought, not the proxy's own steps.
+  const emitStatus = (line: string) => {
+    log.info(`Status: ${line}`);
+    passOnReasoning(`${reasoning ? "\n\n" : ""}[m365-proxy] ${line}`);
+  };
   const reasoningSink = (): ((delta: string) => void) | undefined => {
     if (envFlag("M365_NO_REASONING")) return undefined;
     const held = heldReasoning;
@@ -1615,6 +1674,10 @@ export async function handleChatCompletion(
   ): Promise<{ fullText: string } | { error: Response }> {
     let agentRefreshed = false;
     let disengageRetries = 0;
+    // The refusal ladder's later steps, once each, and what it tried, for the final 502.
+    let rewordTried = false;
+    let refusalFallbackDone = false;
+    const refusalSteps: string[] = [];
     let agentFallbackDone = false;
     let webSearchFallbackDone = false;
     let priorityFallbackDone = false;
@@ -2004,25 +2067,76 @@ export async function handleChatCompletion(
         // The model's own content filter refuses the topic: a resend costs a thread and is refused again (§81).
         if (refusal === "model") {
           log.info(`Upstream ${signal} on ${model} — 502 content_filtered, no retry`);
+          emitStatus(`${model} declined this request (its own content filter). Not retried: it refuses the topic, not the wording.`);
           return { error: contentFilteredResponse(model) };
         }
+        // The reword call and an aux request are no conversation of the user's,
+        // and the agent runtime has no such filter: no ladder there.
+        if (opts.auxSlot || !chat) {
+          log.info(`Upstream ${signal} on an ${opts.auxSlot ? "aux" : "agent-runtime"} request — 502, no retry`);
+          return { error: disengagedResponse() };
+        }
+        // The refusal ladder. Every step opens a fresh thread: a refused
+        // conversation stays refused (re-asked in it, 0/2, report.md §3).
+        // 1. The same request, M365_DISENGAGE_RETRIES times (1 by default).
+        // 2–3. The latest user message (and the harness's system prompt) reworded
+        //    in the user's voice on the reword aux model, then sent (M365_REFUSAL_REWORD).
+        // 4. M365_REFUSAL_FALLBACK_MODEL, when set.
+        // 5. A 502 naming the steps tried.
+        // F22: the `<system>`-tagged framings' override-shaped wording trips the
+        // jailbreak classifier on benign requests, so their retries go out
+        // `softened`; a framing without the tag (Claude Sonnet's `relay`) keeps
+        // itself, since `softened` would put the tag back.
+        liveGate?.discard(); // so a retry's answer streams live
+        const by = refusal === "m365" ? `M365's jailbreak filter (${copilotStream.disengagedBy ?? "Disengaged"})` : "M365 (an Apology with no Disengaged message)";
+        let retryVariant = transcriptStyleForVariant(framingVariant).framingTag === "system" ? "softened" : framingVariant;
+        let step: string | null = null;
         if (disengageRetries < disengageRetryLimit()) {
           disengageRetries++;
-          liveGate?.discard(); // so the retry's answer streams live
+          step = `fresh thread ${disengageRetries}/${disengageRetryLimit()}`;
+          emitStatus(`Refused by ${by} on ${model}. Retrying in a fresh thread (${disengageRetries}/${disengageRetryLimit()}).`);
+        } else if (!rewordTried && envFlag("M365_REFUSAL_REWORD", true)) {
+          rewordTried = true;
+          const rewordModel = rewordAuxConfig().model;
+          emitStatus(`Refused again. Rewording your last message with ${rewordModel}…`);
+          const reworded = await rewordRefused(body.messages, pool, conv.rewrites, opts.signal);
+          if ("text" in reworded) {
+            body.messages = applyRewrites(body.messages, conv.rewrites);
+            step = `reworded by ${rewordModel}`;
+            emitStatus(`Retrying with the reworded message: "${trunc(reworded.text, 200)}"`);
+          } else {
+            refusalSteps.push(`no reword (${reworded.skip})`);
+            emitStatus(`Not rewording: ${reworded.skip}.`);
+          }
+        }
+        const fallback = process.env.M365_REFUSAL_FALLBACK_MODEL?.trim();
+        if (!step && fallback && !refusalFallbackDone && fallback !== model) {
+          refusalFallbackDone = true;
+          step = `fallback model ${fallback}`;
+          emitStatus(`Refused again. Trying fallback model ${fallback}.`);
+          model = fallback;
+          tone = getToneForModel(model);
+          framingVariant = currentFramingVariant(defaultFramingForModel(model));
+          useToolAgent = requestUsesAgent(model, !!hasTools);
+          retryVariant = framingVariant; // the fallback model's own default
+        }
+        if (step) {
+          refusalSteps.push(step);
           session.newConversation();
-          const retryVariant = hasTools && transcriptStyleForVariant(framingVariant).framingTag === "system" ? "softened" : framingVariant;
           text = formatWhole(retryVariant);
           inputAttachments = attachmentUrls(body.messages);
           originalText = text;
-          log.info(`Upstream ${signal} on ${getTransportForModel(model)} — retry ${disengageRetries}/${disengageRetryLimit()} with '${retryVariant}' framing in a fresh conversation (F22)`);
-          attempt--; // free retry, bounded by M365_DISENGAGE_RETRIES
+          log.info(`Upstream ${signal} on ${getTransportForModel(model)} — ${step}, in a fresh conversation`);
+          attempt--; // free retry: every step above runs at most once
           continue;
         }
-        log.info(`Upstream ${signal} after ${disengageRetries} fresh-conversation retr${disengageRetries === 1 ? "y" : "ies"} — 502`);
-        return { error: disengagedResponse() };
+        log.info(`Upstream ${signal} after ${refusalSteps.join("; ") || "no retries"} — 502`);
+        emitStatus(`Still refused after: ${refusalSteps.join("; ") || "no retries (M365_DISENGAGE_RETRIES=0)"}.`);
+        return { error: disengagedResponse(refusalSteps) };
       }
 
       if (answered) {
+        if (refusalFallbackDone) emitStatus(`Answered by ${model}, not ${requestedModel}.`);
         noteOutcome(false, convId); // clean response → degradation has lifted
         if (useToolAgent) noteAgentRouteAlive(tone); // the agent route answered on this account
         if (opening) conv.openingAnswered = true;

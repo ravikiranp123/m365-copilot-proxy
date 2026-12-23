@@ -244,3 +244,14 @@ export class AuxPool {
 
 /** The process-global aux pool the handler routes matched requests to. */
 export const auxPool = new AuxPool();
+
+/** The refusal ladder's reword call (refusal.ts): the aux settings on its own
+ *  thread and model, M365_AUX_REWORD_MODEL (`gpt-6.2` by default: unmetered,
+ *  ~7 s, another model family than the Claude tones it rewords for). One thread,
+ *  opened on first use; a second refusal waits for it. */
+export function rewordAuxConfig(env: EnvLike = process.env): AuxConfig {
+  return { ...auxConfig(env), enabled: true, model: env.M365_AUX_REWORD_MODEL?.trim() || "gpt-6.2", threads: 1, waitMs: 120_000 };
+}
+
+/** The reword call's thread (rewordAuxConfig). */
+export const rewordPool = new AuxPool();
