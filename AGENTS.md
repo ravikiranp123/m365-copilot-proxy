@@ -288,6 +288,13 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
   (F177; `scripts/chathub-tones.mjs` lists the selector's items with no chat turn, F178). Microsoft can
   start charging these turns at any time without notice: re-run the probe before relying on it. See
   docs/hypotheses.md §62, §72.
+- **One account serves one harness's native tools at a time.** M365 caches the native agent's tool
+  list for 3–5 minutes, so omp and Hermes on one account's agent see each other's tools (a call to the
+  other harness's tool, or a "configuration conflict"). With profiles on, a native tool request is
+  routed by the hash of its tool list (`toolProfileOf`, `tool-bindings.ts`): each profile is bound to
+  one tool profile and freed after `M365_TOOL_PROFILE_IDLE_MS` (5 min) with no traffic and no call
+  parked. Don't route native tool requests by the conversation pin alone, and don't set the idle time
+  below M365's cache. See docs/native-mcp.md *One tool list per profile*.
 - **Entitlement-gated ≠ metered.** `gpt-6-think-deeper` (`Gpt_6_Reasoning`) and `claude-sonnet-5`
   (`Claude_Sonnet_5`) need the same paid
   scenario as Opus but carry **no** priority-access budget and throttle like everything else,

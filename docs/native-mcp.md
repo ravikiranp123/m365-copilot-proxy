@@ -11,8 +11,9 @@ The path is **off by default**. With `M365_NATIVE_MCP_AGENT_ID` unset the proxy
 behaves byte-for-byte as before. Set it to the agent id the registry assigns and
 a tool-bearing chat request takes the native path.
 
-> Scope: one harness per account + agent. Routing between harnesses with
-> different tool catalogs is phase-3 (profiles) work.
+> Scope: one harness's tool list per account at a time. With `M365_PROFILES=1`
+> the proxy routes each harness's tool requests to its own profile (see
+> [One tool list per profile](#one-tool-list-per-profile)).
 
 ## Architecture
 
@@ -113,6 +114,43 @@ Example user file, adding a chathub variant for one model and turning a hint off
 The file is validated with zod at startup (when native MCP is enabled); an
 invalid or unreadable file, or an unknown/mistyped field, fails boot with one
 error naming the file and the offending field. It is never silently ignored.
+
+## One tool list per profile
+
+M365 caches a native agent's tool list per account for 3–5 minutes after its
+last use. Two harnesses with different tools (omp and Hermes, say) on one
+account's agent inside that window see each other's tools: the model calls the
+other harness's tool or reports a configuration conflict.
+
+With `M365_PROFILES=1` the proxy hashes a native tool request's tool list into a
+*tool profile* (`toolProfileOf`, `tp_<hash>`; `tool-bindings.ts`) and binds each
+account profile to one tool profile at a time. A native tool request goes to:
+
+1. the conversation's pinned profile, while it is bound to this tool profile;
+2. else the least loaded profile bound to it;
+3. else a free profile (the pinned one first), which is then bound to it.
+
+The candidates are the enabled profiles with a native agent id and budget for
+the model. With none free, the request runs where it would have without tool
+profiles, and the proxy warns that this turn may see another harness's tools. An
+explicit `<profile>/<model>` prefix, or a request answering a parked call, keeps
+its profile.
+
+Every routed request and every `/mcp` `tools/list` / `tools/call` for the tool
+profile keeps its binding alive. A binding idle for `M365_TOOL_PROFILE_IDLE_MS`
+(default `300000`, 5 min) with no `tools/call` parked is freed on the next native
+tool request, by which time M365 has dropped its cached list. Bindings live in
+`tool-bindings.json` beside `conversations.json`, so a restart keeps them, and
+the dashboard shows each profile's binding. Each decision is a log line:
+
+```
+tool-profile tp_<hash> → <profile> (claimed)
+tool-profile tp_<hash> → <profile> (bound)
+tool-profile tp_<hash> → <profile> (evicted, idle <n> s)
+```
+
+(`reused` for another conversation on a bound profile, `none-free` when every
+profile serves another tool list.)
 
 ## Install flow
 
@@ -240,7 +278,9 @@ resend, the queue is dropped and the turn cancelled.
   proxy (F71, 2026-12-20). The client's own turn structure (one call, result,
   next request) is unaffected; this caps calls the model fires within one open
   M365 turn.
-- **One harness per account + agent.** Cross-harness routing is phase-3 work.
+- **One tool list per account at a time.** Two harnesses on one account's agent
+  within M365's tool-list cache see each other's tools; with profiles on, each
+  profile serves one tool list ([One tool list per profile](#one-tool-list-per-profile)).
 - **Chathub is the working native path; StreamHub needs per-model settings.**
   On Chathub native tools work with no extra settings (turn 0 and continuation
   turns). On StreamHub turn 0 calls tools, but continuation turns lose them
