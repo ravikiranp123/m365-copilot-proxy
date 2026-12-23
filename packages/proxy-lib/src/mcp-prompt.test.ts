@@ -37,6 +37,35 @@ describe("formatNativeMcpPrompt turn 0", () => {
     const out = formatNativeMcpPrompt([user("hi")], tools, true, "claude-opus-4.8", "streamhub");
     expect(out.indexOf("workspace_read")).toBeLessThan(out.indexOf("<user>"));
   });
+
+  it("states it once for a brand-new session", () => {
+    const out = formatNativeMcpPrompt([sys("s"), user("read the file")], tools, true, "claude-auto", "streamhub");
+    expect(out.split("workspace_read").length - 1).toBe(1);
+  });
+
+  it("repeats it right before the latest user message when the new thread carries earlier history", () => {
+    const replayed: Message[] = [
+      sys("s"),
+      user("first task"),
+      { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "read", arguments: '{"path":"a.ts"}' } }] },
+      { role: "tool", tool_call_id: "c1", content: "[collapsed 1 tool call]" },
+      { role: "assistant", content: "done" },
+      user("latest task"),
+    ];
+    const out = formatNativeMcpPrompt(replayed, tools, true, "claude-auto", "streamhub");
+    const first = out.indexOf("workspace_read");
+    const second = out.indexOf("workspace_read", first + 1);
+    expect(first).toBeLessThan(out.indexOf("first task"));
+    expect(second).toBeGreaterThan(out.indexOf("[collapsed 1 tool call]"));
+    expect(second).toBeLessThan(out.indexOf("latest task"));
+    expect(out.split("workspace_read").length - 1).toBe(2);
+  });
+
+  it("does not repeat it on a continuation turn", () => {
+    const history: Message[] = [sys("s"), user("a"), { role: "assistant", content: "b" }, user("c")];
+    const out = formatNativeMcpPrompt(history, tools, false, "claude-auto", "streamhub");
+    expect(out).not.toContain("workspace_read");
+  });
 });
 
 describe("formatNativeMcpPrompt continuation turns", () => {

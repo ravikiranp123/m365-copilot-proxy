@@ -5,7 +5,10 @@
  * adds one soft sentence:
  *
  *   - turn 0: a descriptive sentence naming this request's tools as
- *     `workspace_<name>`, placed after the last system message;
+ *     `workspace_<name>`, placed after the last system message, and again
+ *     right before the latest user message when the turn carries earlier
+ *     history (a fresh M365 thread re-sent the conversation after a restart,
+ *     model switch or compaction), where the first copy sits far above it;
  *   - turn ≥1, for a model whose continuation hint is on: one sentence saying
  *     the conversation's tools can be called again directly, with no re-discovery.
  *
@@ -57,14 +60,33 @@ export function formatNativeMcpPrompt(
   if (!sentence) return formatMessages(messages, undefined, "none");
 
   let lastSystem = -1;
-  for (let i = 0; i < messages.length; i++) if (messages[i].role === "system") lastSystem = i;
-
-  if (lastSystem < 0) {
-    return [sentence, formatMessages(messages, undefined, "none")].join("\n\n");
+  let lastUser = -1;
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i].role === "system") lastSystem = i;
+    if (messages[i].role === "user") lastUser = i;
   }
-  const head = messages.slice(0, lastSystem + 1);
-  const tail = messages.slice(lastSystem + 1);
-  const parts = [formatMessages(head, undefined, "none"), sentence];
-  if (tail.length) parts.push(formatMessages(tail, undefined, "none", undefined, undefined, messages));
+  // Turn 0 of a thread that carries earlier history: the sentence after the
+  // system prompt can sit hundreds of kB above the request, so it goes right
+  // before the latest user message too.
+  const repeatAt = isFirstTurn && lastUser > lastSystem && messages.slice(lastSystem + 1, lastUser).some((m) => m.role === "assistant")
+    ? lastUser
+    : -1;
+
+  const parts: string[] = [];
+  const render = (from: number, to: number) => {
+    if (to > from) parts.push(formatMessages(messages.slice(from, to), undefined, "none", undefined, undefined, messages));
+  };
+  if (lastSystem < 0) {
+    parts.push(sentence);
+  } else {
+    parts.push(formatMessages(messages.slice(0, lastSystem + 1), undefined, "none"), sentence);
+  }
+  if (repeatAt < 0) {
+    render(lastSystem + 1, messages.length);
+  } else {
+    render(lastSystem + 1, repeatAt);
+    parts.push(sentence);
+    render(repeatAt, messages.length);
+  }
   return parts.join("\n\n");
 }
