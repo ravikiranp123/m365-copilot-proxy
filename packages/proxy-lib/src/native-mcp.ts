@@ -23,6 +23,7 @@ import { paidTurnDirective } from "./native-turn-directive.js";
 import { streamErrorsAsText, streamErrorText } from "./harness.js";
 import { joinInterjections, shouldReleaseOpenTurn, steerResendGraceMs, type SteerState } from "./native-steer.js";
 import type { NativeTool } from "./mcp-bridge.js";
+import { currentToolRoute } from "./tool-bindings.js";
 
 /** The configured native agent id, or undefined when the path is off. */
 export function nativeMcpAgentId(env: Record<string, string | undefined> = process.env): string | undefined {
@@ -384,6 +385,7 @@ export async function handleNativeMcpCompletion(
 ): Promise<Response> {
   const { bridge, model, responseModel, signal } = opts;
   const cid = conv.session.conversationId;
+  const toolRoute = currentToolRoute();
 
   // A resend arrived within the grace window after a client abort: keep the held
   // turn alive (clear the pending cancel). The branches below then either resolve
@@ -465,7 +467,7 @@ export async function handleNativeMcpCompletion(
     const carried = conv.heldInterjections ?? [];
     endNativeTurn(conv);
     const tools = toNativeTools(body.tools);
-    bridge.registerTools(cid, tools);
+    bridge.registerTools(cid, tools, toolRoute);
     bridge.startTurn(cid);
     // The conversation's first native turn: no messages sent yet AND the session
     // has run no native turn in this conversation (nativeTurnCount, which
@@ -561,9 +563,12 @@ export async function handleNativeMcpCompletion(
   };
 
   const errorsAsText = opts.streamErrors ? opts.streamErrors === "text" : streamErrorsAsText(opts.userAgent);
+  // No profile was free for this tool list (profile-registry resolveNative): say
+  // so as a `[m365-proxy]` reasoning line, which no endpoint sends back to the model.
+  const status = toolRoute?.notice ? `[m365-proxy] ${toolRoute.notice}` : undefined;
   return body.stream === false
-    ? nativeJsonResponse(turn, conv, responseModel, done, openSubTurn)
-    : nativeSseResponse(turn, conv, responseModel, errorsAsText, done, openSubTurn);
+    ? nativeJsonResponse(turn, conv, responseModel, done, openSubTurn, status)
+    : nativeSseResponse(turn, conv, responseModel, errorsAsText, done, openSubTurn, status);
 }
 
 /** Opens a sub-turn for a released interjection (steering rule c). The argument
@@ -589,7 +594,7 @@ function endNativeTurn(conv: NativeConvState): void {
   conv.steer = null;
 }
 
-function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: string, errorsAsText: boolean, done: () => void, openSubTurn: SubTurnOpener): Response {
+function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: string, errorsAsText: boolean, done: () => void, openSubTurn: SubTurnOpener, status?: string): Response {
   const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
   const created = Math.floor(Date.now() / 1000);
   const base = { id, object: "chat.completion.chunk", created, model };
@@ -597,6 +602,7 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
     async start(controller) {
       const send = (obj: unknown) => controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`));
       send({ ...base, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] });
+      if (status) send({ ...base, choices: [{ index: 0, delta: { reasoning_content: status }, finish_reason: null }] });
       let current: NativeTurn = turn;
       // Whether any sub-turn on this SSE has streamed content. Once something has
       // been sent, a later empty sub-turn is a normal end (finish_reason stop),
@@ -666,7 +672,7 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
   return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
 }
 
-async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model: string, done: () => void, openSubTurn: SubTurnOpener): Promise<Response> {
+async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model: string, done: () => void, openSubTurn: SubTurnOpener, status?: string): Promise<Response> {
   try {
     const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const created = Math.floor(Date.now() / 1000);
@@ -680,7 +686,7 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
         noteReply(conv, { callId: outcome.call.callId });
         return jsonResponse(200, {
           ...base,
-          choices: [{ index: 0, message: { role: "assistant", content: (all + text) || null, tool_calls: [openAiToolCall(outcome.call)] }, finish_reason: "tool_calls" }],
+          choices: [{ index: 0, message: { role: "assistant", content: (all + text) || null, ...(status ? { reasoning_content: status } : {}), tool_calls: [openAiToolCall(outcome.call)] }, finish_reason: "tool_calls" }],
         });
       }
       if (outcome.kind === "done" && (conv.heldInterjections?.length ?? 0) > 0) {
@@ -699,7 +705,7 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
       const suffix = outcome.kind === "cancel" ? `\n\n(${outcome.reason})` : outcome.kind === "error" ? `\n\n(${outcome.message})` : "";
       return jsonResponse(200, {
         ...base,
-        choices: [{ index: 0, message: { role: "assistant", content: all + text + suffix }, finish_reason: "stop" }],
+        choices: [{ index: 0, message: { role: "assistant", content: all + text + suffix, ...(status ? { reasoning_content: status } : {}) }, finish_reason: "stop" }],
       });
     }
   } finally {

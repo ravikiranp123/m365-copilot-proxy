@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ import {
   withProfile,
   type ProfilesConfig,
 } from "./profile-registry.js";
+import { ToolBindings, currentToolRoute, toolBindingsFile } from "./tool-bindings.js";
 
 let dir: string;
 let profilesPath: string;
@@ -286,7 +287,7 @@ describe("withProfile replays a refused turn on another profile", () => {
     writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
     const reg = new ProfileRegistry({ profilesFile: profilesPath });
     const ran: string[] = [];
-    const res = await withProfile(reg, "conv-r2", { model: "claude-opus-4.8" }, refusingOn("ato", ran), () => true);
+    const res = await withProfile(reg, "conv-r2", { model: "claude-opus-4.8" }, refusingOn("ato", ran), { isNativeCallParked: () => true });
     expect(res.status).toBe(429);
     expect(ran).toEqual(["ato"]);
   });
@@ -309,6 +310,77 @@ describe("withProfile replays a refused turn on another profile", () => {
     const res = await withProfile(reg, "conv-r4", { model: "claude-opus-4.8" }, refusingOn("ato", ran));
     expect(res.status).toBe(429);
     expect(ran).toEqual(["ato"]);
+  });
+});
+
+describe("withProfile routes native tool requests by tool profile", () => {
+  const tool = (name: string) => ({ type: "function", function: { name, parameters: { type: "object", properties: { path: { type: "string" } } } } });
+  const omp = () => ({ model: "claude-opus-4.8", tools: [tool("read")] });
+  const hermes = () => ({ model: "claude-opus-4.8", tools: [tool("read_file")] });
+  const serve = () => ({ profile: currentAccount().name, route: currentToolRoute() });
+  let clock: number;
+  const registry = () => new ProfileRegistry({
+    profilesFile: profilesPath,
+    toolBindings: new ToolBindings({ file: toolBindingsFile(profilesPath), idleMs: 300_000, now: () => clock }),
+  });
+  const agents = { ato: { enabled: true, nativeMcpAgentId: "agent" }, beta: { enabled: true, nativeMcpAgentId: "agent" } };
+
+  beforeEach(() => {
+    clock = 1_000_000;
+    vi.stubEnv("M365_NATIVE_MCP_AGENT_ID", "");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("puts two harnesses on different profiles and keeps each on its own", () => {
+    writeConfig({ default: "ato", profiles: agents });
+    const reg = registry();
+    expect(withProfile(reg, "omp-1", omp(), serve)).toMatchObject({ profile: "ato", route: { profile: "ato" } });
+    expect(withProfile(reg, "hermes-1", hermes(), serve).profile).toBe("beta");
+    expect(withProfile(reg, "omp-1", omp(), serve).profile).toBe("ato");
+    // A second omp conversation shares omp's profile, not Hermes's.
+    expect(withProfile(reg, "omp-2", omp(), serve).profile).toBe("ato");
+    expect(withProfile(reg, "hermes-1", hermes(), serve).profile).toBe("beta");
+  });
+
+  it("moves a conversation whose profile was freed and taken by another tool profile", () => {
+    writeConfig({ default: "ato", profiles: agents });
+    const reg = registry();
+    const ompTp = withProfile(reg, "omp-1", omp(), serve).route?.toolProfile;
+    withProfile(reg, "hermes-1", hermes(), serve);
+    // Both idle 5 min and are freed; a third tool list takes ato.
+    clock += 300_000;
+    const codex = { model: "claude-opus-4.8", tools: [tool("shell")] };
+    expect(withProfile(reg, "codex-1", codex, serve).profile).toBe("ato");
+    // omp comes back pinned to ato, now codex's: it moves to the free beta and is re-pinned.
+    expect(withProfile(reg, "omp-1", omp(), serve).profile).toBe("beta");
+    expect(reg.pinnedProfile("omp-1")).toBe("beta");
+    expect(reg.toolBindings.binding("beta")?.toolProfile).toBe(ompTp);
+    // Hermes, pinned to beta, now finds nothing free: it stays on its pin, with a notice.
+    expect(withProfile(reg, "hermes-1", hermes(), serve)).toMatchObject({ profile: "beta", route: { notice: expect.stringMatching(/No profile is free/) } });
+  });
+
+  it("leaves prompt-emulated, toolless and tool_choice none requests on today's routing", () => {
+    writeConfig({ default: "ato", profiles: { ato: { enabled: true }, beta: { enabled: true } } });
+    const reg = registry();
+    expect(withProfile(reg, "omp-1", omp(), serve)).toEqual({ profile: "ato", route: undefined });
+    expect(withProfile(reg, "hermes-1", hermes(), serve).profile).toBe("ato");
+    writeConfig({ default: "ato", profiles: agents });
+    expect(withProfile(reg, "plain", { model: "claude-opus-4.8" }, serve).route).toBeUndefined();
+    expect(withProfile(reg, "none", { ...hermes(), tool_choice: "none" }, serve).route).toBeUndefined();
+    expect(reg.toolBindings.binding("ato")).toBeUndefined();
+  });
+
+  it("skips a profile without budget and doesn't bind it", () => {
+    writeConfig({ default: "ato", profiles: agents });
+    const reg = registry();
+    runInAccount(profileAccount("ato"), () =>
+      notePriorityAccessExhausted(DAILY_TURN_LIMIT_KEY, { window: "day", resetsAt: new Date("2099-01-01T00:00:00Z"), message: "out", scope: "account" }));
+    try {
+      expect(withProfile(reg, "omp-1", omp(), serve).profile).toBe("beta");
+      expect(reg.toolBindings.binding("ato")).toBeUndefined();
+    } finally {
+      resetPriorityAccessState();
+    }
   });
 });
 

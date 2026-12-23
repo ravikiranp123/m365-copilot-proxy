@@ -16,5 +16,5 @@ export default defineEventHandler(async (event) => {
     );
   }
   const id = clientSessionIdentity(req.headers, body);
-  return withProfile(profiles, id.key, body, () => handleResponses(body, pool, { signal: clientAbortSignal(event.node), userAgent: req.headers["user-agent"], sessionKey: id.key, sessionKeySource: id.source }));
+  return withProfile(profiles, id.key, body, () => handleResponses(body, pool, { signal: clientAbortSignal(event.node), userAgent: req.headers["user-agent"], sessionKey: id.key, sessionKeySource: id.source }), { userAgent: req.headers["user-agent"] });
 });

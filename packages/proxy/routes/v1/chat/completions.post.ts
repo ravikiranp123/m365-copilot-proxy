@@ -38,5 +38,5 @@ export default defineEventHandler(async (event) => {
     userAgent: req.headers["user-agent"],
     sessionKey: id.key,
     sessionKeySource: id.source,
-  }));
+  }), { userAgent: req.headers["user-agent"] });
 });

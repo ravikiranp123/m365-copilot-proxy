@@ -16,5 +16,5 @@ export default defineEventHandler(async (event) => {
   }
   // The Messages body has no prompt_cache_key; a header is the only id here (metadata.user_id is read inside).
   const id = clientSessionIdentity(req.headers);
-  return withProfile(profiles, id.key, body, () => handleMessages(body, pool, { signal: clientAbortSignal(event.node), userAgent: req.headers["user-agent"], sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined }));
+  return withProfile(profiles, id.key, body, () => handleMessages(body, pool, { signal: clientAbortSignal(event.node), userAgent: req.headers["user-agent"], sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined }), { userAgent: req.headers["user-agent"] });
 });

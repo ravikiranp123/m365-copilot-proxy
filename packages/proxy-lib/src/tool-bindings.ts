@@ -13,6 +13,7 @@
 // ({ <profile>: { toolProfile, userAgent?, at, calls } }). A call in flight
 // doesn't outlive the process, so `calls` reads back as 0.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { EnvLike } from "@m365-copilot/core";
@@ -45,6 +46,27 @@ export interface ToolRouteRequest {
   /** A profile's load (its conversations); the least loaded bound profile is reused. */
   load: (profile: string) => number;
   userAgent?: string;
+}
+
+/** A native tool request's routing, carried to the native path inside the
+ *  request (so `/mcp` traffic for its M365 conversation touches this binding). */
+export interface ToolRoute {
+  profile: string;
+  toolProfile: string;
+  /** A status line for the client: set when no profile was free for this tool profile. */
+  notice?: string;
+}
+
+const routeStore = new AsyncLocalStorage<ToolRoute>();
+
+/** Run `fn` with `route` as the request's tool route. */
+export function runWithToolRoute<T>(route: ToolRoute, fn: () => T): T {
+  return routeStore.run(route, fn);
+}
+
+/** The tool route of the request being served, if it is a routed native tool request. */
+export function currentToolRoute(): ToolRoute | undefined {
+  return routeStore.getStore();
 }
 
 const DEFAULT_IDLE_MS = 5 * 60_000;

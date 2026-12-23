@@ -14,6 +14,7 @@
  */
 
 import { parseEnvFlag, warnOnStderr, type EnvLike } from "@m365-copilot/core";
+import type { ToolRoute } from "./tool-bindings.js";
 
 /** A tool as the OpenAI client declared it, in MCP shape. */
 export interface NativeTool {
@@ -86,6 +87,8 @@ interface Pending {
 
 interface CidState {
   tools: NativeTool[];
+  /** The profile and tool profile the conversation was routed by, when profiles are on. */
+  route?: ToolRoute;
   pending: Map<string, Pending>;
   events: BridgeEvent[];
   waiters: ((e: BridgeEvent) => void)[];
@@ -113,9 +116,17 @@ export class McpToolBridge {
     return s;
   }
 
-  /** Register (or replace) the tool catalog for a conversation. */
-  registerTools(cid: string, tools: NativeTool[]): void {
-    this.state(cid).tools = tools;
+  /** Register (or replace) the tool catalog for a conversation, with the tool
+   *  route its request was routed by (profiles on). */
+  registerTools(cid: string, tools: NativeTool[], route?: ToolRoute): void {
+    const s = this.state(cid);
+    s.tools = tools;
+    s.route = route;
+  }
+
+  /** The tool route of a conversation, so its `/mcp` traffic keeps its profile's binding. */
+  routeFor(cid: string): ToolRoute | undefined {
+    return this.cids.get(cid)?.route;
   }
 
   /** The conversation's catalog, or undefined when it has none registered. */

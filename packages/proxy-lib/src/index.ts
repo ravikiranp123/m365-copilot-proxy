@@ -242,7 +242,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
         );
       }
       const id = clientSessionIdentity(req.headers, body as IdentityBody);
-      return withCors(await withProfile(profiles, id.key, body, () => handleResponses(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.source }), () => pool.isNativeCallParked(returnedToolCallIds(body))));
+      return withCors(await withProfile(profiles, id.key, body, () => handleResponses(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.source }), { isNativeCallParked: () => pool.isNativeCallParked(returnedToolCallIds(body)), userAgent: req.headers.get("user-agent") }));
     }
 
     if (method === "POST" && (pathname === "/v1/messages" || pathname === "/v1/messages/count_tokens")) {
@@ -255,7 +255,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
       if (pathname === "/v1/messages/count_tokens") return withCors(json(200, { input_tokens: countTokens(body) }));
       // The Messages body carries no prompt_cache_key; a header is the only id here (metadata.user_id is read inside).
       const id = clientSessionIdentity(req.headers);
-      return withCors(await withProfile(profiles, id.key, body, () => handleMessages(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined }), () => pool.isNativeCallParked(returnedToolCallIds(body))));
+      return withCors(await withProfile(profiles, id.key, body, () => handleMessages(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined }), { isNativeCallParked: () => pool.isNativeCallParked(returnedToolCallIds(body)), userAgent: req.headers.get("user-agent") }));
     }
 
     if (method === "POST" && pathname === "/v1/chat/completions") {
@@ -274,7 +274,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
         userAgent: req.headers.get("user-agent"),
         sessionKey: id.key,
         sessionKeySource: id.source,
-      }), () => pool.isNativeCallParked(returnedToolCallIds(body))));
+      }), { isNativeCallParked: () => pool.isNativeCallParked(returnedToolCallIds(body)), userAgent: req.headers.get("user-agent") }));
     }
 
     if (method === "POST" && pathname === "/v1/images/generations") {

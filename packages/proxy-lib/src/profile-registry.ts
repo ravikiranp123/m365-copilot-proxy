@@ -17,6 +17,11 @@
 // bounded. A plain `<profileName>` value (the old format) still reads.
 // profiles.json is reloaded when its mtime changes, so `pnpm profiles …` edits
 // take effect without a restart.
+//
+// Native tool requests (tools on the Chat backend, a profile with the native
+// agent) are routed by tool profile first (tool-bindings.ts): M365 caches an
+// agent's tool list for minutes, so each profile serves one harness's tools at a
+// time. tool-bindings.json sits beside conversations.json.
 
 import { existsSync, readFileSync, writeFileSync, renameSync, statSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -24,14 +29,26 @@ import {
   DAILY_TURN_LIMIT_KEY,
   activePriorityAccessExhaustion,
   configDir,
+  createLogger,
   envFlag,
   gatingBudgetOf,
   profileAccount,
+  resolveModelRoute,
   runInAccount,
+  toolProfileOf,
+  warnOnStderr,
   type AccountScope,
   type EnvLike,
+  type Message,
+  type ToolProfileInput,
 } from "@m365-copilot/core";
+import { auxConfig } from "./aux-pool.js";
+import { matchAuxRequest } from "./aux-rules.js";
 import { conversationTtlMs } from "./conversation-ttl.js";
+import { nativeMcpAgentId } from "./native-mcp.js";
+import { ToolBindings, runWithToolRoute, toolBindingsFile, type ToolRoute } from "./tool-bindings.js";
+
+const log = createLogger("profiles");
 
 /** One profile's settings in profiles.json. */
 export interface ProfileEntry {
@@ -137,10 +154,16 @@ export class ProfileRegistry {
   private convMtimeMs = -1;
   /** When conversations.json was last written by this registry (epoch ms). */
   private convSavedAt = 0;
+  /** Which tool profile each profile serves (native tool requests). */
+  readonly toolBindings: ToolBindings;
 
-  constructor(opts: { profilesFile?: string } = {}) {
+  constructor(opts: { profilesFile?: string; toolBindings?: ToolBindings } = {}) {
     this.path = opts.profilesFile ?? profilesFile();
     this.convPath = conversationsFile(this.path);
+    this.toolBindings = opts.toolBindings ?? new ToolBindings({
+      file: toolBindingsFile(this.path),
+      onEvict: (profile, b, idleMs) => log.info(`tool-profile ${b.toolProfile} → ${profile} (evicted, idle ${Math.round(idleMs / 1000)} s)`),
+    });
     this.reloadProfiles();
     this.loadConversations();
   }
@@ -292,6 +315,63 @@ export class ProfileRegistry {
     return { name: withBudget, model: intended.model, scope: this.scopeFor(withBudget) };
   }
 
+  /** Whether `name` serves native tool requests: its own agent id, else the env one. */
+  hasNativeAgentFor(name: string): boolean {
+    return !!(this.config.profiles[name]?.nativeMcpAgentId ?? nativeMcpAgentId());
+  }
+
+  /**
+   * Route a native tool request by its tool profile (tool-bindings.ts): the
+   * pinned profile while it is bound to this tool profile, else another profile
+   * bound to it, else a free one, which is bound to it. The candidates are the
+   * enabled profiles with the native agent and budget for `model`. With none
+   * free it routes as `resolveWithBudget` and the route carries a notice. An
+   * explicit `<profile>/` prefix, or a parked native call, keeps today's routing.
+   */
+  resolveNative(
+    conversationKey: string | undefined,
+    model: string,
+    toolProfile: string,
+    userAgent?: string | null,
+    isNativeCallParked?: () => boolean,
+  ): RoutedProfile & { toolRoute: ToolRoute } {
+    const slash = model.indexOf("/");
+    const prefixed = slash > 0 && this.isListedProfile(model.slice(0, slash));
+    if (prefixed || isNativeCallParked?.()) {
+      const routed = this.resolveWithBudget(conversationKey, model, isNativeCallParked);
+      this.toolBindings.touch(routed.name, toolProfile);
+      return { ...routed, toolRoute: { profile: routed.name, toolProfile } };
+    }
+    this.reloadIfChanged();
+    const pinned = conversationKey ? this.conversations.get(conversationKey)?.profile : undefined;
+    const candidates = this.enabledProfiles().filter((n) => this.hasNativeAgentFor(n) && !this.exhaustedFor(n, model));
+    const choice = this.toolBindings.choose({
+      toolProfile,
+      pinned,
+      candidates,
+      load: (n) => this.conversationsFor(n).length,
+      userAgent: userAgent ?? undefined,
+    });
+    if (!choice) {
+      const routed = this.resolveWithBudget(conversationKey, model);
+      const notice = `No profile is free for this tool list (${toolProfile}): every profile with the native agent serves another harness's tools, so this turn runs on ${routed.name} and may see them.`;
+      log.info(`tool-profile ${toolProfile} → ${routed.name} (none-free)`);
+      warnOnStderr(notice);
+      return { ...routed, toolRoute: { profile: routed.name, toolProfile, notice } };
+    }
+    log.info(`tool-profile ${toolProfile} → ${choice.profile} (${choice.reason})`);
+    if (conversationKey) this.pin(conversationKey, choice.profile);
+    return { name: choice.profile, model, scope: this.scopeFor(choice.profile), toolRoute: { profile: choice.profile, toolProfile } };
+  }
+
+  /** `/mcp` traffic for a routed native conversation: a `tools/list`, or a
+   *  `tools/call` starting or ending, keeps its profile's binding alive. */
+  noteToolTraffic(route: ToolRoute, kind: "list" | "call-start" | "call-end"): void {
+    if (kind === "call-start") this.toolBindings.callStarted(route.profile, route.toolProfile);
+    else if (kind === "call-end") this.toolBindings.callEnded(route.profile, route.toolProfile);
+    else this.toolBindings.touch(route.profile, route.toolProfile);
+  }
+
   /** Pin `conversationKey` to `name` and mark it active now. A new or changed pin
    *  is written at once; the same pin's `at` at most once a minute. */
   pin(conversationKey: string, name: string, now = Date.now()): void {
@@ -401,27 +481,73 @@ export function anyProfileHasNativeAgent(env: EnvLike = process.env): boolean {
   return !!profileRegistryFromEnv(env)?.hasNativeAgent();
 }
 
+/** The request fields `withProfile` reads: the model, and the tools that make a
+ *  request a native tool request. */
+export interface RoutableBody {
+  model: string;
+  tools?: unknown;
+  tool_choice?: unknown;
+  messages?: unknown;
+}
+
+export interface WithProfileOptions {
+  /** Whether the request answers a parked native tool call (never moved then). */
+  isNativeCallParked?: () => boolean;
+  /** The client's user-agent, kept on a tool-profile binding for the dashboard. */
+  userAgent?: string | null;
+}
+
+/**
+ * The tool profile of a native tool request, else null: tools the model may
+ * call, on the Chat backend, a profile with the native agent, and not an aux
+ * request (aux-rules.ts; those are served toolless on the aux pool).
+ */
+export function nativeToolProfile(registry: ProfileRegistry, body: RoutableBody): string | null {
+  if (!Array.isArray(body.tools) || body.tools.length === 0) return null;
+  const choice = body.tool_choice;
+  if (choice === "none" || (choice && typeof choice === "object" && "type" in choice && choice.type === "none")) return null;
+  const slash = body.model.indexOf("/");
+  const model = slash > 0 && registry.isListedProfile(body.model.slice(0, slash)) ? body.model.slice(slash + 1) : body.model;
+  if (resolveModelRoute(model).backend !== "chat") return null;
+  if (!registry.enabledProfiles().some((n) => registry.hasNativeAgentFor(n))) return null;
+  if (Array.isArray(body.messages) && auxConfig().enabled && matchAuxRequest({ messages: body.messages as Message[], tools: body.tools })) return null;
+  return toolProfileOf(body.tools as ToolProfileInput[]);
+}
+
 /**
  * Run `fn` inside the account scope of the profile that serves `(conversationKey,
- * body.model)`, stripping any `<profile>/` prefix from `body.model` first. With no
- * registry (profiles off) it is a transparent pass-through — today's behaviour.
+ * body.model)`, stripping any `<profile>/` prefix from `body.model` first. A
+ * native tool request is routed by its tool profile (`resolveNative`) and runs
+ * with its tool route set (`currentToolRoute`). With no registry (profiles off)
+ * it is a transparent pass-through — today's behaviour.
  */
 export function withProfile<T>(
   registry: ProfileRegistry | null,
   conversationKey: string | undefined,
-  body: { model: string },
+  body: RoutableBody,
   fn: () => T,
-  isNativeCallParked?: () => boolean,
+  opts: WithProfileOptions = {},
 ): T {
   if (!registry) return fn();
+  const { isNativeCallParked } = opts;
   const originalModel = body.model;
-  const routed = registry.resolveWithBudget(conversationKey, body.model, isNativeCallParked);
+  const toolProfile = nativeToolProfile(registry, body);
+  const route = (model: string): RoutedProfile & { toolRoute?: ToolRoute } => toolProfile
+    ? registry.resolveNative(conversationKey, model, toolProfile, opts.userAgent, isNativeCallParked)
+    : registry.resolveWithBudget(conversationKey, model, isNativeCallParked);
+  const routed = route(body.model);
   if (routed.model !== body.model) body.model = routed.model;
-  const first = runInAccount(routed.scope, fn);
+  const first = runRouted(routed, fn);
   // The replay (item 5) only applies to an awaited Response; a synchronous
   // (test) fn is returned unchanged.
   if (!(first instanceof Promise)) return first;
-  return replayRefusedTurn(registry, conversationKey, body, fn, routed, originalModel, isNativeCallParked, first) as unknown as T;
+  return replayRefusedTurn(registry, route, fn, routed, originalModel, isNativeCallParked, first) as unknown as T;
+}
+
+/** Run `fn` in the routed profile's account, with its tool route when it has one. */
+function runRouted<T>(routed: RoutedProfile & { toolRoute?: ToolRoute }, fn: () => T): T {
+  const { toolRoute } = routed;
+  return toolRoute ? runWithToolRoute(toolRoute, () => runInAccount(routed.scope, fn)) : runInAccount(routed.scope, fn);
 }
 
 /**
@@ -436,8 +562,7 @@ export function withProfile<T>(
  */
 async function replayRefusedTurn(
   registry: ProfileRegistry,
-  conversationKey: string | undefined,
-  body: { model: string },
+  route: (model: string) => RoutedProfile & { toolRoute?: ToolRoute },
   fn: () => unknown,
   routed: RoutedProfile,
   originalModel: string,
@@ -449,7 +574,7 @@ async function replayRefusedTurn(
   if (isNativeCallParked?.()) return res;
   const slash = originalModel.indexOf("/");
   if (slash > 0 && registry.isListedProfile(originalModel.slice(0, slash))) return res;
-  const next = registry.resolveWithBudget(conversationKey, routed.model, isNativeCallParked);
+  const next = route(routed.model);
   if (next.name === routed.name) return res;
-  return runInAccount(next.scope, fn);
+  return runRouted(next, fn);
 }
