@@ -40,3 +40,5 @@ export {
 } from "../native-models.js";
 
 export { NativeRunner, type NativeRunHost, type NativeRunTurnOptions } from "../native-run.js";
+
+export { toolProfileOf, type ToolProfileInput } from "../tool-profile.js";
