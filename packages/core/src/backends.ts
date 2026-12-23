@@ -1,5 +1,4 @@
 import { createLogger } from "./log.js";
-import { canonicalModelId } from "./copilot.js";
 
 const log = createLogger("backends");
 
@@ -208,7 +207,7 @@ const SUFFIXED_ID = /^(.+?)\((chat|cowork|code)\)((?:_[a-z0-9.]+)*)$/i;
  * passes `defaultBackend()` read once, so a bad M365_DEFAULT_BACKEND is logged once.
  */
 export function resolveModelRoute(requested: string, fallback?: Backend): ModelRoute {
-  const id = canonicalModelId(requested.trim());
+  const id = requested.trim();
   const m = SUFFIXED_ID.exec(id);
   if (!m) {
     const bare = fallback ?? defaultBackend();
@@ -216,7 +215,7 @@ export function resolveModelRoute(requested: string, fallback?: Backend): ModelR
     return { requested, backend: "chat", model: id };
   }
   const backend = m[2].toLowerCase() as Backend;
-  const base = canonicalModelId(m[1].trim());
+  const base = m[1].trim();
   if (backend === "chat") return { requested, backend, model: base };
   if (!enabledBackends().includes(backend)) {
     return {
