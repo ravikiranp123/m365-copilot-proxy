@@ -1,0 +1,250 @@
+{
+  "omp": {
+    "enabled": true,
+    "rules": [
+      {
+        "name": "composer-prediction",
+        "contains": "<composer-prediction>",
+        "sideTurn": "Ephemeral side-channel turn; reuses current conversation context.",
+        "note": "Next-message prediction side turn. prompts/system/composer-prediction-user.md, user prompt after the side-channel reminder. oh-my-pi @126b2de (2026-12-22). Matched only in the side-turn shape (sideTurn), so a user turn that pastes the marker stays on the main thread."
+      },
+      {
+        "name": "title-fork",
+        "contains": "<title-request>",
+        "sideTurn": "Ephemeral side-channel turn; reuses current conversation context.",
+        "note": "Session title as a side turn (agent-session.ts #forkTitle, prompts/system/title-fork.md). Needs only the recent window. Matched only in the side-turn shape (sideTurn), so a user turn that pastes the marker stays on the main thread."
+      },
+      {
+        "name": "progress-check",
+        "contains": "<progress-check>",
+        "sideTurn": "Ephemeral side-channel turn; reuses current conversation context.",
+        "route": false,
+        "note": "Subagent completion probe side turn (task/completion-probe.ts). Kept on the subagent's main thread: it fires repeatedly and the main thread only sends a delta. Must sit above side-turn. Matched only in the side-turn shape (sideTurn), so a user turn that pastes the marker stays on the main thread."
+      },
+      {
+        "name": "handoff-document",
+        "contains": "Write a handoff document for another instance of yourself.",
+        "route": false,
+        "note": "/handoff and threshold handoff (agent compaction/prompts/handoff-document.md). Its output replaces the session context, so it stays on the main model. Flip route to true to send it to the pool with full context."
+      },
+      {
+        "name": "side-turn-read-only",
+        "sideTurn": "Only these tools run this turn",
+        "route": false,
+        "note": "Read-only /btw side turn (side-channel-read-tools.md): its reminder lists the tools it may run, so it stays on the main thread. Must sit above side-turn."
+      },
+      {
+        "name": "side-turn",
+        "sideTurn": "Ephemeral side-channel turn; reuses current conversation context.",
+        "fullContext": true,
+        "note": "Catch-all for the other runEphemeralTurn side turns (idle recap, auto-learn, …). omp 19.8.11 sends the reminder as a <system-reminder> user message right before the side prompt, whatever the compat flags; older builds sent it as developer (→ system). sideTurn matches either shape and never a single user turn."
+      },
+      {
+        "name": "compaction",
+        "in": "system",
+        "startsWith": "Summarize user–AI coding-assistant conversations in the exact specified structured format.",
+        "fullContext": true,
+        "enabled": false,
+        "note": "Compaction summary, update, short PR-style summary and branch summary all use agent compaction/prompts/summarization-system.md as the system prompt; the conversation is inlined into one user message, so fullContext is needed to skip the per-message cap. Off: the summary replaces the session history."
+      },
+      {
+        "name": "memory-extract",
+        "in": "system",
+        "startsWith": "You are a precise long-term memory extractor.",
+        "note": "mnemopi extraction (prompts/system/memory-extraction-system.md as the system turn, raw text as the user turn; mnemopi/backend.ts resolveMemoryCompletionInput)."
+      },
+      {
+        "name": "memory-consolidate",
+        "startsWith": "Summarize memories in 1-3 concise sentences.",
+        "note": "mnemopi consolidation (prompts/system/memory-consolidation-system.md rendered as the single user prompt)."
+      },
+      {
+        "name": "plan-title",
+        "in": "system",
+        "startsWith": "Name the plan in the next user message: a 1-3 word topic for its filename.",
+        "note": "Plan filename (prompts/system/plan-filename.md) passed as the title generator's system prompt."
+      },
+      {
+        "name": "session-title-card",
+        "in": "system",
+        "startsWith": "You head coding-agent session titles with a small card.",
+        "note": "Title card/icon (prompts/system/title-card.md) via generateTitle."
+      },
+      {
+        "name": "session-title",
+        "in": "system",
+        "startsWith": "You are a title function for a coding agent.",
+        "note": "Default title generator system prompt (prompts/system/title-system.md; utils/title-generator.ts)."
+      }
+    ]
+  },
+  "hermes": {
+    "enabled": true,
+    "rules": [
+      {
+        "name": "title",
+        "in": "system",
+        "contains": "You name chat sessions",
+        "tools": false
+      },
+      {
+        "name": "commit-message",
+        "in": "system",
+        "contains": "You write git commit messages",
+        "tools": false
+      },
+      {
+        "name": "approval",
+        "in": "system",
+        "contains": "You are a security reviewer for an AI coding agent",
+        "tools": false
+      },
+      {
+        "name": "prompt-suggestion",
+        "in": "last",
+        "contains": "Predict the next message the user will type",
+        "tools": false
+      },
+      {
+        "name": "compression",
+        "in": "system",
+        "contains": "You are a summarization agent creating a context checkpoint.",
+        "tools": false,
+        "fullContext": true,
+        "enabled": false,
+        "note": "Whole-conversation context checkpoint; needs full history. Off by default."
+      },
+      {
+        "name": "micro-compaction",
+        "in": "system",
+        "contains": "You are a summarization agent creating a compact record of an ongoing conversation.",
+        "tools": false,
+        "fullContext": true,
+        "enabled": false,
+        "note": "Rolling whole-conversation summary; needs full history. Off by default."
+      }
+    ]
+  },
+  "claude-code": {
+    "enabled": true,
+    "rules": [
+      {
+        "name": "webfetch",
+        "in": "last-user",
+        "tools": false,
+        "regex": "Provide a concise response based (only )?on the content above"
+      },
+      {
+        "name": "bug-issue-title",
+        "in": "last-user",
+        "tools": false,
+        "contains": "Generate a concise, technical issue title (max 80 chars) for a public GitHub issue"
+      },
+      {
+        "name": "kebab-name",
+        "in": "last-user",
+        "tools": false,
+        "contains": "Generate a short kebab-case name (2-4 words) that captures the main topic",
+        "note": "Message placement UNVERIFIED; add an `in:system` twin if it ever rides the system prompt."
+      },
+      {
+        "name": "date-parse",
+        "in": "last-user",
+        "tools": false,
+        "contains": "Parse the user's input into ISO 8601 format. Return ONLY the formatted string"
+      },
+      {
+        "name": "compaction",
+        "in": "last-user",
+        "tools": false,
+        "contains": "Your task is to create a detailed summary of the conversation so far",
+        "fullContext": true,
+        "enabled": false,
+        "note": "Conversation compaction; needs the whole transcript. Off by default."
+      }
+    ]
+  },
+  "codex": {
+    "enabled": true,
+    "rules": [
+      {
+        "name": "thread-title",
+        "in": "last-user",
+        "tools": false,
+        "contains": "Generate a concise, single-line task title of at most"
+      },
+      {
+        "name": "compaction",
+        "in": "last-user",
+        "tools": false,
+        "contains": "You are performing a CONTEXT CHECKPOINT COMPACTION.",
+        "fullContext": true,
+        "enabled": false,
+        "note": "Context checkpoint compaction; needs the whole conversation. Off by default."
+      }
+    ]
+  },
+  "opencode": {
+    "enabled": true,
+    "rules": [
+      {
+        "name": "title",
+        "in": "system",
+        "contains": "Reply with a title for it and nothing else",
+        "tools": false
+      },
+      {
+        "name": "title-new",
+        "in": "last-user",
+        "contains": "Reply with only the title.",
+        "tools": false
+      },
+      {
+        "name": "title-rename",
+        "in": "last-user",
+        "contains": "Reply with only a different title.",
+        "tools": false
+      },
+      {
+        "name": "compaction",
+        "in": "last-user",
+        "tools": false,
+        "contains": "You MUST summarize the conversation above into a structured summary",
+        "fullContext": true,
+        "enabled": false,
+        "note": "Compaction summary; needs the whole conversation. Off by default."
+      }
+    ]
+  },
+  "crush": {
+    "enabled": true,
+    "rules": [
+      {
+        "name": "title",
+        "in": "last-user",
+        "startsWith": "Generate a concise title for the following content:",
+        "tools": false
+      }
+    ]
+  },
+  "aider": {
+    "enabled": true,
+    "rules": [
+      {
+        "name": "commit-message",
+        "in": "system",
+        "contains": "generates concise, one-line Git commit messages based on the provided diffs",
+        "tools": false
+      },
+      {
+        "name": "chat-summary",
+        "in": "system",
+        "tools": false,
+        "contains": "Briefly* summarize this partial conversation about programming.",
+        "fullContext": true,
+        "enabled": false,
+        "note": "Partial-conversation summary; needs more than a short window. Off by default."
+      }
+    ]
+  }
+}

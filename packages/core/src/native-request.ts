@@ -4,15 +4,33 @@
  * helper returns exactly the fragment session.ts used to build inline.
  *
  * On the native path (the declarative agent attached, `nativeMcp` set) a turn:
- *   - takes its transport from M365_TRANSPORT and scenario/licenseType from the
+ *   - takes its transport from getTransportForModel (M365_TRANSPORT, except
+ *     STREAMHUB_MODELS) and scenario/licenseType from the
  *     upstream per-model routing (getScenarioForModel), never getStreamHubScenario;
  *   - keeps the agent attached on StreamHub (upstream drops it);
  *   - rides the agent in `gpts`/`threadLevelGptId`, omits `plugins`, and declares
  *     the plugin-trigger message types so M365 initiates /mcp discovery.
  */
 
-import { getScenarioForModel, getTransport, getTurnRouting, type Transport } from "./copilot.js";
+import { getScenarioForModel, getTransportForModel, getTurnRouting, type Transport } from "./copilot.js";
 import { nativeSettings } from "./native-models.js";
+import { currentAccount } from "./account-scope.js";
+
+/**
+ * Whether a native-MCP agent is configured for the account serving this turn.
+ * Reads `currentAccount().nativeMcpAgentId`: a profile's agent id comes from
+ * profiles.json, and the default account falls back to M365_NATIVE_MCP_AGENT_ID —
+ * so a profile whose agent is only in profiles.json (not the env) counts too.
+ * When one is configured, even an agent-less turn — a tool-less chat, a title or
+ * a side-channel turn — must route by the model's own scenario, not StreamHub's
+ * paid `officeweb`: under M365_TRANSPORT=streamhub getTurnRouting sends an
+ * included model (Opus 4.8) under `officeweb`, which selects Opus 5.5 and meters
+ * it (a 429 once its budget is spent). With no native agent configured, routing
+ * is unchanged.
+ */
+function nativeMcpConfigured(): boolean {
+  return !!currentAccount().nativeMcpAgentId;
+}
 
 /** The routing and variants a turn goes out under. */
 export interface NativeTurnRouting {
@@ -25,14 +43,20 @@ export interface NativeTurnRouting {
 }
 
 /**
- * Resolve a turn's routing. On the native path transport comes from M365_TRANSPORT
+ * Resolve a turn's routing. On the native path transport comes from getTransportForModel
  * and scenario/licenseType from getScenarioForModel; otherwise it is the normal
  * getTurnRouting. Agent-less behaviour is unchanged.
  */
 export function nativeTurnRouting(model: string, agentId: string | undefined, nativeMcp: boolean): NativeTurnRouting {
   const nativeMcpAgent = nativeMcp && !!agentId;
-  const base = nativeMcpAgent
-    ? { transport: getTransport(), ...getScenarioForModel(model) }
+  // Route by the model's own scenario (getScenarioForModel) whenever the agent is
+  // attached this turn OR a native agent is configured for the account — so an
+  // included model (Opus 4.8) is never sent under StreamHub's paid `officeweb`
+  // scenario on an agent-less turn. With no native agent configured, behaviour is
+  // unchanged (getTurnRouting).
+  const byModelScenario = nativeMcpAgent || nativeMcpConfigured();
+  const base = byModelScenario
+    ? { transport: getTransportForModel(model), ...getScenarioForModel(model) }
     : getTurnRouting(model);
   const extraVariants = nativeMcpAgent ? nativeSettings(model, base.transport).streamHubVariants : [];
   return { nativeMcpAgent, transport: base.transport, scenario: base.scenario, licenseType: base.licenseType, extraVariants };

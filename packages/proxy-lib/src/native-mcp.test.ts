@@ -426,7 +426,8 @@ describe("native MCP steering (queued interjections)", () => {
     const gate = new Promise<void>((r) => { release = r; });
     const stream = (async function* () { yield "working "; await gate; yield "done"; })() as unknown as CopilotStream;
     (stream as any).result = { value: "Success" };
-    const run = vi.fn(async (_t: string) => stream);
+    const captured: { onReasoning?: (d: string, id?: string) => void } = {};
+    const run = vi.fn(async (_t: string, _m?: string, _s?: AbortSignal, turn?: { onReasoning?: (d: string, id?: string) => void }) => { captured.onReasoning = turn?.onReasoning; return stream; });
     const state: NativeConvState = {
       session: { conversationId: "cid-s", turnCount: 0, nativeTurnCount: 0, runNative: run },
       sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
@@ -436,7 +437,7 @@ describe("native MCP steering (queued interjections)", () => {
     bridge.parkCall("cid-s", { callId, name: "read", arguments: {} });
     await readSse(res1);
     expect(state.nativeTurn!.pendingCall?.callId).toBe(callId);
-    return { state, release, run, tools };
+    return { state, release, run, tools, captured };
   }
 
   const toolResult = (callId: string, content: string): Message => ({ role: "tool", tool_call_id: callId, content });
@@ -459,6 +460,53 @@ describe("native MCP steering (queued interjections)", () => {
     expect(state.nativeTurn).toBe(held);
     expect(state.heldInterjections?.map((m) => m.content)).toEqual(["You have 1 orchestration message."]);
     expect(held.isFinished).toBe(false);
+    release();
+    await readSse(await res2);
+  });
+
+  // Rollover: at M365_NATIVE_TURN_CALL_LIMIT the held call gets a placeholder (not
+  // an error the model could retry), the held turn stops, and the real result opens
+  // a fresh turn on the same session with the continuation sentence.
+  it("rolls a turn over to a fresh one at the tool-call limit, carrying the result", async () => {
+    vi.stubEnv("M365_NATIVE_TURN_CALL_LIMIT", "3");
+    try {
+      const bridge = new McpToolBridge({ timeoutMs: 5000 });
+      const { state, run } = await openHeld(bridge);
+      const held = state.nativeTurn!;
+      held.toolCallsCompleted = 2; // this result is the 3rd
+      const resolveSpy = vi.spyOn(held, "resolvePending");
+      run.mockImplementation(async () => (async function* () { yield "next"; })() as unknown as CopilotStream);
+      const res2 = await handleNativeMcpCompletion({
+        messages: [userMsg("read the file"), { role: "assistant", content: "", tool_calls: [{ id: "call_held", function: { name: "read", arguments: "{}" } }] }, toolResult("call_held", "the contents")],
+        tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }],
+      }, state, { bridge, model: "claude-auto", responseModel: "claude-auto" });
+      const sse = JSON.stringify(await readSse(res2));
+      expect(JSON.stringify(resolveSpy.mock.calls[0][0])).toContain("in the next message");
+      expect(held.isFinished).toBe(true);
+      expect(state.nativeTurn).not.toBe(held);
+      expect(run).toHaveBeenCalledTimes(2);
+      const prompt = run.mock.calls[1][0] as string;
+      expect(prompt).toContain("the contents");
+      expect(prompt).toContain("workspace_read");
+      expect(prompt).toContain("stay available directly as workspace tools");
+      expect(sse).toContain("next");
+      expect(sse).toContain("Started a fresh M365 turn");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps the held turn below the limit", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const { state, release, run } = await openHeld(bridge);
+    const held = state.nativeTurn!;
+    held.toolCallsCompleted = 80;
+    const res2 = handleNativeMcpCompletion({
+      messages: [userMsg("read the file"), toolResult("call_held", "contents")],
+      tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }],
+    }, state, { bridge, model: "claude-auto", responseModel: "claude-auto" });
+    expect(state.nativeTurn).toBe(held);
+    expect(run).toHaveBeenCalledTimes(1);
     release();
     await readSse(await res2);
   });
@@ -535,14 +583,44 @@ describe("native MCP steering (queued interjections)", () => {
     }
   });
 
-  // Rule b: release after the thinking-block threshold (default 3) accumulates
-  // since the interjection was queued.
-  it("releases the interjection after 3 thinking blocks", async () => {
+  // P2-3: a sub-turn (rule c) that streams NOTHING, after the main turn already
+  // streamed its answer, must end the response with finish_reason stop — not an
+  // empty-upstream-reply error, since content was already delivered on this SSE.
+  it("ends with stop (no empty-response error) when a sub-turn after streamed content is empty", async () => {
     const bridge = new McpToolBridge({ timeoutMs: 5000 });
-    const { state } = await openHeld(bridge);
+    const held = await openHeld(bridge); // first turn parked on call_held, gated
+    // The sub-turn produces no text and no tool call: an empty upstream reply.
+    const emptySub = (async function* () { /* nothing */ })() as unknown as CopilotStream;
+    (emptySub as { result?: { value?: string } }).result = { value: "Success" };
+    const subRun = vi.fn(async (_t: string) => emptySub);
+    (held.state.session as { runNative?: unknown }).runNative = subRun;
+    const old = process.env.M365_NATIVE_STEER_HOLD_MS;
+    process.env.M365_NATIVE_STEER_HOLD_MS = "999999";
+    try {
+      const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+      const res2P = handleNativeMcpCompletion({ messages: [userMsg("x"), toolResult("call_held", "contents"), userMsg("You have 1 orchestration message.")], tools }, held.state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+      held.release(); // the held turn streams "done" then ends, opening the empty sub-turn
+      const chunks = await readSse(await res2P);
+      const content = chunks.map((c) => (c.choices as Array<{ delta?: { content?: string } }>)?.[0]?.delta?.content).filter(Boolean).join("");
+      expect(content).toContain("done"); // the main turn's streamed answer, preserved
+      // No empty-response error chunk was emitted.
+      expect(chunks.some((c) => "error" in c)).toBe(false);
+      const last = chunks[chunks.length - 1].choices as Array<{ finish_reason?: string }>;
+      expect(last[0].finish_reason).toBe("stop");
+      expect(held.state.nativeTurn).toBeNull();
+    } finally {
+      if (old === undefined) delete process.env.M365_NATIVE_STEER_HOLD_MS; else process.env.M365_NATIVE_STEER_HOLD_MS = old;
+    }
+  });
+
+  // Rule b: release after the thinking-block threshold (default 3) accumulates
+  // since the interjection was queued. A thinking block is one distinct CoT
+  // message id: the model restates one block across many deltas (same id), which
+  // must count once — so many deltas of 2 ids are 2 blocks, not 2 → not released.
+  it("releases the interjection after 3 thinking blocks, counted by distinct message id", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const { state, captured } = await openHeld(bridge);
     const held = state.nativeTurn!;
-    const reasoning = { blocks: 0 };
-    (held as any).reasoning = reasoning; // the counter the turn's onReasoning bumps
     const resolveSpy = vi.spyOn(held, "resolvePending");
     const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
     // A high tool-call threshold and hold so only the thinking rule can fire.
@@ -557,9 +635,23 @@ describe("native MCP steering (queued interjections)", () => {
       expect(JSON.stringify(resolveSpy.mock.calls[0][0])).not.toContain("steer by thinking");
       expect(state.heldInterjections?.length).toBe(1);
 
-      // The model emits 3 CoT blocks on the held turn, then a 2nd continuation runs
-      // the release check: 3 - 0 >= 3 → fold the note in.
-      reasoning.blocks = 3;
+      // Two CoT messages, each restated over several deltas (same id): that is 2
+      // blocks, below the threshold of 3 — a delta-counter would wrongly see 5+.
+      captured.onReasoning!("a", "mid-1");
+      captured.onReasoning!("ab", "mid-1");
+      captured.onReasoning!("abc", "mid-1");
+      captured.onReasoning!("b", "mid-2");
+      captured.onReasoning!("bb", "mid-2");
+      expect(held.thinkingBlocks).toBe(2);
+      bridge.parkCall("cid-s", { callId: "call_2", name: "read", arguments: {} });
+      held.pendingCall = { callId: "call_2", name: "read", arguments: {} };
+      handleNativeMcpCompletion({ messages: [userMsg("x"), toolResult("call_2", "r2")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+      expect(JSON.stringify(resolveSpy.mock.calls[resolveSpy.mock.calls.length - 1][0])).not.toContain("steer by thinking");
+      expect(state.heldInterjections?.length).toBe(1);
+
+      // A 3rd distinct CoT message: 3 - 0 >= 3 → the next continuation folds it in.
+      captured.onReasoning!("c", "mid-3");
+      expect(held.thinkingBlocks).toBe(3);
       bridge.parkCall("cid-s", { callId: "call_3", name: "read", arguments: {} });
       held.pendingCall = { callId: "call_3", name: "read", arguments: {} };
       handleNativeMcpCompletion({ messages: [userMsg("x"), toolResult("call_3", "r3")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
@@ -681,6 +773,86 @@ describe("native MCP steering (queued interjections)", () => {
     } finally {
       if (old === undefined) delete process.env.M365_NATIVE_STEER_HOLD_MS; else process.env.M365_NATIVE_STEER_HOLD_MS = old;
     }
+  });
+
+  // P2-1: a held turn is cancelled (a fresh turn supersedes it) while an
+  // interjection is still queued. The queued note must go into the FRESH turn's
+  // prompt and the held steer state be cleared, so it can't replay after a later,
+  // unrelated answer.
+  it("carries a queued interjection into a superseding fresh turn and clears the held steer", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const { state, run } = await openHeld(bridge);
+    const held = state.nativeTurn!;
+    // Queue an interjection on the held turn without releasing it.
+    state.heldInterjections = [userMsg("queued steer note")];
+    state.steer = { queuedAt: Date.now(), toolCallsAtQueue: 0, thinkingAtQueue: 0 };
+    const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+    // A fresh turn: a new opener with no tool result for the parked call and no
+    // trailing-interjection resend shape (sentMessageCount stays, new first msg).
+    state.sentMessageCount = 0;
+    const res = await handleNativeMcpCompletion({ messages: [userMsg("a brand new task")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    bridge.parkCall("cid-s", { callId: "call_fresh", name: "read", arguments: {} });
+    await readSse(res);
+    expect(held.isFinished).toBe(true); // the old turn was cancelled
+    // The fresh turn's prompt carried the queued note (run #2 is the fresh turn).
+    const freshPrompt = run.mock.calls[run.mock.calls.length - 1][0] as string;
+    expect(freshPrompt).toContain("queued steer note");
+    // The held steer state was cleared, so it can't replay later.
+    expect(state.heldInterjections).toEqual([]);
+    expect(state.steer ?? null).toBeNull();
+  });
+
+  // P2-4: a sub-turn (rule c), parked on its own tool call, gets the SAME abort
+  // grace as the main turn: a client abort opens the resend window and leaves
+  // conv.nativeTurn live, rather than cancelling immediately. Driven through the
+  // real continuation→done→sub-turn path, with gates (no real-time waits).
+  it("gives a sub-turn parked on a call the resend grace window on client abort", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const ac = new AbortController();
+    const mainEnd = Promise.withResolvers<void>();
+    const subIdle = Promise.withResolvers<void>(); // never resolved: the sub-turn idles, parked
+    // Main turn: "working " (consumed on the first response), then — once released —
+    // "done" and end, so its `done` with a queued interjection opens a sub-turn.
+    const mainStream = (async function* () { yield "working "; await mainEnd.promise; yield "done"; })() as unknown as CopilotStream;
+    (mainStream as { result?: { value?: string } }).result = { value: "Success" };
+    // Sub-turn: a little text then idles, so it can be parked on a call.
+    const subStream = (async function* () { yield "sub"; await subIdle.promise; })() as unknown as CopilotStream;
+    (subStream as { result?: { value?: string } }).result = { value: "Success" };
+    let call = 0;
+    const subOpened = Promise.withResolvers<void>(); // resolved when the sub-turn's runNative is called (after its startTurn)
+    const run = vi.fn(async () => {
+      if (call++ === 0) return mainStream;
+      subOpened.resolve();
+      return subStream;
+    });
+    const state: NativeConvState = {
+      session: { conversationId: "cid-sub", turnCount: 0, nativeTurnCount: 0, runNative: run },
+      sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
+    };
+    const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+    // 1) Open the main turn and park it on call_main (so step 2 is a continuation).
+    const res1 = await handleNativeMcpCompletion({ messages: [userMsg("go")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8", signal: ac.signal });
+    bridge.parkCall("cid-sub", { callId: "call_main", name: "read", arguments: {} });
+    await readSse(res1);
+    // 2) Continuation: the tool result for call_main plus a trailing interjection.
+    //    The interjection is queued (held, under the default thresholds); the main
+    //    turn resumes. This response's SSE will carry the sub-turn.
+    const res2 = await handleNativeMcpCompletion({ messages: [userMsg("go"), toolResult("call_main", "r"), userMsg("steer the sub-turn")], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8", signal: ac.signal });
+    // 3) Let the main turn end → rule c opens the sub-turn. Park its call only after
+    //    its startTurn has run (openSubTurn calls startTurn before runNative), so the
+    //    park isn't cleared by it. Draining res2's SSE drives the pump; it returns once
+    //    the sub-turn parks (tool_calls closes the stream).
+    mainEnd.resolve();
+    await subOpened.promise;
+    bridge.parkCall("cid-sub", { callId: "call_sub", name: "read", arguments: {} });
+    await readSse(res2);
+    const sub = state.nativeTurn!;
+    expect(sub.pendingCall?.callId).toBe("call_sub"); // the sub-turn is held, parked
+    // 4) Client abort: a parked sub-turn arms the grace window, not an immediate cancel.
+    ac.abort();
+    expect(sub.isFinished).toBe(false);
+    expect(state.awaitingResend).toBeTruthy();
+    subIdle.resolve();
   });
 });
 

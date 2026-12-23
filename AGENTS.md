@@ -79,7 +79,9 @@ Hard-won defaults for working on this proxy. Internalize these before touching a
 - **Native tool-calling is permanently OUT OF SCOPE.** MCP / a full Dataverse bot need a
   Copilot Studio license, which breaks the zero-cost premise (§8.11). Tangents (#2) are
   great — but don't re-open this one; it's a closed dead-end. Tool calling stays
-  prompt-emulated.
+  prompt-emulated. (This fork's native path is different: a declarative Copilot Harness agent that
+  calls the proxy's own `/mcp`, no Copilot Studio licence; it is off unless `M365_NATIVE_MCP_AGENT_ID`
+  is set. See docs/native-mcp.md.)
 
 ## How we work — hypothesis-driven (default)
 
@@ -270,17 +272,29 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
 - **`claude-auto` (`Claude_Auto`) answers as Opus 5.5, and M365 doesn't charge its StreamHub turns to
   Opus's budget.** The tone self-IDs as Opus 5.5 on the paid scenario. Over Chathub's paid scenario each
   turn lowers `ClaudeOpusQuery*` by 1, as `Claude_Opus` does (6/6 Chathub paid turns on Dec 15); over
-  StreamHub it lowered nothing (0 of 47 turns on Nov 23, 37 of them through the proxy, and 0 of 8 on Dec 15,
-  §72 F209), while StreamHub's `Claude_Opus` and `Claude_Sonnet` turns still spent their budgets (7 of 7,
+  StreamHub it lowered nothing (0 of 47 turns on Nov 23, 37 of them through the proxy, 0 of 8 on Dec 15,
+  §72 F209, and 0 of 3 on Dec 22 with a StreamHub `Claude_Opus` control lowering both, §80 F232), while
+  StreamHub's `Claude_Opus` and `Claude_Sonnet` turns still spent their budgets (7 of 7,
   3 of 3; re-confirmed Dec 15: 4/4 `Claude_Opus` StreamHub turns and 1/1 `Claude_Sonnet` `officeweb` turn).
-  StreamHub reports no `metering`, so the allowances were read with Chathub paid-scenario turns before
-  and after (E-METER repeats it with `scripts/metering.mjs`). So `claude-auto` is sent over StreamHub whatever
+  StreamHub carries no `metering` on almost every turn (4 `Claude_Opus` turns of about 600 did, Dec 22,
+  hypotheses-native §79 F231), so the allowances were read with Chathub paid-scenario turns before
+  and after (E-METER repeats it with `scripts/claude-auto-metering.mjs`). So `claude-auto` is sent over StreamHub whatever
   `M365_TRANSPORT` says (`STREAMHUB_MODELS`, `getTransportForModel`), under the paid scenario
   (`PAID_SCENARIO_TONES`), agent-less, and isn't in `meteredBudgetOf`. Don't route it over Chathub.
+  It is refused once Opus's allowance is out, though its turns don't lower it: at 30 today / 0 this week
+  `Claude_Auto` got `OutOfCredits` / `ModelQuotaExhausted` (§80 F235), so `gatingBudgetOf` maps it to
+  Opus's budget for routing and walls. A weekly 0 refuses `Claude_Opus` too, with some of today left.
   The web client's own "Opus 5.5" item sends `Claude_Opus`, and its selector has no `Claude_Auto` item
   (F177; `scripts/chathub-tones.mjs` lists the selector's items with no chat turn, F178). Microsoft can
   start charging these turns at any time without notice: re-run the probe before relying on it. See
   docs/hypotheses.md §62, §72.
+- **One account serves one harness's native tools at a time.** M365 caches the native agent's tool
+  list for 3–5 minutes, so omp and Hermes on one account's agent see each other's tools (a call to the
+  other harness's tool, or a "configuration conflict"). With profiles on, a native tool request is
+  routed by the hash of its tool list (`toolProfileOf`, `tool-bindings.ts`): each profile is bound to
+  one tool profile and freed after `M365_TOOL_PROFILE_IDLE_MS` (5 min) with no traffic and no call
+  parked. Don't route native tool requests by the conversation pin alone, and don't set the idle time
+  below M365's cache. See docs/native-mcp.md *One tool list per profile*.
 - **Entitlement-gated ≠ metered.** `gpt-6-think-deeper` (`Gpt_6_Reasoning`) and `claude-sonnet-5`
   (`Claude_Sonnet_5`) need the same paid
   scenario as Opus but carry **no** priority-access budget and throttle like everything else,
@@ -473,6 +487,20 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
   any PowerShell call the re-ask returns. The re-ask's evidence is a scripted-model run, a 900-reply
   parser replay and a probe of what the models answer to the note (`scripts/reask-probe.mjs`, §68), not
   a live A/B.
+- **A refusal arrives as text, and it is no answer; read who refused it, not the text.** The canned "Sorry,
+  it looks like I can't chat about this…" comes under `contentOrigin: Apology` on both transports (§81
+  F237). `refusalKind` (`refusal.ts`) decides before a turn counts as answered: a `Disengaged` message
+  (sticky `disengagedBy`, `JailBreakClassifier` / "> Conversation disengaged") is M365's jailbreak
+  classifier, `m365`; `content_filter: 1` on an Apology with no Disengaged message is the model's own
+  filter, `model` (claude-auto's GPQA Biology refusals, 22/22 however worded), a 502 `content_filtered`
+  with no retry; an Apology alone is `unknown`. `m365`/`unknown` go down the ladder in `runBuffered`, each
+  step a fresh thread (a refused conversation stays refused): `M365_DISENGAGE_RETRIES` retries (default 1,
+  `softened` for `<system>` framings); the latest user message and the one system prompt reworded in the
+  user's voice on the reword aux thread (`M365_AUX_REWORD_MODEL`, default `gpt-6.2`; `M365_REFUSAL_REWORD=0`
+  off), never a tool result; `M365_REFUSAL_FALLBACK_MODEL` if set; then a 502 `disengaged` naming the steps.
+  Rewrites stay in `conv.rewrites` for later replays. Not for aux requests or the agent runtime. Each step
+  is a `[m365-proxy] …` line in the reasoning (`emitStatus`), which no endpoint sends back to the model. A
+  streamed reply holds its head back while it could still be a canned text (`CANNED_REFUSAL_HEADS`).
 - **The fence scanner nests fences, which CommonMark doesn't; keep that.** Inside an open fence, an
   opener with an info string and at least that fence's length nests, and a bare line at least as long
   closes the innermost (`scanFences`). Same-length nesting keeps a document's ```` ```bash ```` examples

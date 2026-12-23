@@ -14,6 +14,9 @@ export * from "./native/index.js";
 
 export { CachePersistenceError } from "./storage.js";
 
+// In-process multi-profile: one barrel line (merge-friendly).
+export * from "./profiles/index.js";
+
 export {
   generateImage,
   fetchImageBytes,
@@ -68,6 +71,7 @@ export {
   toneUsesWebSearch,
   resetWebSearchOverflow,
   meteredBudgetOf,
+  gatingBudgetOf,
   priorityAccessFallbackModel,
   PRIORITY_ACCESS_FALLBACK_ENV,
   noteAgentRouteDead,
@@ -91,16 +95,19 @@ export {
   secondsUntilReset,
   parseMetering,
   meteredAllowance,
+  meteredCapacity,
   METERED_BUDGETS,
   priorityAccessExhaustionOf,
   notePriorityAccessExhausted,
   activePriorityAccessExhaustion,
   resetPriorityAccessState,
+  noteMeteringReading,
   DAILY_TURN_LIMIT_KEY,
   type MeteredBudget,
   type PriorityAccessExhaustion,
   type PriorityAccessWindow,
 } from "./priority-access.js";
+export { readLedger, activeWalls, type BudgetLedger } from "./budget-ledger.js";
 
 export {
   currentFramingVariant,

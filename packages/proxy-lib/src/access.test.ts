@@ -68,6 +68,18 @@ describe("checkAccess", () => {
     expect(checkAccess(req({ method: "GET", pathname: "/health" }), p, "k")).toEqual({ kind: "allow" });
     expect(checkAccess(req({ method: "OPTIONS" }), p, "k")).toEqual({ kind: "allow" });
   });
+  it("lets the proxy's own page POST (dashboard Refresh) when a key is set, and still asks for the key", () => {
+    const p = corsPolicy(undefined);
+    const own = { method: "POST", pathname: "/dashboard/refresh", origin: "http://localhost:4141", hosts: ["localhost:4141", null] };
+    expect(checkAccess(req({ ...own, authorization: "Bearer k" }), p, "k")).toEqual({ kind: "allow" });
+    expect(checkAccess(req(own), p, "k")).toMatchObject({ kind: "deny", status: 401 });
+    // Behind a reverse proxy the public host arrives as X-Forwarded-Host.
+    const fwd = { origin: "https://harness.example", hosts: ["127.0.0.1:4141", "harness.example"], authorization: "Bearer k" };
+    expect(checkAccess(req(fwd), p, "k")).toEqual({ kind: "allow" });
+    // Another site, or any Origin when no key is set (a DNS-rebound page's Origin is its Host too), is still refused.
+    expect(checkAccess(req({ ...own, origin: "https://evil.example", authorization: "Bearer k" }), p, "k")).toMatchObject({ status: 403 });
+    expect(checkAccess(req(own), p, undefined)).toMatchObject({ kind: "deny", status: 403 });
+  });
   it("checks the Origin before the key", () => {
     const d = checkAccess(req({ origin: "https://evil.example", authorization: "Bearer k" }), corsPolicy(undefined), "k");
     expect(d).toMatchObject({ kind: "deny", status: 403 });

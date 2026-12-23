@@ -17,6 +17,8 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { createLogger } from "@m365-copilot/core";
 import { McpToolBridge, nativeMcpKeepaliveMs, nativeMcpReadonlyHint, type NativeTool, type ToolCallResult } from "../mcp-bridge.js";
+import { profileRegistryFromEnv } from "../profile-registry.js";
+import type { ToolRoute } from "../tool-bindings.js";
 
 const log = createLogger("mcp");
 
@@ -35,6 +37,9 @@ export interface NativeMcpHandlerOptions {
   /** SSE comment-frame keepalive interval (ms) while a tools/call is parked;
    *  default M365_NATIVE_MCP_KEEPALIVE_MS (15 s), `0` disables. */
   keepAliveMs?: number;
+  /** Tool traffic for a routed conversation (profiles on): keeps its profile's
+   *  tool-profile binding alive; defaults to the process profile registry. */
+  onToolTraffic?: (route: ToolRoute, kind: "list" | "call-start" | "call-end") => void;
 }
 
 /** The conversation id header Microsoft sends on every MCP callback. */
@@ -66,6 +71,7 @@ export function createNativeMcpHandler(
   const readonly = options.readonlyHint ?? nativeMcpReadonlyHint();
   const onEvent = options.onEvent ?? ((m: string) => log.info(m));
   const keepAliveMs = options.keepAliveMs ?? nativeMcpKeepaliveMs();
+  const onToolTraffic = options.onToolTraffic ?? ((route, kind) => profileRegistryFromEnv()?.noteToolTraffic(route, kind));
 
   return createMcpHandler((ctx) => {
     const cid = conversationIdOf(ctx);
@@ -75,8 +81,11 @@ export function createNativeMcpHandler(
     // catalog; drive the low-level server through the boundary interface above.
     const low = server.server as unknown as LowLevelServer;
 
+    const route = cid ? bridge.routeFor(cid) : undefined;
+
     low.setRequestHandler("tools/list", async () => {
       onEvent(`tools/list cid=${cid ?? "none"} tools=${tools.length}${readonly ? " readOnlyHint=on" : ""}`);
+      if (route) onToolTraffic(route, "list");
       return { tools: tools.map((tool) => listedTool(tool, readonly)) };
     });
 
@@ -93,7 +102,13 @@ export function createNativeMcpHandler(
       }
       const callId = `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
       onEvent(`tools/call cid=${cid} name=${name} parked callId=${callId}`);
-      return bridge.parkCall(cid, { callId, name, arguments: request.params.arguments });
+      // A binding is never freed while a call is parked on it (tool-bindings.ts).
+      if (route) onToolTraffic(route, "call-start");
+      try {
+        return await bridge.parkCall(cid, { callId, name, arguments: request.params.arguments });
+      } finally {
+        if (route) onToolTraffic(route, "call-end");
+      }
     });
 
     return server;

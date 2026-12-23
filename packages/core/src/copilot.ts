@@ -798,6 +798,21 @@ export function meteredBudgetOf(model: string): MeteredBudget | null {
   return null;
 }
 
+/**
+ * The budget whose exhaustion refuses this model's turns: its metered budget,
+ * and for `claude-auto` (`Claude_Auto` on the paid scenario) Opus's. Its turns
+ * don't lower Opus's allowance, but M365 refuses them once that allowance is
+ * spent: on an account at 30 today / 0 this week, `Claude_Auto` got
+ * `OutOfCredits` / `ModelQuotaExhausted` ("…priority access to the Opus model
+ * for the week", `modelId: Claude_Opus`) (hypotheses §80 F235).
+ */
+export function gatingBudgetOf(model: string): MeteredBudget | null {
+  const metered = meteredBudgetOf(model);
+  if (metered) return metered;
+  if (getToneForModel(model) === "Claude_Auto" && getScenarioForModel(model).scenario === PAID_SCENARIO) return "opus";
+  return null;
+}
+
 /** The env var naming a budget's fallback model. The GPT-6.x Sol and GPT-6.3 Astra budgets have none. */
 export const PRIORITY_ACCESS_FALLBACK_ENV: Readonly<Partial<Record<MeteredBudget, string>>> = {
   opus: "M365_OPUS_FALLBACK_MODEL",
@@ -865,6 +880,11 @@ export interface CopilotStream {
    *  this…"). `contentOrigin` keeps only the last message's origin, and the final
    *  item restates the bot message under another one. */
   apology?: boolean;
+  /** Set once a `messageType: "Disengaged"` message arrives this turn (M365's
+   *  jailbreak classifier): its `contentOrigin` (`JailBreakClassifier`), else its
+   *  `hiddenText` or text ("> Conversation disengaged" on Chathub). Sticky, like
+   *  `apology`: `messageType` and `contentOrigin` keep only the last message's. */
+  disengagedBy?: string | null;
   /** Last seen messageType (e.g. `Disengaged`, `EndOfRequest`). Null when M365 sends an unmistakably content message. */
   messageType?: string | null;
   /** Server-assigned bot message id, useful for telemetry correlation. */

@@ -15,6 +15,7 @@ export default defineEventHandler((event) => {
     origin,
     authorization: getRequestHeader(event, "authorization") ?? null,
     apiKey: getRequestHeader(event, "x-api-key") ?? null,
+    hosts: [getRequestHeader(event, "host") ?? null, getRequestHeader(event, "x-forwarded-host") ?? null],
   });
   if (access.kind === "deny") {
     setResponseStatus(event, access.status);

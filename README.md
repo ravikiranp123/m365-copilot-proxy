@@ -356,18 +356,21 @@ and on startup deletes what a stopped proxy left; `M365_SAVE_HISTORY=1` keeps th
 The proxy keeps each client session on its own M365 conversation. By default it
 identifies a session from the request headers an OpenAI-compatible client sends
 for session affinity, checked first non-empty in this order: `x-session-affinity`,
-`session_id`, `session-id`, `x-session-id`, `x-conversation-id` (and
-`x-client-request-id` only when it equals one of those — on its own it is a
-per-request id, not a session id). A header wins over the request body; with no
-header set, the body's `prompt_cache_key`, then `user`, is used, as before.
+`session_id`, `session-id`, `x-session-id`, `x-conversation-id`. A header wins
+over the request body; with no header set, the body's `prompt_cache_key`, then
+`user`, is used, as before.
 pi sends these headers when its provider `compat` has `"sendSessionAffinityHeaders":
 true` (the pi configs this repo writes set it); Claude Code's session id still
 comes from `metadata.user_id`. Without any of these, a session is keyed only by
-its opening message and tool names, so two sessions that open with the same prompt
-share one M365 conversation. Set `M365_CLIENT_SESSION_HEADERS=0` to ignore the
+its opening message and tool names, and sessions that share that fingerprint are
+told apart only by which earlier reply each new turn continues — so two sessions
+that open with the same prompt can be mis-joined onto one M365 conversation until
+their histories diverge. Set `M365_CLIENT_SESSION_HEADERS=0` to ignore the
 headers and key on the body alone — use it when a gateway in front of the proxy
-forwards one shared header value for every user. Each response carries the upstream
-conversation id as `X-M365-Conversation-ID`.
+forwards one shared header value for every user. Each `/v1/chat/completions`
+response (not `/v1/responses` or `/v1/messages`) carries the M365 conversation id
+as `X-M365-Conversation-ID`; on a streamed response it is fixed when the stream
+starts, so a mid-turn conversation rotation is not reflected.
 
 ### 5a. Use with Claude Code or Codex
 
@@ -409,6 +412,16 @@ Off by default. Microsoft's own orchestrator can call your client's tools throug
 declarative agent that calls back to the proxy's `/mcp` endpoint, instead of the prompt-emulated
 fenced contract. Setup, env vars, the per-model config and the live findings are in
 **[docs/native-mcp.md](docs/native-mcp.md)**.
+
+### 5d. Multiple accounts in one proxy (optional)
+
+Off by default. With `M365_PROFILES=1` one proxy — one process, one port — serves
+several M365 accounts, routing each conversation to a profile under
+`~/.config/opencode-m365/profiles/<name>/` and keeping the assignment sticky. A
+`<profile>/<model>` prefix pins a conversation by hand; an exhausted premium
+budget moves a conversation to another profile with budget. Manage profiles with
+`pnpm profiles <list|add|rm|enable|disable|default|usage>`. Model, routing and
+CLI are in **[docs/profiles.md](docs/profiles.md)**.
 
 ### 6. Run on NixOS (systemd service)
 
@@ -758,7 +771,10 @@ which self-identifies as Claude Opus 5.5 on the paid scenario. Over Chathub ever
 costs one unit of Opus's quota, as `claude-opus` does. Over StreamHub, the new web client's transport,
 none of its turns did, while `claude-opus` turns sent over StreamHub still did
 ([hypotheses §62](docs/hypotheses.md)). So the proxy sends `claude-auto` over StreamHub, under the paid
-scenario and agent-less, whatever `M365_TRANSPORT` says. Premium accounts only. No field in the
+scenario and agent-less, whatever `M365_TRANSPORT` says. Premium accounts only. It still needs some of
+Opus's quota left: on an account with 30 left today and 0 this week, `claude-auto` was refused with
+`OutOfCredits` ("…priority access to the Opus model for the week"), so the proxy treats a profile whose
+Opus quota is out as out for `claude-auto` too ([hypotheses §80 F235](docs/hypotheses.md)). No field in the
 frames M365 sends names the model that answers. The web client's own "Opus 5.5" item sends `Claude_Opus`,
 and its model selector has no item that sends `Claude_Auto` ([hypotheses §62 F177](docs/hypotheses.md));
 `scripts/chathub-tones.mjs` lists the selector's items for your account, with no chat turn.
@@ -1065,8 +1081,8 @@ variable to its stderr, and to the debug log when the log is on.
 
 The on/off variables are the ones described below as "Set to `1` …", and
 `M365_NO_CONFAB_RETRY`, `M365_NO_FENCE_RETRY`, `M365_REPORT_USAGE`,
-`M365_FORCE_AGENT`, `M365_WORK_IQ` and `M365_CLIENT_SESSION_HEADERS` (the last
-three on unless turned off), and three that other sections describe:
+`M365_FORCE_AGENT`, `M365_WORK_IQ`, `M365_CLIENT_SESSION_HEADERS` and
+`M365_AUX_POOL` (the last four on unless turned off), and three that other sections describe:
 `M365_SAVE_HISTORY`, `M365_NO_CODE_INTERPRETER` and `M365_NO_IMAGE_GEN`.
 
 | Variable | Description |
@@ -1086,7 +1102,7 @@ three on unless turned off), and three that other sections describe:
 | `M365_NO_EARLY_STOP` | Set to `1` to let a tool turn run to its end after the model starts writing its own `<tool_response>`. By default the proxy stops the turn once that invented tail passes `M365_EARLY_STOP_AFTER` chars (the invented part is cut either way), which saves minutes when the model invents the rest of the session (#65) |
 | `M365_EARLY_STOP_AFTER` | How many chars of a model-written `<tool_response>` tail a tool turn may run before the proxy stops it (default `2000`; `0` stops at the tag). M365 keeps a short tail in the conversation and the model seems to follow it: stopping at the tag cost Sonnet 4.6 10% more turns in real pi, the default none measurable ([hypotheses §35](docs/hypotheses.md)) |
 | `M365_STREAM_ERROR_MODE` | How a streaming request that fails after its HTTP 200 is reported: `chunk` (an OpenAI-style `error` chunk) or `text` (the reason as the assistant's message, with `finish_reason: "stop"`). Unset, Claude Code and Codex user-agents get `text` and every other client gets `chunk`. Through copilot-api, an error chunk made Claude Code retry the turn ten times, each retry opening fresh M365 conversations ([docs/claude-code-codex.md](docs/claude-code-codex.md)). |
-| `M365_CLIENT_SESSION_HEADERS` | On by default. The proxy reads the client's session-affinity headers — `x-session-affinity`, `session_id`, `session-id`, `x-session-id`, `x-conversation-id` (and `x-client-request-id` only when it equals one of those) — as the conversation identity, ahead of the body's `prompt_cache_key` / `user`. See [Conversation identity](#conversation-identity). Set to `0` to ignore the headers and key on the body alone, for a gateway that forwards one shared header value for every user. |
+| `M365_CLIENT_SESSION_HEADERS` | On by default. The proxy reads the client's session-affinity headers — `x-session-affinity`, `session_id`, `session-id`, `x-session-id`, `x-conversation-id` — as the conversation identity, ahead of the body's `prompt_cache_key` / `user`. See [Conversation identity](#conversation-identity). Set to `0` to ignore the headers and key on the body alone, for a gateway that forwards one shared header value for every user. |
 | `HOST` / `NITRO_HOST` | Address the standalone `m365-proxy` binds. Default `127.0.0.1`; `0.0.0.0` listens on every interface. Anyone who reaches the port spends your M365 account, so pair that with `M365_PROXY_KEY`. |
 | `M365_PROXY_KEY` / `M365_PROXY_KEY_FILE` | When set, every request except `GET /health` must send the key as `Authorization: Bearer <key>` or `x-api-key: <key>` (401 otherwise). pi and openclaw send their configured `apiKey` that way. The NixOS module's `apiKeyFile` sets the file variant. |
 | `M365_CORS_ORIGIN` | Comma-separated browser origins allowed to call the proxy, or `*` for any. Unset, no CORS headers are sent and any request with an `Origin` header gets a 403, which stops web pages (including DNS-rebinding ones) from driving your account. CLI clients send no `Origin` and are unaffected. |
@@ -1094,6 +1110,10 @@ three on unless turned off), and three that other sections describe:
 | `M365_CODEX_INSTRUCTIONS_FILE` / `M365_CODEX_CONTEXT_WINDOW` / `M365_CODEX_TOOL_MODE` / `M365_CODEX_SHELL_TYPE` / `M365_CODEX_APPLY_PATCH` | The Codex model catalog `/v1/models` serves to Codex (a `codex…` user-agent or `?client_version=`): a file whose text replaces the short brief every model gets as its instructions; one context window for every model (default 450,000 for Claude and 225,000 for the rest, capped by a Chat backend ID's measured window, or a Cowork/Code ID's measured window); and the entries' `tool_mode` (default `direct`), `shell_type` (default `shell_command`) and `apply_patch_tool_type` (default `freeform`). See [docs/claude-code-codex.md](docs/claude-code-codex.md). |
 | `M365_HARNESS_PROMPT` | For Claude Code and Codex user-agents only: `off` (default) sends their prompts as they are; `clean` drops what M365's models read as an injection — Anthropic's billing header, the "You are Claude Code / a Claude agent, built on Anthropic's Claude Agent SDK / a coding agent running in the Codex CLI" lines, and `<system-reminder>` blocks (model ID, token budget, git attribution; the environment and date ones are unwrapped); `lean` also cuts each tool description to ~700 characters. Sonnet 5 in Claude Code went from 0/3 to 3/3 with `lean` ([docs/claude-code-codex.md](docs/claude-code-codex.md), [hypotheses §39](docs/hypotheses.md)). |
 | `M365_INJECT_REPLY_TOOL` | Set to `1` to add a synthetic `reply` tool to the tools that the prompt shows (the `reply_tool` framing variant does the same). A model that uses it writes a prose answer in a ```` ```reply ```` block, and the proxy passes the block's text on as the assistant's text, with the text beside the block and the code blocks inside it. The calls are read in the rest of the reply, so an example inside a block that the model closed is not run. Where a tool block could be a call or a part of a block's text (a block that never closed, a bare ```` ``` ```` line after the call, or a sample between bare ```` ``` ```` lines inside a block), the proxy asks the model once, as for a tool block that it can't read (`M365_NO_FENCE_RETRY`), which costs an upstream turn; with that re-ask off it reads the reply as without the option. A reply with more than 64 ```` ```reply ```` opening lines is read as without the option too. The text of a block before a tool call is the text beside that call (`content`), by the rules for that text without the option: all of it when the block holds no code block, and otherwise what follows its last one, up to 800 characters. Nothing is added to a request without tools, and a request's own tool named `reply`, in any letter case, stays that request's. Adds one tool to the prompt (watch the Disengaged threshold). With the fenced format, `claude-sonnet` wrote 52 of 53 prose answers in the block, `claude-opus-4.8` 23 of 23 and `gpt-5.5-think-deeper` 1 of 12 (Dec 1–2 2026, [hypotheses §69](docs/hypotheses.md)). The 5/5 of [§1.1](docs/hypotheses.md) was measured on June 9 2026 with the JSON format. |
+| `M365_DISENGAGE_RETRIES` | How many times a request that M365 refuses (a `Disengaged` message, or its canned "Sorry, it looks like I can't chat about this…" apology) is re-sent whole in a fresh conversation, the first step of the refusal ladder. Default `1`; `0` skips it. Applies with and without tools; each retry opens a new M365 thread. A refusal by the model's own content filter (`content_filter: 1`, no `Disengaged` message) is never retried: it is a 502 `content_filtered`. Each step shows as a `[m365-proxy] …` line in the reply's reasoning. When nothing gets an answer, the proxy returns a 502 `disengaged` naming the steps it tried. |
+| `M365_REFUSAL_REWORD` | The ladder's second step: after the retries, the reword aux model rewrites the latest user message (and the request's one system prompt) in the user's voice, and the reworded request goes out in a fresh conversation. Later requests in the conversation send the rewrite. A tool result is never reworded. Default on; `0` turns it off. |
+| `M365_AUX_REWORD_MODEL` | The model that rewords a refused request. Default `gpt-6.2` (premium accounts). It runs on one aux thread of its own. |
+| `M365_REFUSAL_FALLBACK_MODEL` | The ladder's last step: a model to send a still-refused request to, in a fresh conversation. Unset by default (no fallback). The reply names the model that answered, and the next request replays the whole history on the requested model. |
 | `M365_NO_CONFAB_RETRY` / `M365_CONFAB_RETRIES` | M365's chat model sometimes produces prose instead of a tool call when it should act — either confabulating an inability ("I can't access the files, please paste them") **or** claiming a completion it never did ("I've replaced the README", with no tool call). By default the proxy detects both and re-prompts forcefully **in the same conversation** (`M365_CONFAB_RETRIES`, default `1`) to force a real action. Set `M365_NO_CONFAB_RETRY=1` to disable. |
 | `M365_NO_FENCE_RETRY` | When a tool turn has a tool block the parser can't read (a fence that never closed, an edit without its markers, a tool block inside another block that never closed, other than a Markdown document), the proxy asks once, in the same conversation, saying what was wrong and that the model may reply without it. That costs an upstream turn, and the forcing retry above is skipped after it. If the answer has no call, the client gets the first reply and none of the answer's chain of thought, as it would have without the re-ask: that answer replies to the proxy's note, which the user never saw ([hypotheses §68](docs/hypotheses.md)). With `M365_INJECT_REPLY_TOOL=1` the proxy asks the same way about a tool block that could be a call or a part of a ```` ```reply ```` block's text ([hypotheses §69](docs/hypotheses.md)). Set `M365_NO_FENCE_RETRY=1` to disable ([hypotheses §51](docs/hypotheses.md)). |
 | `M365_NO_BACKOFF` (alias `M365_NO_AUTO_REAUTH`) | Set to `1` to disable degradation backoff. By default, when empty/throttled responses span several **distinct conversations** in a short window (the thread-rate-throttle signature, [F13](docs/hypotheses.md)), the proxy **paces subsequent turns** (a jittered delay before starting new backend conversations) to let the account self-heal. This replaced the old auto-reauth: a fresh login does **not** clear this throttle (it's `oid`-keyed — [§11 H-R1](docs/hypotheses.md)) and raised our detection profile. A single long pi thread never trips the trigger. |
@@ -1120,6 +1140,10 @@ three on unless turned off), and three that other sections describe:
 | `M365_WORK_IQ` | `0` (or `false`/`off`/`no`) sends StreamHub turns as the web client does with its Work IQ switch off: under `OfficeWebPaidCopilot` (unless `M365_SCENARIO` says otherwise) and without the built-in BizChat entry (`bizchat-as-gpt-scenario`). On by default, the client's default too: M365 then searches your work files (OneDrive, SharePoint) on its own and answers from them, other people's documents included, alongside what the harness reads locally. With it off GPT-6.2 Sol and Sonnet 5 used the harness's shell instead (3 of 3 probes). Premium accounts only (the paid scenario serves a non-premium one nothing), and the paid scenario may spend a metered model's allowance (GPT-6.1 Sol's, as above), which isn't measured ([hypotheses §64 F182](docs/hypotheses.md)). |
 | `M365_TRANSPORT` | `streamhub` sends every model over StreamHub, the new web client's WebSocket (`copilot.cloud.microsoft`), under its `officeweb` scenario and without the tool agent; unset, every model uses Chathub. It doesn't apply to `claude-auto`, which is always sent over StreamHub, under the paid scenario. For accounts whose Chathub refuses GPT-6 (`InputTokenLimitExceeded` on any prompt). Under it the scenario no longer picks between models: `claude-sonnet` is Sonnet 5.5 there. A non-premium account needs `M365_SCENARIO=OfficeWebIncludedCopilot` with it: `officeweb` gives it no answer on any model (the proxy returns a 502 `scenario_not_served` that names this setting), and the included scenario serves it no more models than Chathub does. See [StreamHub](#streamhub-the-new-web-clients-transport). |
 | `M365_NATIVE_MCP_AGENT_ID` and the other `M365_NATIVE_MCP_*` / `M365_NATIVE_MODELS_FILE` native tool-calling vars | Documented in [docs/native-mcp.md](docs/native-mcp.md) (off by default). |
+| `M365_PROFILES` | Off by default. `1` turns on the in-process multi-profile layer: one proxy serves several accounts under `~/.config/opencode-m365/profiles/<name>/`, routing each conversation to a profile (sticky), with `<profile>/<model>` prefixes and move-on-exhaustion. Unset, the proxy is single-account. See [docs/profiles.md](docs/profiles.md). |
+| `M365_PROFILES_FILE` / `M365_CONFIG_DIR` | `M365_PROFILES_FILE` overrides where the registry reads/writes `profiles.json` (default `<config>/profiles.json`). `M365_CONFIG_DIR` relocates the whole config dir (default `~/.config/opencode-m365`): the single-account files (`secrets.json`, `msal-cache.json`, `browser-profile/`), the default `profiles.json`, and the `profiles/<name>/` tree all live under it, with profiles off too. The per-file `M365_CACHE_FILE` / `M365_SECRETS_FILE` / `M365_BROWSER_PROFILE` overrides still win for the default account. See [docs/profiles.md](docs/profiles.md). |
+| `M365_NATIVE_TURN_CALL_LIMIT` | Native tool calling: how many tool calls one M365 turn runs before the proxy continues on a fresh turn in the same thread (default `99`; `0` off). M365 serves at most 100 tool calls per turn, and later calls return nothing to the model. The rolled-over call's result opens the new turn with the "tools stay available" sentence, and a `[m365-proxy]` reasoning line says it happened; the harness sees one continuous reply. |
+| `M365_TOOL_PROFILE_IDLE_MS` | With `M365_PROFILES=1` and native tool calling: how long a profile stays bound to one harness's tool list with no tool traffic and no tool call parked before another harness may use it (default `300000`, 5 min, about as long as M365 caches an agent's tool list). See [One tool list per profile](docs/native-mcp.md#one-tool-list-per-profile). |
 | `M365_BACKENDS` | Comma list of the backends whose models `/v1/models` lists and requests may name: `chat`, `cowork`, `code` (default: all three). Cowork and Code run on Copilot's agent runtime and **charge every turn to your Copilot credits**; `M365_BACKENDS=chat` keeps a proxy off them, and a request naming one that isn't listed then gets a 400. Chat requests are always served. See [Backends](#backends-chat-cowork-and-code). |
 | `M365_DEFAULT_BACKEND` | Where a model ID without a `(backend)` goes when that backend is in `M365_BACKENDS` and serves the model (default `chat`). `cowork` moves `claude-sonnet-5.5` and the other runtime models there; every other ID stays on Chat. |
 | `M365_AETHER_ENDPOINT` | The agent runtime's endpoint for `cowork` and `code`. Unset, the proxy asks the runtime's routing service once per process. |
@@ -1134,6 +1158,18 @@ three on unless turned off), and three that other sections describe:
 | `M365_CACHE_FILE` | Override MSAL token cache location. The cache is replaced by renaming a temporary file in the same directory, so the path must be an ordinary file in a writable directory: a single file bind-mounted into a container (or on another filesystem from its directory) fails with `EBUSY`/`EXDEV` and the proxy reports a cache write error instead of carrying on. Mount the cache's directory instead. The error's `cause` carries the OS error code. |
 | `M365_SECRETS_FILE` | Override credentials file location |
 | `CHROMIUM_PATH` | Path to Chromium binary for automated login |
+| `M365_AUX_RULES_FILE` | Where the auxiliary-request rules are read from (default `~/.config/opencode-m365/aux-rules.json`). The file recognises a harness's auxiliary requests — omp composer predictions and prompt-cache warms, another harness's title or suggestion calls — so they are served on the shared aux pool instead of opening a thread per session on the session's model. Edits apply without a restart (reloaded on mtime change); without the file the feature is dormant. See [Aux requests](#aux-requests). |
+| `M365_AUX_POOL` | On by default. `0` (or `false`/`off`/`no`) sends a rule-matched aux request back to the normal path, still with no tools and still keyed apart from the main conversation (never advancing it). On, matched requests are served on the shared aux pool. |
+| `M365_AUX_MODEL` | The model the aux pool runs on (default `claude-opus-4.8`: included scenario, unmetered, premium accounts only). Any model ID; a non-premium account needs another one. |
+| `M365_AUX_THREADS` | How many shared M365 threads the aux pool uses at most (default `2`, at least `1`). Created lazily; lowering it never closes an open thread. |
+| `M365_AUX_WINDOW` | How many trailing messages of the conversation each aux turn sees (default `6`, at least `1`). |
+| `M365_AUX_MESSAGE_CHARS` | Per-message character cap on each window message except the final one (default `2000`, at least `0`; `0` disables the cap). |
+| `M365_AUX_MAX_CHARS` | Total character cap on the rendered window (default `16000`, at least `1000`). The oldest window messages are dropped first; the final message is always kept whole, even when it alone is over the cap. |
+| `M365_AUX_WAIT_MS` | How long to wait for a free aux thread when all are busy (default `0`, at least `0`). `0` returns an empty reply at once; a positive value waits that many milliseconds for a thread before giving the empty reply. |
+| `M365_AUX_FULL_MAX_CHARS` | Total character cap on a `fullContext` rule's whole-conversation render (default `0`, at least `0`; `0` = no aux-specific cap, leaving the handler's replay chunking to size it). Over the cap, the system messages and the newest messages that fit are kept, the final message always whole. |
+| `M365_AUX_OPENER` | The sentence prefixed to every aux message, telling the model each message is an independent request and to answer only the current one. A built-in default is used when unset. |
+| `M365_METERING_WARMUP` | On by default with profiles on. At startup each enabled profile gets one `Magic` turn on Chathub under the paid scenario, which spends no allowance and returns the account's allowance map; it is saved as that profile's `metering.json` for the dashboard. One profile at a time, each once per process; a profile added or enabled later is read on the next dashboard refresh. `0` turns it off. |
+| `M365_METERING_WARMUP_GAP_MS` | Pause between two profiles' warm-up turns (default `15000`). |
 
 ### Usage / context-window % in responses
 
@@ -1183,6 +1219,100 @@ were charged in Copilot credits.
 Clients that ignore unknown extension fields keep working; curious users can
 read them. See [docs/hypotheses.md §0](docs/hypotheses.md) for the full
 findings dump and [§2](docs/hypotheses.md) for what we tried and didn't find.
+
+## Aux requests
+
+Some harnesses fire requests that reuse the live session — the same opener, the
+same tools, the same session key — but are **not** part of the real
+conversation: omp's composer predictions and prompt-cache warms, another
+harness's title or suggestion calls. Served on the session's own (possibly
+metered) model, each opens a fresh M365 thread carrying the whole history, which
+burns the account's thread budget and, on a metered model, its allowance.
+
+The proxy recognises these from a **user file** of rules and serves a matched
+request on a small shared pool of throwaway threads instead: a short window of
+the conversation, the cheap `M365_AUX_MODEL`, and no tools. Every aux message
+carries an opener telling the model to answer only the current message, so one
+pool of threads serves every session.
+
+To turn it on, copy the example file:
+
+```sh
+cp docs/aux-rules.example.json ~/.config/opencode-m365/aux-rules.json
+```
+
+Edits apply without a restart (the file is reloaded when its mtime changes), and
+without the file the feature is dormant. Each top-level key is a label (a harness
+name) shown in the logs; a rule matches when all of its conditions hold for
+**one** message of the request, and the rules within an entry are OR-ed. A rule's
+conditions are:
+
+- text: `contains`, `notContains`, `startsWith`, `endsWith`, `regex` (with an
+  optional `flags`; `g`/`y` are stripped);
+- `sideTurn`: a string; the request must be a harness side turn by its structure,
+  not its text — a system (or `developer`) message containing the string, or the
+  last two messages both user with the second-last one whole
+  `<system-reminder>…</system-reminder>` block containing it. omp sends every side
+  turn (composer prediction, title, recap, progress check) the second way. A user
+  can paste a marker into their own message but can't add a system message or a
+  second consecutive user message, so a rule with `sideTurn` never catches a typed
+  turn. A rule needs at least one text condition or `sideTurn`;
+- `in`: which message(s) to test — `last-user` (default: the trailing run of user
+  messages, each checked on its own), `system`, or `last` (the final message);
+- `tools`: `true`/`false` — the request must (or must not) carry a non-empty tools
+  array; omitted means it isn't checked.
+
+Each rule may also carry `name` (shown in the logs as `<label>/<name>`), `enabled`
+(default true — a rule can stay in the file but off), `fullContext` (default: the
+entry's own `fullContext`, else false), `route` (default true; `false` means a
+match keeps the request on its main thread and stops matching, so a narrow
+exclusion can sit above a broad catch-all), and `note` (free text, ignored by the
+matcher). A request whose role is `developer` is matched as `system`.
+
+A `fullContext: true` rule sends the **whole** conversation to the aux thread
+(skipping the window and per-message caps, bounded by `M365_AUX_FULL_MAX_CHARS`)
+for a task that needs the full history — a recap or a handoff summary. Tools are
+dropped in both modes, so a rule must never need tools.
+
+The shipped example file covers omp, Hermes, Claude Code, Codex, opencode, Crush
+and Aider. Full-history tasks (compaction, condensing, memory extraction over a
+transcript) are included as `fullContext: true`, `enabled: false` entries — turn
+one on only if you want the aux pool to serve it. Requests that carry tools or
+are indistinguishable from a normal turn by text (omp's read-only `/btw`, pi's and
+Crush's cache warming, safety classifiers) are deliberately not routed. More
+harnesses are easy to add.
+
+The pool's size and windowing are tuned with the `M365_AUX_*` variables above.
+
+## Dashboard
+
+`GET /dashboard` is a read-only page that refreshes every second. It shows:
+
+- **Capacity per metered model:** what's left today and this week across the enabled profiles, against the sum of
+  each profile's full allowance (M365's `…Word` keys). A profile whose week is at 0 is refused even with some of today
+  left, so it is marked out until Monday and its today's figure doesn't count towards what's left. Credit-billed models
+  (their `Word` keys are 0) are left out.
+  Under each bar: what's been used today and this week, the pace (turns an hour today, a day this week), and whether
+  what's left lasts until the reset at that pace or when it runs out.
+- **Profiles:** one collapsed row each, with a status dot, conversation count and today's budget; open a row for its
+  per-model numbers left and used and when a block resets.
+- **Conversations:** the ones with a request in the last 30 minutes, the profile each is pinned to, and when its last
+  request came.
+- **Aux pool:** its model and each thread slot (busy, idle, not opened).
+- **Log:** the last lines of `debug.log` without DEBUG lines, filterable by level and text.
+
+It reads only files the proxy already writes, plus the aux pool's in-memory state, and makes no M365 call except the
+Refresh budgets sweep you start. The page
+holds no data; `/dashboard/state` needs the proxy key like every other route. Open `/dashboard#key=<proxy key>` once:
+the browser keeps the key.
+
+**How exact the budget is.** The numbers are M365's own counters as of the last reading. Chathub turns report them
+on every turn; StreamHub turns almost never do, so a profile used over StreamHub shows its last Chathub reading until
+the next one, a restart's warm-up turn, a **Refresh budgets** click, or an `OutOfCredits` answer (recorded at once).
+Refresh budgets (`POST /dashboard/refresh`, proxy key required) reruns the warm-up sweep over every enabled profile:
+one free Chathub turn each, `M365_METERING_WARMUP_GAP_MS` apart. "Used" is the full allowance minus what's left,
+including spend from outside the proxy; a reading from an earlier UTC day or week counts that window as refilled and
+unspent. The pace is the spend over the time from the window's start (00:00 UTC; Monday) to the reading.
 
 ## Config files
 

@@ -23,6 +23,7 @@ import { paidTurnDirective } from "./native-turn-directive.js";
 import { streamErrorsAsText, streamErrorText } from "./harness.js";
 import { joinInterjections, shouldReleaseOpenTurn, steerResendGraceMs, type SteerState } from "./native-steer.js";
 import type { NativeTool } from "./mcp-bridge.js";
+import { currentToolRoute } from "./tool-bindings.js";
 
 /** The configured native agent id, or undefined when the path is off. */
 export function nativeMcpAgentId(env: Record<string, string | undefined> = process.env): string | undefined {
@@ -68,6 +69,25 @@ export type PumpOutcome =
   | { kind: "done" }
   | { kind: "cancel"; reason: string }
   | { kind: "error"; message: string };
+
+/** A CoT-block counter for the thinking-block steering rule. It counts one block
+ *  per distinct chain-of-thought message id, not per streamed delta: on Chat the
+ *  model restates one thinking message across many deltas (same id), which must
+ *  count once. A delta with no id (a StreamHub tool-step line) is its own block. */
+function newReasoningCounter(): { reasoning: { blocks: number }; onReasoning: (delta: string, messageId?: string) => void } {
+  const reasoning = { blocks: 0 };
+  const seen = new Set<string>();
+  let anon = 0;
+  return {
+    reasoning,
+    onReasoning: (_delta: string, messageId?: string) => {
+      const key = messageId ?? `\u0000anon:${anon++}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      reasoning.blocks++;
+    },
+  };
+}
 
 /**
  * One held M365 turn. Two producers feed a single queue: the model's text
@@ -199,8 +219,8 @@ export function trailingToolResults(messages: Message[]): Message[] {
 /** Build the prompt text for a fresh native turn. The transport decides the
  *  continuation hint (per-transport config overlay); a paid/metered model gets
  *  the turn-budget directive when M365_PAID_TURN_PROMPT is on (off by default). */
-export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string): string {
-  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransport());
+export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string, alwaysHint = false): string {
+  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransport(), alwaysHint);
   const directive = paidTurnDirective(model, tools);
   return directive ? `${base}\n\n${directive}` : base;
 }
@@ -214,7 +234,7 @@ export interface NativeConvState {
     readonly turnCount?: number;
     /** Native turns run since the current conversation opened; 0 = this turn opens it. */
     readonly nativeTurnCount?: number;
-    runNative?(text: string, model: string, signal?: AbortSignal, turn?: { reasoningEffort?: string; onReasoning?: (d: string) => void }): Promise<CopilotStream>;
+    runNative?(text: string, model: string, signal?: AbortSignal, turn?: { reasoningEffort?: string; onReasoning?: (d: string, messageId?: string) => void }): Promise<CopilotStream>;
   };
   nativeTurn?: NativeTurn | null;
   sentMessageCount: number;
@@ -254,6 +274,22 @@ export interface NativeMcpOptions {
   streamErrors?: "chunk" | "text";
   userAgent?: string | null;
 }
+
+/**
+ * How many tool calls a native turn runs before the proxy rolls it over to a
+ * fresh turn on the same M365 thread. M365 serves at most 100 tool calls in one
+ * turn: later calls come back empty to the model without reaching /mcp (Dec 23:
+ * six turns stopped at 99–100 calls, the next turn on each thread called tools
+ * again). M365_NATIVE_TURN_CALL_LIMIT, default 99; 0 turns the rollover off.
+ */
+export function nativeTurnCallLimit(env: Record<string, string | undefined> = process.env): number {
+  const n = Number(env.M365_NATIVE_TURN_CALL_LIMIT ?? 99);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 99;
+}
+
+/** What a rolled-over turn's last call returns inside the old turn; the real
+ *  result goes in the next turn's message. Soft wording (disengage guard). */
+export const ROLLOVER_PLACEHOLDER = "The result of this call is in the next message.";
 
 /** The empty-upstream-reply error, matching the prompt path's shape. */
 const EMPTY_RESPONSE_MESSAGE =
@@ -365,6 +401,7 @@ export async function handleNativeMcpCompletion(
 ): Promise<Response> {
   const { bridge, model, responseModel, signal } = opts;
   const cid = conv.session.conversationId;
+  const toolRoute = currentToolRoute();
 
   // A resend arrived within the grace window after a client abort: keep the held
   // turn alive (clear the pending cancel). The branches below then either resolve
@@ -395,6 +432,12 @@ export async function handleNativeMcpCompletion(
     ? trailingUserRun(body.messages)
     : [];
 
+  // The held turn is near M365's per-turn tool-call cap: hand this result to a
+  // fresh turn on the same thread instead of the held one (nativeTurnCallLimit).
+  const callLimit = nativeTurnCallLimit();
+  const rollover = !!(held && toolMatch && held.pendingCall && callLimit > 0 && held.toolCallsCompleted + 1 >= callLimit);
+  let rolloverNotice: string | undefined;
+
   let turn: NativeTurn;
   if (held && !toolMatch && resendInterjections.length > 0 && held.pendingCall) {
     conv.heldInterjections = [...(conv.heldInterjections ?? []), ...resendInterjections];
@@ -408,7 +451,7 @@ export async function handleNativeMcpCompletion(
     held.resolvePending(content);
     conv.sentMessageCount = body.messages.length;
     turn = held;
-  } else if (held && toolMatch) {
+  } else if (held && toolMatch && !rollover) {
     // Queue any trailing `user` interjection(s) after the tool result; they are
     // held and released only at a boundary (never sent as a bare turn).
     const interjections = trailingUserInterjections(body.messages, toolMatch.index);
@@ -433,33 +476,52 @@ export async function handleNativeMcpCompletion(
     conv.sentMessageCount = body.messages.length;
     turn = held;
   } else {
+    // Rollover: the parked call gets a placeholder (not an error, which the model
+    // could read as a failure and run again), and its real result plus any
+    // trailing interjections open the fresh turn below.
+    let rolled: Message[] | null = null;
+    if (rollover && held && toolMatch && held.pendingCall) {
+      const call = held.pendingCall;
+      held.resolvePending([{ type: "text", text: ROLLOVER_PLACEHOLDER }]);
+      rolled = [{ ...toolMatch.message, name: `workspace_${call.name}` }, ...trailingUserInterjections(body.messages, toolMatch.index)];
+      rolloverNotice = `Started a fresh M365 turn after ${held.toolCallsCompleted} tool calls in one turn (M365 stops tool calls at 100 per turn).`;
+    }
     // Fresh turn. Stop any turn still held for this conversation first, so its
     // next /mcp call can't reach the new turn's listener (F2).
-    if (held && !held.isFinished) held.cancel("a new turn started before this one finished");
+    if (held && !held.isFinished) held.cancel(rolled ? "rolled over to a fresh turn" : "a new turn started before this one finished");
     if (!conv.session.runNative) {
       return jsonError(500, "the session cannot run the native MCP path");
     }
+    // A cancelled held turn may have left queued interjections (steer state). Carry
+    // them into this fresh turn's messages so the steering isn't lost, then clear
+    // the held state (endNativeTurn) so it can't replay after a later, unrelated
+    // answer.
+    const carried = conv.heldInterjections ?? [];
+    endNativeTurn(conv);
     const tools = toNativeTools(body.tools);
-    bridge.registerTools(cid, tools);
+    bridge.registerTools(cid, tools, toolRoute);
     bridge.startTurn(cid);
     // The conversation's first native turn: no messages sent yet AND the session
     // has run no native turn in this conversation (nativeTurnCount, which
     // newConversation resets — so it survives a reconnect that leaves
     // sentMessageCount stale).
-    const firstTurn = conv.sentMessageCount === 0 && (conv.session.nativeTurnCount ?? 0) === 0;
+    const firstTurn = !rolled && conv.sentMessageCount === 0 && (conv.session.nativeTurnCount ?? 0) === 0;
     // A fresh turn in an existing conversation sends only the new messages; a new
-    // or restarted conversation replays the whole history (F4).
-    const toSend = firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount);
-    const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model);
+    // or restarted conversation replays the whole history (F4). Carried
+    // interjections are prepended so the model reads them this turn. A rolled-over
+    // turn sends the held call's result, with the continuation sentence always.
+    const toSend = [...carried, ...(rolled ?? (firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount)))];
+    const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
-    // Count CoT blocks for the thinking-block release rule (steering rule b).
-    const reasoning = { blocks: 0 };
+    // Count CoT blocks for the thinking-block release rule (steering rule b): once
+    // per new thinking message id, not per streamed delta.
+    const { reasoning, onReasoning } = newReasoningCounter();
     let stream: CopilotStream;
     try {
       stream = await conv.session.runNative(prompt, model, upstreamSignal, {
         reasoningEffort: body.reasoning_effort,
-        onReasoning: () => { reasoning.blocks++; },
+        onReasoning,
       });
     } catch (err) {
       return jsonError(502, err instanceof Error ? err.message : String(err));
@@ -469,32 +531,29 @@ export async function handleNativeMcpCompletion(
     conv.sentMessageCount = body.messages.length;
   }
 
-  if (signal) {
-    const onAbort = () => {
-      const graceMs = steerResendGraceMs();
-      // A held turn parked on a call: omp may abort the SSE and resend with the
-      // queued interjection. Defer the cancel for a grace window so the parked
-      // call survives the gap (step 2). A resend clears it (findHeldToolResult /
-      // the resend branch below). On expiry, cancel + forget (step 4).
-      const parked = conv.nativeTurn === turn && !turn.isFinished && !!turn.pendingCall;
-      if (parked && graceMs > 0) {
-        const timer = setTimeout(() => {
-          conv.awaitingResend = null;
-          turn.cancel("the client disconnected (no resend within the grace window)");
-          if (conv.nativeTurn === turn) endNativeTurn(conv);
-          bridge.forget(cid);
-        }, graceMs);
-        (timer as { unref?: () => void }).unref?.();
-        conv.awaitingResend = { clear: () => clearTimeout(timer) };
-        return;
-      }
-      // No parked call (nothing to resume) or grace disabled: cancel now (step 4).
-      turn.cancel("the client disconnected");
-      if (conv.nativeTurn === turn) endNativeTurn(conv);
-      bridge.forget(cid);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  }
+  // The client-abort handler for a turn `t`: a parked call gets a grace window for
+  // omp's abort+resend (step 2); otherwise cancel and forget (step 4). Built per
+  // turn so a sub-turn (rule c) gets the same grace handling, not a bare cancel.
+  const makeOnAbort = (t: NativeTurn) => () => {
+    const graceMs = steerResendGraceMs();
+    const parked = conv.nativeTurn === t && !t.isFinished && !!t.pendingCall;
+    if (parked && graceMs > 0) {
+      const timer = setTimeout(() => {
+        conv.awaitingResend = null;
+        t.cancel("the client disconnected (no resend within the grace window)");
+        if (conv.nativeTurn === t) endNativeTurn(conv);
+        bridge.forget(cid);
+      }, graceMs);
+      (timer as { unref?: () => void }).unref?.();
+      conv.awaitingResend = { clear: () => clearTimeout(timer) };
+      return;
+    }
+    // No parked call (nothing to resume) or grace disabled: cancel now (step 4).
+    t.cancel("the client disconnected");
+    if (conv.nativeTurn === t) endNativeTurn(conv);
+    bridge.forget(cid);
+  };
+  if (signal) signal.addEventListener("abort", makeOnAbort(turn), { once: true });
 
   // The request is in flight for the whole streamed response, not just until the
   // Response object returns — hold activeRequests up across the pump (F1).
@@ -523,23 +582,27 @@ export async function handleNativeMcpCompletion(
     const prompt = nativeTurnPrompt(subMessages, tools, false, model);
     const subAbort = new AbortController();
     const subSignal = signal ? AbortSignal.any([signal, subAbort.signal]) : subAbort.signal;
-    const reasoning = { blocks: 0 };
+    const { reasoning, onReasoning } = newReasoningCounter();
     let stream: CopilotStream;
     try {
-      stream = await conv.session.runNative(prompt, model, subSignal, { reasoningEffort: body.reasoning_effort, onReasoning: () => { reasoning.blocks++; } });
+      stream = await conv.session.runNative(prompt, model, subSignal, { reasoningEffort: body.reasoning_effort, onReasoning });
     } catch {
       return null;
     }
     const sub = new NativeTurn(stream, bridge, cid, subAbort, reasoning);
     conv.nativeTurn = sub;
-    if (signal) signal.addEventListener("abort", () => sub.cancel("the client disconnected"), { once: true });
+    if (signal) signal.addEventListener("abort", makeOnAbort(sub), { once: true });
     return sub;
   };
 
   const errorsAsText = opts.streamErrors ? opts.streamErrors === "text" : streamErrorsAsText(opts.userAgent);
+  // No profile was free for this tool list (profile-registry resolveNative): say
+  // so as a `[m365-proxy]` reasoning line, which no endpoint sends back to the model.
+  const notices = [toolRoute?.notice, rolloverNotice].filter((n): n is string => !!n);
+  const status = notices.length ? notices.map((n) => `[m365-proxy] ${n}`).join("\n") : undefined;
   return body.stream === false
-    ? nativeJsonResponse(turn, conv, responseModel, done, openSubTurn)
-    : nativeSseResponse(turn, conv, responseModel, errorsAsText, done, openSubTurn);
+    ? nativeJsonResponse(turn, conv, responseModel, done, openSubTurn, status)
+    : nativeSseResponse(turn, conv, responseModel, errorsAsText, done, openSubTurn, status);
 }
 
 /** Opens a sub-turn for a released interjection (steering rule c). The argument
@@ -565,7 +628,7 @@ function endNativeTurn(conv: NativeConvState): void {
   conv.steer = null;
 }
 
-function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: string, errorsAsText: boolean, done: () => void, openSubTurn: SubTurnOpener): Response {
+function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: string, errorsAsText: boolean, done: () => void, openSubTurn: SubTurnOpener, status?: string): Response {
   const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
   const created = Math.floor(Date.now() / 1000);
   const base = { id, object: "chat.completion.chunk", created, model };
@@ -573,7 +636,12 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
     async start(controller) {
       const send = (obj: unknown) => controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`));
       send({ ...base, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] });
+      if (status) send({ ...base, choices: [{ index: 0, delta: { reasoning_content: status }, finish_reason: null }] });
       let current: NativeTurn = turn;
+      // Whether any sub-turn on this SSE has streamed content. Once something has
+      // been sent, a later empty sub-turn is a normal end (finish_reason stop),
+      // not an empty-upstream-reply error.
+      let streamedAny = false;
       try {
         // One or more turns stream onto this single SSE: the held turn, then, when
         // it ends with a queued interjection, a sub-turn for the interjection.
@@ -581,6 +649,7 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
           let text = "";
           const outcome = await current.pump((delta) => {
             text += delta;
+            streamedAny = true;
             send({ ...base, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] });
           });
           if (outcome.kind === "tool_calls") {
@@ -591,9 +660,11 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
             noteReply(conv, { callId: outcome.call.callId });
             break;
           }
-          if (outcome.kind === "done" && text.length === 0 && (conv.heldInterjections?.length ?? 0) === 0) {
+          if (outcome.kind === "done" && text.length === 0 && !streamedAny && (conv.heldInterjections?.length ?? 0) === 0) {
             // A turn that produced no text and no tool call is an empty upstream
-            // reply, like the prompt path's: surface it per streamErrors mode.
+            // reply, like the prompt path's: surface it per streamErrors mode. Only
+            // when nothing streamed on this SSE at all — an empty sub-turn after a
+            // streamed answer just ends normally below.
             if (errorsAsText) {
               const reason = streamErrorText({ message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE });
               send({ ...base, choices: [{ index: 0, delta: { content: reason }, finish_reason: null }] });
@@ -635,7 +706,7 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
   return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
 }
 
-async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model: string, done: () => void, openSubTurn: SubTurnOpener): Promise<Response> {
+async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model: string, done: () => void, openSubTurn: SubTurnOpener, status?: string): Promise<Response> {
   try {
     const id = `chatcmpl-${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const created = Math.floor(Date.now() / 1000);
@@ -649,7 +720,7 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
         noteReply(conv, { callId: outcome.call.callId });
         return jsonResponse(200, {
           ...base,
-          choices: [{ index: 0, message: { role: "assistant", content: (all + text) || null, tool_calls: [openAiToolCall(outcome.call)] }, finish_reason: "tool_calls" }],
+          choices: [{ index: 0, message: { role: "assistant", content: (all + text) || null, ...(status ? { reasoning_content: status } : {}), tool_calls: [openAiToolCall(outcome.call)] }, finish_reason: "tool_calls" }],
         });
       }
       if (outcome.kind === "done" && (conv.heldInterjections?.length ?? 0) > 0) {
@@ -668,7 +739,7 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
       const suffix = outcome.kind === "cancel" ? `\n\n(${outcome.reason})` : outcome.kind === "error" ? `\n\n(${outcome.message})` : "";
       return jsonResponse(200, {
         ...base,
-        choices: [{ index: 0, message: { role: "assistant", content: all + text + suffix }, finish_reason: "stop" }],
+        choices: [{ index: 0, message: { role: "assistant", content: all + text + suffix, ...(status ? { reasoning_content: status } : {}) }, finish_reason: "stop" }],
       });
     }
   } finally {

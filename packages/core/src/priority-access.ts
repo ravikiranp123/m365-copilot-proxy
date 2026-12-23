@@ -23,6 +23,9 @@
 // Resets happen at midnight UTC: the daily budget at the next UTC midnight, the
 // weekly one at the next UTC Monday ("wait until Monday").
 
+import { currentAccount } from "./account-scope.js";
+import { activeWalls, dropWall, ledgerEnabled, readLedger, recordUsage, saveWall } from "./budget-ledger.js";
+
 /** Which budget ran out. */
 export type PriorityAccessWindow = "day" | "week";
 
@@ -159,13 +162,29 @@ export type MeteredBudget = "opus" | "sonnet-5.5" | "gpt-6.1-sol" | "gpt-6.2-sol
  * nothing where they were served: these three are here for `usage` and
  * `scripts/metering.mjs`.
  */
-export const METERED_BUDGETS: Readonly<Record<MeteredBudget, { label: string; usageKey: string; daily: string; weekly: string }>> = {
-  opus: { label: "Opus", usageKey: "opus", daily: "ClaudeOpusQueryDaily", weekly: "ClaudeOpusQuery75" },
-  "sonnet-5.5": { label: "Sonnet 5.5", usageKey: "sonnet55", daily: "ClaudeSonnet55QueryDaily", weekly: "ClaudeSonnet55QueryWeekly" },
-  "gpt-6.1-sol": { label: "GPT-6.1 Sol", usageKey: "gpt61sol", daily: "GPT61SolQueryDaily", weekly: "GPT61SolQueryWeekly" },
-  "gpt-6.2-sol":{ label: "GPT-6.2 Sol", usageKey: "gpt62sol", daily: "GPT62SolQueryDaily", weekly: "GPT62SolQueryWeekly" },
-  "gpt-6.3-astra": { label: "GPT-6.3 Astra", usageKey: "gpt63astra", daily: "GPT63AstraQueryDaily", weekly: "GPT63AstraQueryWeekly" },
+// `dailyCap` / `weeklyCap` are the `…Word` keys: each budget's full allowance.
+// They held 40/75 (Opus, Sols) and 80/150 (Sonnet 5.5) on three accounts on
+// 2026-12-22 while the remaining keys differed (Opus weekly 0 and 46 left, GPT-6.2
+// Sol 38/73), and 0 where the account is billed in credits (GPT-6.3 Astra).
+export const METERED_BUDGETS: Readonly<Record<MeteredBudget, { label: string; usageKey: string; daily: string; weekly: string; dailyCap: string; weeklyCap: string }>> = {
+  opus: { label: "Opus", usageKey: "opus", daily: "ClaudeOpusQueryDaily", weekly: "ClaudeOpusQuery75", dailyCap: "ClaudeOpusQueryDailyWord", weeklyCap: "ClaudeOpusQueryWeeklyWord" },
+  "sonnet-5.5": { label: "Sonnet 5.5", usageKey: "sonnet55", daily: "ClaudeSonnet55QueryDaily", weekly: "ClaudeSonnet55QueryWeekly", dailyCap: "ClaudeSonnet55DailyWord", weeklyCap: "ClaudeSonnet55WeeklyWord" },
+  "gpt-6.1-sol": { label: "GPT-6.1 Sol", usageKey: "gpt61sol", daily: "GPT61SolQueryDaily", weekly: "GPT61SolQueryWeekly", dailyCap: "GPT61SolQueryDailyWord", weeklyCap: "GPT61SolQueryWeeklyWord" },
+  "gpt-6.2-sol":{ label: "GPT-6.2 Sol", usageKey: "gpt62sol", daily: "GPT62SolQueryDaily", weekly: "GPT62SolQueryWeekly", dailyCap: "GPT62SolQueryDailyWord", weeklyCap: "GPT62SolQueryWeeklyWord" },
+  "gpt-6.3-astra": { label: "GPT-6.3 Astra", usageKey: "gpt63astra", daily: "GPT63AstraQueryDaily", weekly: "GPT63AstraQueryWeekly", dailyCap: "GPT63AstraQueryDailyWord", weeklyCap: "GPT63AstraQueryWeeklyWord" },
 };
+
+/** One budget's full daily/weekly allowance (the `…Word` keys), when reported. */
+export function meteredCapacity(
+  metering: Record<string, number> | null | undefined,
+  budget: MeteredBudget,
+): { daily?: number; weekly?: number } | null {
+  if (!metering) return null;
+  const daily = metering[METERED_BUDGETS[budget].dailyCap];
+  const weekly = metering[METERED_BUDGETS[budget].weeklyCap];
+  if (daily === undefined && weekly === undefined) return null;
+  return { ...(daily !== undefined ? { daily } : {}), ...(weekly !== undefined ? { weekly } : {}) };
+}
 
 /** `throttling.metering` as `{budget: remainingAllowance}`; null when absent or empty. */
 export function parseMetering(raw: unknown): Record<string, number> | null {
@@ -257,20 +276,96 @@ function dailyTurnLimitOf(
 // `OutOfCredits` anyway is remembered under its model ID.
 const exhaustions = new Map<string, PriorityAccessExhaustion>();
 
-/** Record that the budget under `key` (a MeteredBudget, or a model ID) ran out. */
+// Walls are per account: one profile's exhausted Opus budget says nothing about
+// another's. The key is scoped by the current profile name (the default account
+// outside any profile), so move-on-exhaustion can check a sibling profile's
+// budget by running the lookup inside its scope.
+const scopedKey = (key: string) => `${currentAccount().name}\u0000${key}`;
+
+// Walls persisted in each profile's budget ledger (budget-ledger.ts) are loaded
+// once per account, so a restart doesn't forget a refusal and re-hit the wall.
+const hydrated = new Set<string>();
+function hydrate(now: Date): void {
+  const scope = currentAccount();
+  if (hydrated.has(scope.name)) return;
+  hydrated.add(scope.name);
+  for (const [key, w] of Object.entries(activeWalls(readLedger(scope), now))) {
+    const scoped = `${scope.name}\u0000${key}`;
+    if (!exhaustions.has(scoped)) {
+      exhaustions.set(scoped, {
+        window: w.window,
+        ...(w.scope ? { scope: w.scope } : {}),
+        ...(w.model ? { model: w.model } : {}),
+        resetsAt: new Date(w.resetsAt),
+        message: w.message,
+      });
+    }
+  }
+}
+
+/** Record that the budget under `key` (a MeteredBudget, or a model ID) ran out.
+ *  Also persisted to the profile's budget ledger (profiles only). */
 export function notePriorityAccessExhausted(key: string, e: PriorityAccessExhaustion, now: Date = new Date()): void {
-  const known = exhaustions.get(key);
-  if (!known || e.resetsAt > known.resetsAt || known.resetsAt <= now) exhaustions.set(key, e);
+  hydrate(now);
+  const scoped = scopedKey(key);
+  const known = exhaustions.get(scoped);
+  if (!known || e.resetsAt > known.resetsAt || known.resetsAt <= now) {
+    exhaustions.set(scoped, e);
+    saveWall(currentAccount(), key, e, now);
+  }
 }
 
 /** The recorded exhaustion under `key`, while it lasts; null once its reset has passed. */
 export function activePriorityAccessExhaustion(key: string, now: Date = new Date()): PriorityAccessExhaustion | null {
-  const known = exhaustions.get(key);
-  if (known && known.resetsAt <= now) exhaustions.delete(key);
-  return exhaustions.get(key) ?? null;
+  hydrate(now);
+  const scoped = scopedKey(key);
+  const known = exhaustions.get(scoped);
+  if (known && known.resetsAt <= now) exhaustions.delete(scoped);
+  return exhaustions.get(scoped) ?? null;
+}
+
+/** The message suffix of a wall recorded from a metering reading (not a refusal). */
+const METERING_WALL = "(metering)";
+
+/**
+ * A metering reading that shows a budget's daily or weekly allowance at 0 is a
+ * wall before M365 refuses a turn: record it (weekly 0 wins, it lasts longer),
+ * so routing moves off this profile before spending a request on the refusal.
+ * Weekly 0 refuses even with some of today's left: on an account at 30 today /
+ * 0 this week, `Claude_Opus` and `Claude_Auto` were both refused (hypotheses §80
+ * F235). A reading with both above 0 lifts a wall an earlier reading recorded;
+ * a refusal's wall stays. Also counts spend in the profile's budget ledger.
+ * Profiles-only side effects live in budget-ledger.ts.
+ */
+export function noteMeteringReading(metering: Record<string, number> | null | undefined, now: Date = new Date()): void {
+  if (!metering || !ledgerEnabled()) return;
+  const readings: Record<string, { daily?: number; weekly?: number }> = {};
+  for (const [budget, { label }] of Object.entries(METERED_BUDGETS)) {
+    const left = meteredAllowance(metering, budget as MeteredBudget);
+    if (!left) continue;
+    readings[budget] = left;
+    if (left.weekly === 0) {
+      notePriorityAccessExhausted(budget, { window: "week", model: label, resetsAt: nextUtcMonday(now), message: `${label} weekly priority access at 0 ${METERING_WALL}` }, now);
+    } else if (left.daily === 0) {
+      notePriorityAccessExhausted(budget, { window: "day", model: label, resetsAt: nextUtcMidnight(now), message: `${label} daily priority access at 0 ${METERING_WALL}` }, now);
+    } else {
+      liftMeteringWall(budget, now);
+    }
+  }
+  recordUsage(currentAccount(), readings, now);
+}
+
+/** Drop the wall under `key` when a metering reading recorded it. */
+function liftMeteringWall(key: string, now: Date): void {
+  hydrate(now);
+  const scoped = scopedKey(key);
+  if (!exhaustions.get(scoped)?.message.endsWith(METERING_WALL)) return;
+  exhaustions.delete(scoped);
+  dropWall(currentAccount(), key, now);
 }
 
 /** Forget it. For tests. */
 export function resetPriorityAccessState(): void {
   exhaustions.clear();
+  hydrated.clear();
 }

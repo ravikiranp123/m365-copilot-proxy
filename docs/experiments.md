@@ -236,7 +236,11 @@ All run with `scripts/_probe-chat.mjs` overrides; no license needed.
   `claude-auto` request, M365 now charges those turns to Opus's budget: take `claude-auto` out of
   `STREAMHUB_MODELS` and say so in the docs.
 - **Cost:** 7 turns, one of them from Opus's 40-a-day budget (three if `Claude_Auto` turns are charged too).
-- **Last run:** 2026-11-28 (hypotheses §65): the control 1 lower, both `claude-auto` requests 0.
+- **Without the proxy:** `scripts/claude-auto-metering.mjs --reps 3 --control`, with `M365_CONFIG_DIR` set to
+  the account's directory, runs the same sequence directly (a `Magic` read between turns, `Claude_Auto`
+  self-ID turns, then a `Claude_Opus` control) and prints each read against the one before.
+- **Last run:** 2026-12-22 (hypotheses §80 F232): 3 `Claude_Auto` turns 0 lower, the control 1 lower on both
+  keys. Before that 2026-11-28 (§65): the control 1 lower, both `claude-auto` requests 0.
 
 ### E-SOL56 — do the picker's "GPT-5.6 Sol" labels need a tone of their own? (H-SOL56)
 - **Answered 2026-11-23 (hypotheses §63 F179): no.** The web client's selector data gives the two items the

@@ -6,12 +6,14 @@ import {
   type CopilotStream,
   type Backend,
   resolveModelRoute,
+  scopeSessionKey,
   createLogger,
   trunc,
   envFlag,
   optionalEnvFlag,
   getToneForModel,
   getTurnRouting,
+  getTransportForModel,
   INCLUDED_SCENARIO,
   requestUsesAgent,
   isPremiumOnlyModel,
@@ -31,7 +33,7 @@ import {
   meteredAllowance,
   METERED_BUDGETS,
   type MeteredBudget,
-  meteredBudgetOf,
+  gatingBudgetOf,
   priorityAccessFallbackModel,
   PRIORITY_ACCESS_FALLBACK_ENV,
   couldBePriorityAccessPrefix,
@@ -81,6 +83,11 @@ import { maxTurnParts, planFullPrompt, planText, turnChunkBytes } from "./replay
 import { estimateTokens, reportsUsage } from "./usage.js";
 import { McpToolBridge } from "./mcp-bridge.js";
 import { tryNativeTurn, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
+import { PRIORITY_ACCESS_EXHAUSTED_HEADER, anyProfileHasNativeAgent, profileRegistryFromEnv, withProfile } from "./profile-registry.js";
+import { conversationTtlMs } from "./conversation-ttl.js";
+import { matchAuxRequest } from "./aux-rules.js";
+import { auxBody, auxConfig, auxPool, rewordAuxConfig, rewordPool, type AuxSlot } from "./aux-pool.js";
+import { applyRewrites, describeRefusal, parseRewordReply, refusalKind, rewordFits, rewordPrompt, type Rewrite } from "./refusal.js";
 import {
   cleanHarnessMessages,
   harnessPromptMode,
@@ -221,7 +228,7 @@ function recoveryPrompt(body: ChatBody, reason: "confab" | "remote" | "halluc", 
 
 // --- Per-conversation state ---
 
-interface ConversationState {
+export interface ConversationState {
   session: TurnSession;
   sentMessageCount: number;
   lastAccessedAt: number;
@@ -251,9 +258,31 @@ interface ConversationState {
   runtime: boolean;
   /** Requests running in it now: the pool doesn't drop it for idleness meanwhile. */
   activeRequests: number;
+  /** Messages the refusal ladder reworded, by their original text: every later
+   *  request sends the rewrite, so a replay of the history isn't refused again. */
+  rewrites: Map<string, Rewrite>;
   /** The native MCP turn held open across HTTP requests, when one is in flight
    *  (M365_NATIVE_MCP_AGENT_ID). Null on the prompt-emulated path. */
   nativeTurn?: NativeTurn | null;
+}
+
+/** A fresh conversation state around `session`, with every field at its opening
+ *  value — the one shape SessionPool.resolve and the aux pool both start from. */
+export function freshConversationState(session: TurnSession, runtime: boolean): ConversationState {
+  return {
+    session,
+    sentMessageCount: 0,
+    pendingNote: null,
+    chain: null,
+    lastReply: null,
+    lastAccessedAt: Date.now(),
+    openingChars: 0,
+    openingAnswered: false,
+    replayNext: false,
+    runtime,
+    activeRequests: 0,
+    rewrites: new Map(),
+  };
 }
 
 /** What a client echoes back of a reply in its next request: the tool-call ids
@@ -306,17 +335,7 @@ export function executedOnlyFirstNote(fabricated: boolean, droppedCalls: number,
 
 // --- Session pool: maps conversation fingerprint → M365 session ---
 
-/** How long an idle conversation stays in the pool, in hours
- *  (M365_CONVERSATION_TTL_HOURS). M365 keeps a conversation much longer: one
- *  idle for 21 h still recalled its earlier turns (docs/hypotheses.md §46 F126).
- *  An evicted conversation's next request replays the whole history into a
- *  fresh M365 conversation, and a long history can be too big for M365 to keep
- *  (F125). It was 30 minutes. */
-const DEFAULT_CONVERSATION_TTL_HOURS = 24;
-export function conversationTtlMs(): number {
-  const hours = Number(process.env.M365_CONVERSATION_TTL_HOURS);
-  return (Number.isFinite(hours) && hours > 0 ? hours : DEFAULT_CONVERSATION_TTL_HOURS) * 3_600_000;
-}
+export { conversationTtlMs };
 /** How long an idle Cowork or Code conversation stays, in minutes
  *  (M365_RUNTIME_CONVERSATION_TTL_MINUTES). Chat's are temporary chats, out of
  *  the user's sight; the runtime has no such mode, and lists each conversation
@@ -362,7 +381,23 @@ export class SessionPool {
   constructor(sessionOptions: ModelSessionOptions = {}) {
     const agentId = sessionOptions.nativeMcpAgentId ?? nativeMcpAgentId();
     this.sessionOptions = agentId ? { ...sessionOptions, nativeMcpAgentId: agentId } : sessionOptions;
-    this.mcpBridge = agentId ? new McpToolBridge() : null;
+    // The bridge is shared by every native-MCP conversation. Build it whenever a
+    // native agent id exists anywhere — the global env id (above) OR any enabled
+    // profile's own id (profiles.json) — so a profile-only native setup still
+    // routes Microsoft's `/<key>/mcp` callbacks to the parked call. The serving
+    // profile's scope supplies its id per turn (ModelSession.nativeMcp /
+    // NativeRunner.run read currentAccount()); the session the pool builds here
+    // carries only the env id, which is why profiles-off behaviour is unchanged.
+    this.mcpBridge = agentId || anyProfileHasNativeAgent() ? new McpToolBridge() : null;
+  }
+
+  /** Whether any of `callIds` names a native tool call still parked (a held M365
+   *  turn awaiting its result). The profile budget move uses this to refuse to
+   *  move a conversation whose native call is parked. */
+  isNativeCallParked(callIds: string[]): boolean {
+    const bridge = this.mcpBridge;
+    if (!bridge) return false;
+    return callIds.some((id) => bridge.isCallParked(id));
   }
 
   /** The longest turn M365 has been seen not to keep for `model` (§46 F125).
@@ -437,19 +472,10 @@ export class SessionPool {
     else log.info(`New conversation ${fingerprint}, ${this.size} active`);
     log.debug(`Conversation ${fingerprint} session key source: ${sessionKeySource}`);
     const runtime = backend !== "chat";
-    const state: ConversationState = {
-      session: runtime ? new AetherSession({ mode: backend }) : new ModelSession(this.sessionOptions),
-      sentMessageCount: 0,
-      pendingNote: null,
-      chain: null,
-      lastReply: null,
-      lastAccessedAt: Date.now(),
-      openingChars: 0,
-      openingAnswered: false,
-      replayNext: false,
+    const state = freshConversationState(
+      runtime ? new AetherSession({ mode: backend }) : new ModelSession(this.sessionOptions),
       runtime,
-      activeRequests: 0,
-    };
+    );
     current.push(state);
     this.conversations.set(fingerprint, current);
     this.scheduleRuntimeSweep();
@@ -495,6 +521,10 @@ export class SessionPool {
         if (s.activeRequests > 0 || now - s.lastAccessedAt <= (s.runtime ? runtimeTtl : ttl)) {
           live.push(s);
         } else {
+          // Cancel a held native turn first: its parked call keeps the bridge's
+          // cid pinned, so forget() would no-op and leak it (old finding 5).
+          s.nativeTurn?.cancel("the conversation was evicted (idle)");
+          s.nativeTurn = null;
           this.mcpBridge?.forget(s.session.conversationId);
           s.session.close?.();
         }
@@ -537,6 +567,10 @@ export class SessionPool {
       const next = bucket.filter((s) => s !== state);
       if (next.length) this.conversations.set(key, next);
       else this.conversations.delete(key);
+      // Cancel a held native turn first: its parked call keeps the bridge's cid
+      // pinned, so forget() would no-op and leak it (old finding 5).
+      state.nativeTurn?.cancel("the conversation was evicted (pool full)");
+      state.nativeTurn = null;
       this.mcpBridge?.forget(state.session.conversationId);
       state.session.close?.();
     }
@@ -604,12 +638,95 @@ function progressOnlyTurn(stream: TurnStream): boolean {
     !stream.reasoning && stream.contentOrigin === "EarlyProgress";
 }
 
-/** Could the head of a live stream still be that canned text? Like
+/** M365's canned texts that stand in for an answer: a failed turn's, and the
+ *  prompt filter's. On StreamHub the filter's arrives as ordinary text, and the
+ *  `Disengaged` message that marks it comes after it; on Chathub it comes as
+ *  `contentOrigin: Apology` (docs/hypotheses.md §81). */
+const CANNED_REFUSAL_HEADS = [
+  "sorry, i wasn't able to respond to that",
+  "sorry, it looks like i can't chat about this",
+  "sorry, it looks like i can't respond to this",
+  "hmm...it looks like i can't chat about this",
+  "hmm...it looks like i can't respond to this",
+];
+/** Could the head of a live stream still be one of those texts? Like
  *  couldBePriorityAccessPrefix: hold it back until it can't. */
-const FAILED_TURN_TEXT = "sorry, i wasn't able to respond to that";
-function couldBeFailedTurnText(text: string): boolean {
-  const t = text.replace(/[\u2018\u2019]/g, "'").trimStart().toLowerCase().slice(0, FAILED_TURN_TEXT.length);
-  return !t || FAILED_TURN_TEXT.startsWith(t) || t.startsWith(FAILED_TURN_TEXT);
+function couldBeCannedRefusal(text: string): boolean {
+  const t = text.replace(/[\u2018\u2019]/g, "'").trimStart().toLowerCase();
+  if (!t) return true;
+  return CANNED_REFUSAL_HEADS.some((head) => head.startsWith(t.slice(0, head.length)));
+}
+
+/** How many times a request refused by the prompt filter is re-sent whole in a
+ *  fresh conversation: M365_DISENGAGE_RETRIES, 1 by default, 0 for none. */
+function disengageRetryLimit(): number {
+  const n = Number(process.env.M365_DISENGAGE_RETRIES ?? 1);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 1;
+}
+
+/** The 502 for a request the model's own content filter refused (refusalKind
+ *  `model`): it refuses the topic, however the request is worded, so nothing is retried. */
+function contentFilteredResponse(model: string): Response {
+  return jsonResponse(502, {
+    error: {
+      message: `${model} declined this request (the model's content filter: scores content_filter=1, no M365 Disengaged message). It refuses the topic, not the wording, so the proxy didn't retry it. Another model may answer it.`,
+      type: "content_filtered",
+    },
+  });
+}
+
+/** The 502 for a request the prompt filter still refused after the steps it tried. */
+function disengagedResponse(steps: string[] = []): Response {
+  const tried = steps.length > 0 ? ` Tried: ${steps.join("; ")}.` : "";
+  return jsonResponse(502, {
+    error: {
+      message: `M365 Copilot disengaged from this request (its safety filter declined to answer).${tried} Common causes: jailbreak-shaped instructions (capitals, MUST/NEVER rules, <system> tags), too many tools, or pairing a non-default model with the tool agent.`,
+      type: "disengaged",
+    },
+  });
+}
+
+/**
+ * The refusal ladder's reword call: the latest user message, and the harness's
+ * one plain-text system prompt when there is one, rewritten in the user's voice
+ * by the reword aux model (rewordAuxConfig) on its own pooled thread. On success
+ * the rewrites go into `rewrites` (the conversation's) and the reworded message
+ * is returned; otherwise why it was skipped. A tool result is never reworded:
+ * that would change the data the model reads.
+ */
+async function rewordRefused(
+  messages: ParsedMessage[],
+  pool: SessionPool,
+  rewrites: Map<string, Rewrite>,
+  signal?: AbortSignal,
+): Promise<{ text: string } | { skip: string }> {
+  if (messages[messages.length - 1]?.role === "tool") return { skip: "the last message is a tool result, which isn't reworded" };
+  const user = [...messages].reverse().find((m) => m.role === "user");
+  if (typeof user?.content !== "string" || !user.content.trim()) return { skip: "there's no plain-text user message to reword" };
+  const systems = messages.filter((m) => m.role === "system");
+  const system = systems.length === 1 && typeof systems[0].content === "string" ? systems[0].content : null;
+  const cfg = rewordAuxConfig();
+  const slot = await rewordPool.acquire(cfg);
+  if (!slot) return { skip: "the reword thread is busy" };
+  try {
+    const req = { model: cfg.model, stream: false, messages: [{ role: "user", content: `${cfg.opener}\n\n${rewordPrompt(user.content, system)}` }] } as ChatBody;
+    const res = await handleChatCompletion(req, pool, { signal, auxSlot: slot });
+    if (!res.ok) {
+      slot.conv.session.newConversation(); // a refused thread stays refused
+      return { skip: `${cfg.model} didn't answer the reword call (${res.status} ${(await res.json().catch(() => null))?.error?.type ?? "error"})` };
+    }
+    const reply = String((await res.json())?.choices?.[0]?.message?.content ?? "");
+    log.info(`Reword reply from ${cfg.model}: ${JSON.stringify(trunc(reply, 400))}`);
+    const verdict = parseRewordReply(reply);
+    if (!verdict) return { skip: `${cfg.model}'s reply wasn't the JSON asked for` };
+    if (verdict.action !== "reword" || verdict.kind === "topic") return { skip: `${cfg.model} judged it a refusal of the topic (${verdict.reason || "no reason given"})` };
+    if (!rewordFits(user.content, verdict.text)) return { skip: `the rewrite is ${verdict.text.length} chars for ${user.content.length}, outside 0.3–3×` };
+    rewrites.set(user.content, { role: "user", content: verdict.text });
+    if (system && verdict.instructions && rewordFits(system, verdict.instructions)) rewrites.set(system, { role: "user", content: verdict.instructions });
+    return { text: verdict.text };
+  } finally {
+    rewordPool.release(slot);
+  }
 }
 
 /** What a session's run() streams for one turn. */
@@ -1173,6 +1290,11 @@ export async function handleChatCompletion(
      *  behind a gateway that can't read one. Default: M365_STREAM_ERROR_MODE, then the user-agent.
      *  The native /v1/responses and /v1/messages endpoints read the chunk themselves. */
     streamErrors?: "chunk" | "text";
+    /** Set on the inner call when the handler re-enters itself for an aux request
+     *  (aux-pool.ts): the pooled thread to serve it on. Its presence both skips the
+     *  aux-rule match (no re-routing) and supplies the conversation, so the request
+     *  never touches pool.resolve or the main conversation's state. */
+    auxSlot?: AuxSlot;
   } = {},
 ): Promise<Response> {
   // copilot-api's Codex tool tips contradict the shell routing; Claude Code's and
@@ -1196,15 +1318,43 @@ export async function handleChatCompletion(
   // Chat's throttle, priority-access budgets, tool agent and Bing plugin don't apply to the agent runtime.
   const chat = route.backend === "chat";
   const noteOutcome = (throttled: boolean, cid: string) => { if (chat) noteRequestOutcome(throttled, cid); };
-  const sessionKey = opts.sessionKey ?? body.prompt_cache_key ?? body.user ?? undefined;
+  const sessionKey = scopeSessionKey(opts.sessionKey ?? body.prompt_cache_key ?? body.user ?? undefined);
   const sessionKeySource = opts.sessionKeySource ?? (body.prompt_cache_key ? "body:prompt_cache_key" : body.user ? "body:user" : "none");
-  const conv = pool.resolve(body.messages, body.tools, sessionKey, route.backend, sessionKeySource);
+  // An auxiliary harness request (aux-rules.ts: an omp composer prediction or
+  // cache warm, another harness's title / suggestion call) is not real history.
+  // On the session's own — possibly metered — model it would open a thread per
+  // session with the whole history. Recognised by the user's rules, it is served
+  // instead on a small shared pool of throwaway threads (aux-pool.ts): a short
+  // window of the conversation, the cheap aux model, no tools. The inner call
+  // (opts.auxSlot set) skips this match and takes the slot's conversation, so it
+  // never touches pool.resolve or the main conversation's state. Chat backend only.
+  const aux = chat && !opts.auxSlot ? auxConfig() : null;
+  const auxMatch = aux && aux.enabled ? matchAuxRequest(body) : null;
+  if (aux && auxMatch) {
+    const slot = await auxPool.acquire(aux);
+    if (!slot) {
+      log.info(`Aux request (${auxMatch.rule}): all ${aux.threads} aux threads busy — empty reply`);
+      return emptyCompletion(body);
+    }
+    const auxReq = auxBody({ ...body, model: request.model }, aux, auxMatch.fullContext);
+    const chars = (auxReq.messages[0]?.content as string | undefined)?.length ?? 0;
+    log.info(`Aux request (${auxMatch.rule}, fullContext=${auxMatch.fullContext}, chars=${chars}) → ${slot.key} on ${aux.model}`);
+    const res = await withProfile(profileRegistryFromEnv(), slot.key, auxReq, () =>
+      handleChatCompletion(auxReq as ChatBody, pool, { ...opts, auxSlot: slot }),
+    );
+    return releaseWhenDone(res, () => auxPool.release(slot));
+  }
+  const conv = opts.auxSlot?.conv ?? pool.resolve(body.messages, body.tools, sessionKey, route.backend, sessionKeySource);
   const { session } = conv;
+  // What the refusal ladder reworded in this conversation goes out reworded (runBuffered).
+  body.messages = applyRewrites(body.messages, conv.rewrites);
   // The harness saved a long command to a script (longCommandAsScript); run it.
   const last = body.messages[body.messages.length - 1];
   const run = conv.chain && last?.role === "tool" && last.tool_call_id === conv.chain.writeId ? conv.chain.run : null;
   if (conv.chain && !run) conv.pendingNote = null; // its note says the script ran
   conv.chain = null;
+  // An aux request (handled above) is re-entered with its tools stripped, so it
+  // reaches here with none and serves as a plain agent-less chat turn.
   const hasTools = body.tools && body.tools.length > 0 && body.tool_choice !== "none";
   const requestedModel = route.model;
   const turnOptions = { reasoningEffort: body.reasoning_effort };
@@ -1216,7 +1366,7 @@ export async function handleChatCompletion(
   // 429 here. A refused turn costs no allowance, but it does cost an M365 turn
   // and often a fresh conversation — what the account's thread-rate throttle
   // counts.
-  const requestedBudget = chat ? meteredBudgetOf(requestedModel) : null;
+  const requestedBudget = chat ? gatingBudgetOf(requestedModel) : null;
   const knownExhaustion = chat
     ? activePriorityAccessExhaustion(DAILY_TURN_LIMIT_KEY) ?? activePriorityAccessExhaustion(requestedBudget ?? requestedModel)
     : null;
@@ -1402,6 +1552,15 @@ export async function handleChatCompletion(
     reasoning += delta;
     liveReasoning?.(delta);
   };
+  // What the proxy is doing about a refusal, for the user to read while it
+  // happens: `[m365-proxy] …` lines in the reasoning, which no endpoint sends
+  // back to the model (Chat drops `reasoning_content`, Messages thinking blocks,
+  // Responses reasoning items). Sent whatever M365_NO_REASONING says: that
+  // hides the model's chain of thought, not the proxy's own steps.
+  const emitStatus = (line: string) => {
+    log.info(`Status: ${line}`);
+    passOnReasoning(`${reasoning ? "\n\n" : ""}[m365-proxy] ${line}`);
+  };
   const reasoningSink = (): ((delta: string) => void) | undefined => {
     if (envFlag("M365_NO_REASONING")) return undefined;
     const held = heldReasoning;
@@ -1489,8 +1648,7 @@ export async function handleChatCompletion(
       }
       if (
         (stream.result && stream.result.value !== "Success") || turnFailed(stream) ||
-        stream.messageType === "Disengaged" || stream.apology || stream.contentOrigin === "Apology" ||
-        priorityAccessExhaustionOf(stream.result, stream.fullText)
+        refusalKind(stream) !== null || priorityAccessExhaustionOf(stream.result, stream.fullText)
       ) {
         log.info(`M365 didn't acknowledge ${label} of a long turn (${stream.result?.value ?? "no result"}${stream.messageType ? `, ${stream.messageType}` : ""})`);
         return { refused: stream, label };
@@ -1515,7 +1673,11 @@ export async function handleChatCompletion(
     { forcing = false }: { forcing?: boolean } = {},
   ): Promise<{ fullText: string } | { error: Response }> {
     let agentRefreshed = false;
-    let disengageRetried = false;
+    let disengageRetries = 0;
+    // The refusal ladder's later steps, once each, and what it tried, for the final 502.
+    let rewordTried = false;
+    let refusalFallbackDone = false;
+    const refusalSteps: string[] = [];
     let agentFallbackDone = false;
     let webSearchFallbackDone = false;
     let priorityFallbackDone = false;
@@ -1861,7 +2023,7 @@ export async function handleChatCompletion(
       // A part M365 refused carries its refusal text on the part's own stream.
       const exhausted = chat && priorityAccessExhaustionOf(copilotStream.result, refused ? copilotStream.fullText : fullText);
       if (exhausted) {
-        const budget = meteredBudgetOf(model);
+        const budget = gatingBudgetOf(model);
         if (exhausted.scope === "account") notePriorityAccessExhausted(DAILY_TURN_LIMIT_KEY, exhausted);
         else if (budget || copilotStream.result?.value === "OutOfCredits") notePriorityAccessExhausted(budget ?? model, exhausted);
         const fallback = budget && !priorityFallbackDone && exhausted.scope !== "account" ? priorityAccessFallbackModel(budget) : null;
@@ -1884,73 +2046,103 @@ export async function handleChatCompletion(
         return { error: priorityAccessResponse(exhausted, model) };
       }
 
-      // M365's prompt filter can answer with a canned apology instead of a
-      // Disengaged message: contentOrigin "Apology", "Sorry, it looks like I can't
-      // chat about this. Let's try a different topic." GPT-5.6 Think Deeper did on
-      // a benign Codex edit task (§39). It is F22's refusal with text, and it
-      // reached the client as the model's answer. The final item restates that
-      // message under another origin, so read the turn's sticky `apology` flag.
-      // Retry it like a Disengage, once, in a fresh conversation; a second apology
-      // goes through as before. Tool requests only: they're buffered, so nothing
-      // has been streamed yet.
-      if (
-        (copilotStream.apology || copilotStream.contentOrigin === "Apology") &&
-        hasTools && !disengageRetried && !envFlag("M365_NO_DISENGAGE_RETRY")
-      ) {
-        disengageRetried = true;
-        session.newConversation();
-        const retryVariant = transcriptStyleForVariant(framingVariant).framingTag === "system" ? "softened" : framingVariant;
-        text = formatWhole(retryVariant);
-        inputAttachments = attachmentUrls(body.messages);
-        log.info(`Upstream Apology (prompt filter) — retrying once with '${retryVariant}' framing in a fresh conversation (F22)`);
-        attempt--; // free retry; bounded — disengageRetried flips once
-        continue;
+      // M365's prompt filter refused the turn (filterRefused). Its canned text
+      // ("Sorry, it looks like I can't chat about this…") is no answer, though on
+      // StreamHub it arrives as ordinary text ahead of the `Disengaged` message,
+      // so this runs before the turn counts as answered. A refused conversation
+      // stays refused, so re-send the WHOLE request in a fresh one, up to
+      // M365_DISENGAGE_RETRIES times (1 by default), for requests with and
+      // without tools. F22: the `<system>`-tagged framings' override-shaped
+      // wording trips the jailbreak classifier on benign requests, so their
+      // retries go out `softened`; a framing without the tag (Claude Sonnet's
+      // `relay`) keeps itself, since `softened` would put the tag back.
+      const refusal = refusalKind(copilotStream);
+      if (refusal) {
+        const signal = `refusal (${describeRefusal(copilotStream, refusal)})`;
+        // What already reached the client can't be taken back, and a retry would add to it.
+        if (liveGate?.released()) {
+          log.info(`Upstream ${signal} after part of the reply had streamed — 502`);
+          return { error: refusal === "model" ? contentFilteredResponse(model) : disengagedResponse() };
+        }
+        // The model's own content filter refuses the topic: a resend costs a thread and is refused again (§81).
+        if (refusal === "model") {
+          log.info(`Upstream ${signal} on ${model} — 502 content_filtered, no retry`);
+          emitStatus(`${model} declined this request (its own content filter). Not retried: it refuses the topic, not the wording.`);
+          return { error: contentFilteredResponse(model) };
+        }
+        // The reword call and an aux request are no conversation of the user's,
+        // and the agent runtime has no such filter: no ladder there.
+        if (opts.auxSlot || !chat) {
+          log.info(`Upstream ${signal} on an ${opts.auxSlot ? "aux" : "agent-runtime"} request — 502, no retry`);
+          return { error: disengagedResponse() };
+        }
+        // The refusal ladder. Every step opens a fresh thread: a refused
+        // conversation stays refused (re-asked in it, 0/2, report.md §3).
+        // 1. The same request, M365_DISENGAGE_RETRIES times (1 by default).
+        // 2–3. The latest user message (and the harness's system prompt) reworded
+        //    in the user's voice on the reword aux model, then sent (M365_REFUSAL_REWORD).
+        // 4. M365_REFUSAL_FALLBACK_MODEL, when set.
+        // 5. A 502 naming the steps tried.
+        // F22: the `<system>`-tagged framings' override-shaped wording trips the
+        // jailbreak classifier on benign requests, so their retries go out
+        // `softened`; a framing without the tag (Claude Sonnet's `relay`) keeps
+        // itself, since `softened` would put the tag back.
+        liveGate?.discard(); // so a retry's answer streams live
+        const by = refusal === "m365" ? `M365's jailbreak filter (${copilotStream.disengagedBy ?? "Disengaged"})` : "M365 (an Apology with no Disengaged message)";
+        let retryVariant = transcriptStyleForVariant(framingVariant).framingTag === "system" ? "softened" : framingVariant;
+        let step: string | null = null;
+        if (disengageRetries < disengageRetryLimit()) {
+          disengageRetries++;
+          step = `fresh thread ${disengageRetries}/${disengageRetryLimit()}`;
+          emitStatus(`Refused by ${by} on ${model}. Retrying in a fresh thread (${disengageRetries}/${disengageRetryLimit()}).`);
+        } else if (!rewordTried && envFlag("M365_REFUSAL_REWORD", true)) {
+          rewordTried = true;
+          const rewordModel = rewordAuxConfig().model;
+          emitStatus(`Refused again. Rewording your last message with ${rewordModel}…`);
+          const reworded = await rewordRefused(body.messages, pool, conv.rewrites, opts.signal);
+          if ("text" in reworded) {
+            body.messages = applyRewrites(body.messages, conv.rewrites);
+            step = `reworded by ${rewordModel}`;
+            emitStatus(`Retrying with the reworded message: "${trunc(reworded.text, 200)}"`);
+          } else {
+            refusalSteps.push(`no reword (${reworded.skip})`);
+            emitStatus(`Not rewording: ${reworded.skip}.`);
+          }
+        }
+        const fallback = process.env.M365_REFUSAL_FALLBACK_MODEL?.trim();
+        if (!step && fallback && !refusalFallbackDone && fallback !== model) {
+          refusalFallbackDone = true;
+          step = `fallback model ${fallback}`;
+          emitStatus(`Refused again. Trying fallback model ${fallback}.`);
+          model = fallback;
+          tone = getToneForModel(model);
+          framingVariant = currentFramingVariant(defaultFramingForModel(model));
+          useToolAgent = requestUsesAgent(model, !!hasTools);
+          retryVariant = framingVariant; // the fallback model's own default
+        }
+        if (step) {
+          refusalSteps.push(step);
+          session.newConversation();
+          text = formatWhole(retryVariant);
+          inputAttachments = attachmentUrls(body.messages);
+          originalText = text;
+          log.info(`Upstream ${signal} on ${getTransportForModel(model)} — ${step}, in a fresh conversation`);
+          attempt--; // free retry: every step above runs at most once
+          continue;
+        }
+        log.info(`Upstream ${signal} after ${refusalSteps.join("; ") || "no retries"} — 502`);
+        emitStatus(`Still refused after: ${refusalSteps.join("; ") || "no retries (M365_DISENGAGE_RETRIES=0)"}.`);
+        return { error: disengagedResponse(refusalSteps) };
       }
 
       if (answered) {
+        if (refusalFallbackDone) emitStatus(`Answered by ${model}, not ${requestedModel}.`);
         noteOutcome(false, convId); // clean response → degradation has lifted
         if (useToolAgent) noteAgentRouteAlive(tone); // the agent route answered on this account
         if (opening) conv.openingAnswered = true;
         conv.servedModel = model;
         inputAttachments = []; // on the server now: a forcing retry in this conversation needn't resend them
         return { fullText };
-      }
-
-      // Disengaged is a deliberate safety refusal, NOT a transient empty. Retrying
-      // it with "Please continue." just disengages again and burns the 600-msg
-      // quota (observed: 5 wasted messages in one turn). Fail fast with a clear
-      // signal instead. Commonly fires when a heavy tool prompt is paired with a
-      // non-default model/agent (e.g. a Claude tone + the declarative agent).
-      if (copilotStream.messageType === "Disengaged") {
-        // F22: the default framing's override-shape language occasionally trips Azure
-        // Prompt Shields (jailbreak classifier) on benign requests (e.g. "replace X
-        // with Y, leave everything else unchanged"). Retry ONCE with the low-override
-        // `softened` framing in a FRESH conversation (a Disengaged conversation stays
-        // Disengaged). Drops the worst-case disengage ~100%→~4%. Off via
-        // M365_NO_DISENGAGE_RETRY.
-        if (hasTools && !disengageRetried && !envFlag("M365_NO_DISENGAGE_RETRY")) {
-          disengageRetried = true;
-          session.newConversation();
-          // `softened` is the low-override twin of the `<system>`-tagged framings.
-          // A variant that deliberately avoids `<system>` tags (Claude Sonnet's
-          // `relay`) keeps itself: swapping to `softened` would reintroduce
-          // exactly the tag that model reads as a forged system prompt.
-          const retryVariant = transcriptStyleForVariant(framingVariant).framingTag === "system" ? "softened" : framingVariant;
-          text = formatWhole(retryVariant);
-          inputAttachments = attachmentUrls(body.messages);
-          log.info(`Upstream Disengaged — retrying once with '${retryVariant}' framing in a fresh conversation (F22)`);
-          attempt--; // free retry; bounded — disengageRetried flips once
-          continue;
-        }
-        log.info("Upstream Disengaged — failing fast (no retry) to preserve quota");
-        return {
-          error: jsonResponse(502, {
-            error: {
-              message: "M365 Copilot disengaged from this request (its safety filter declined to answer). Common causes: too many tools, jailbreak-shaped instructions, or pairing a non-default model with the tool agent. Reduce the toolset or use the default model.",
-              type: "disengaged",
-            },
-          }),
-        };
       }
 
       // A content-less `InternalError` is a turn M365 dropped, and the
@@ -2469,8 +2661,10 @@ export async function handleChatCompletion(
     calls.map((c) => `${c.function.name} ${c.function.arguments}`).join("\n");
 
   // The upstream M365 conversation id, surfaced so a client (and phase 2's MCP
-  // bridge) can correlate a turn with its thread. Read at render time so a replay
-  // that rotated the conversation reports the one that answered.
+  // bridge) can correlate a turn with its thread. Read at render time: the
+  // non-streaming path reports the conversation that answered (a replay may have
+  // rotated it); a streamed response fixes the header at stream start, before any
+  // mid-turn rotation.
   const convIdHeader = (): Record<string, string> => ({ "X-M365-Conversation-ID": session.conversationId });
 
   if (!body.stream) {
@@ -2529,14 +2723,15 @@ export async function handleChatCompletion(
       // live would put the refusal in front of the client before the 429 that
       // replaces it — delivering exactly the confusion the 429 prevents. The
       // gate releases within ~45 chars, i.e. one short delta on a normal turn.
-      // A failed turn's canned apology (turnFailed) is held back the same way.
+      // A failed turn's canned apology (turnFailed) and the prompt filter's
+      // (filterRefused) are held back the same way.
       let head = "";
       let gated = true;
       const liveDelta = hasTools ? undefined : (delta: string) => {
         if (!delta) return;
         if (gated) {
           head += delta;
-          if (couldBePriorityAccessPrefix(head) || couldBeFailedTurnText(head)) return; // still undecided — keep buffering
+          if (couldBePriorityAccessPrefix(head) || couldBeCannedRefusal(head)) return; // still undecided — keep buffering
           gated = false;
           delta = head; // release everything held so far, in order
         }
@@ -2697,7 +2892,7 @@ function priorityAccessResponse(exhaustion: PriorityAccessExhaustion, model: str
           param: "day",
         },
       },
-      { "Retry-After": String(retryAfter) },
+      { "Retry-After": String(retryAfter), [PRIORITY_ACCESS_EXHAUSTED_HEADER]: "account" },
     );
   }
   const label = exhaustion.model ?? model;
@@ -2717,7 +2912,7 @@ function priorityAccessResponse(exhaustion: PriorityAccessExhaustion, model: str
         param: exhaustion.window,
       },
     },
-    { "Retry-After": String(retryAfter) },
+    { "Retry-After": String(retryAfter), [PRIORITY_ACCESS_EXHAUSTED_HEADER]: exhaustion.window },
   );
 }
 
@@ -2725,6 +2920,76 @@ function sseResponse(stream: ReadableStream, headers: Record<string, string> = {
   return new Response(stream, {
     headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", ...headers },
   });
+}
+
+/** A valid, empty assistant turn (`finish_reason: "stop"`, no content), as a JSON
+ *  completion or an SSE stream to match the request. Returned when every aux
+ *  thread is busy and the request would rather see nothing than wait: an aux
+ *  request is throwaway, so an empty reply is the cheap, correct answer. */
+function emptyCompletion(body: ChatBody): Response {
+  const id = `chatcmpl-${crypto.randomUUID()}`;
+  const created = Math.floor(Date.now() / 1000);
+  const emptyUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  if (!body.stream) {
+    return jsonResponse(200, {
+      id, object: "chat.completion", created, model: body.model,
+      choices: [{ index: 0, message: { role: "assistant", content: "" }, finish_reason: "stop" }],
+      usage: emptyUsage,
+    });
+  }
+  const includeUsage = !!body.stream_options?.include_usage;
+  const base = { id, object: "chat.completion.chunk", created, model: body.model };
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      const send = (obj: unknown) => controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`));
+      send({ ...base, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] });
+      send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], ...(includeUsage ? { usage: emptyUsage } : {}) });
+      controller.enqueue(enc.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+  return sseResponse(stream);
+}
+
+/** Return `res` to the client while calling `release` exactly once when its body
+ *  is fully read or the client cancels. A non-streaming Response has its whole
+ *  body already built, so it releases immediately; only an SSE stream is wrapped
+ *  so the aux slot is freed when the turn is actually done. */
+function releaseWhenDone(res: Response, release: () => void): Response {
+  const streaming = (res.headers.get("Content-Type") ?? "").includes("text/event-stream");
+  if (!res.body || !streaming) {
+    release();
+    return res;
+  }
+  let released = false;
+  const done = () => {
+    if (released) return;
+    released = true;
+    release();
+  };
+  const reader = res.body.getReader();
+  const stream = new ReadableStream({
+    async pull(controller) {
+      try {
+        const { done: finished, value } = await reader.read();
+        if (finished) {
+          controller.close();
+          done();
+          return;
+        }
+        controller.enqueue(value);
+      } catch (err) {
+        done();
+        controller.error(err);
+      }
+    },
+    cancel(reason) {
+      done();
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(stream, { status: res.status, headers: res.headers });
 }
 
 function rateLimitMessage(throttle: { current: number; max: number } | null): string {

@@ -9,6 +9,7 @@ import { RequestBodyError, readRequestText } from "./request-body.js";
 import { ResponsesRequest, codexCatalog, handleResponses, isCodexClient } from "./responses.js";
 import { MessagesRequest, anthropicError, countTokens, handleMessages } from "./messages.js";
 import { clientSessionIdentity, type IdentityBody } from "./client-identity.js";
+import { profileRegistryFromEnv, withProfile } from "./profile-registry.js";
 
 export { SessionPool, handleChatCompletion } from "./handler.js";
 export { RequestBodyError, readRequestJson } from "./request-body.js";
@@ -25,10 +26,15 @@ export {
   stripGatewayToolTipsFromMessages,
 } from "./harness.js";
 export { checkAccess, corsHeaders, corsPolicy, type AccessDecision, type AccessRequest, type CorsPolicy } from "./access.js";
+export { DASHBOARD_HTML, dashboardState, tailLog, type DashboardState } from "./dashboard.js";
+export { meteringWarmupState, warmMetering, type WarmupState } from "./metering-warmup.js";
 
 // Native MCP, bridge, callback handler and keyed-/mcp access: one barrel so this
 // upstream index carries a single native export line (merge-friendly).
 export * from "./native/index.js";
+
+// In-process multi-profile routing: one barrel line (merge-friendly).
+export * from "./profiles/index.js";
 
 // Re-export tool utilities from core
 export {
@@ -154,9 +160,31 @@ export interface FetchApp {
  * openclaw-plugin. The standalone server is the Nitro app in `@m365-copilot/proxy`,
  * whose routes reuse the same `handleChatCompletion` / `buildModelsPayload` helpers.
  */
+/** The tool-call ids a request returns results for (chat `role:tool`, Anthropic
+ *  `tool_result` blocks, Responses `function_call_output`). Used to spot a native
+ *  continuation so the profile budget move never strands a parked call. */
+function returnedToolCallIds(body: unknown): string[] {
+  const ids: string[] = [];
+  const b = body as { messages?: unknown[]; input?: unknown[] };
+  for (const m of Array.isArray(b?.messages) ? b.messages : []) {
+    const msg = m as { role?: string; tool_call_id?: unknown; content?: unknown[] };
+    if (msg?.role === "tool" && typeof msg.tool_call_id === "string") ids.push(msg.tool_call_id);
+    for (const c of Array.isArray(msg?.content) ? msg.content : []) {
+      const block = c as { type?: string; tool_use_id?: unknown };
+      if (block?.type === "tool_result" && typeof block.tool_use_id === "string") ids.push(block.tool_use_id);
+    }
+  }
+  for (const it of Array.isArray(b?.input) ? b.input : []) {
+    const item = it as { type?: string; call_id?: unknown };
+    if (item?.type === "function_call_output" && typeof item.call_id === "string") ids.push(item.call_id);
+  }
+  return ids;
+}
+
 export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
   const pool = new SessionPool(sessionOptions);
   const mcpHandler = pool.mcpBridge ? createNativeMcpHandler(pool.mcpBridge) : null;
+  const profiles = profileRegistryFromEnv();
 
   async function fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
@@ -175,6 +203,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
       origin,
       authorization: req.headers.get("authorization"),
       apiKey: req.headers.get("x-api-key"),
+      hosts: [req.headers.get("host") ?? new URL(req.url).host, req.headers.get("x-forwarded-host")],
     });
     if (access.kind === "deny") {
       return withCors(json(access.status, { error: { message: access.message, type: "invalid_request_error" } }));
@@ -213,7 +242,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
         );
       }
       const id = clientSessionIdentity(req.headers, body as IdentityBody);
-      return withCors(await handleResponses(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.source }));
+      return withCors(await withProfile(profiles, id.key, body, () => handleResponses(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.source }), { isNativeCallParked: () => pool.isNativeCallParked(returnedToolCallIds(body)), userAgent: req.headers.get("user-agent") }));
     }
 
     if (method === "POST" && (pathname === "/v1/messages" || pathname === "/v1/messages/count_tokens")) {
@@ -226,7 +255,7 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
       if (pathname === "/v1/messages/count_tokens") return withCors(json(200, { input_tokens: countTokens(body) }));
       // The Messages body carries no prompt_cache_key; a header is the only id here (metadata.user_id is read inside).
       const id = clientSessionIdentity(req.headers);
-      return withCors(await handleMessages(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined }));
+      return withCors(await withProfile(profiles, id.key, body, () => handleMessages(body, pool, { signal: req.signal, userAgent: req.headers.get("user-agent"), sessionKey: id.key, sessionKeySource: id.key ? id.source : undefined }), { isNativeCallParked: () => pool.isNativeCallParked(returnedToolCallIds(body)), userAgent: req.headers.get("user-agent") }));
     }
 
     if (method === "POST" && pathname === "/v1/chat/completions") {
@@ -240,12 +269,12 @@ export function createApp(sessionOptions: ModelSessionOptions = {}): FetchApp {
       }
       // req.signal aborts when the client disconnects → cancels the M365 turn.
       const id = clientSessionIdentity(req.headers, body as IdentityBody);
-      return withCors(await handleChatCompletion(body, pool, {
+      return withCors(await withProfile(profiles, id.key, body, () => handleChatCompletion(body, pool, {
         signal: req.signal,
         userAgent: req.headers.get("user-agent"),
         sessionKey: id.key,
         sessionKeySource: id.source,
-      }));
+      }), { isNativeCallParked: () => pool.isNativeCallParked(returnedToolCallIds(body)), userAgent: req.headers.get("user-agent") }));
     }
 
     if (method === "POST" && pathname === "/v1/images/generations") {

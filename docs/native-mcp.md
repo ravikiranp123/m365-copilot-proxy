@@ -11,8 +11,9 @@ The path is **off by default**. With `M365_NATIVE_MCP_AGENT_ID` unset the proxy
 behaves byte-for-byte as before. Set it to the agent id the registry assigns and
 a tool-bearing chat request takes the native path.
 
-> Scope: one harness per account + agent. Routing between harnesses with
-> different tool catalogs is phase-3 (profiles) work.
+> Scope: one harness's tool list per account at a time. With `M365_PROFILES=1`
+> the proxy routes each harness's tool requests to its own profile (see
+> [One tool list per profile](#one-tool-list-per-profile)).
 
 ## Architecture
 
@@ -95,9 +96,11 @@ The shipped defaults are the tracked `config/native-models.json` (validated by
 default < shipped overlay[transport] < user overlay[transport]. Only the native
 MCP path reads this; agent-less routing is unchanged.
 
-Shipped overlays: `streamhub` gives the GPT-6 Sol family `feature.enableFluxV4`
-and the Opus models `continuationHint: true`; `chathub` is empty (every model
-gets the code default). A model with no overlay row gets the code default.
+Shipped overlays: `streamhub` gives the GPT models (6 Sol, 6.1 Sol, 6.2 Sol)
+`feature.enableFluxV4` and the Opus models (4.8, 5.5)
+`continuationHint: true`; the Sonnets get neither, and `chathub` is empty (every
+model gets the code default). A model with no overlay row gets the code default.
+Why, per model: docs/hypotheses-native.md §79.
 
 Example user file, adding a chathub variant for one model and turning a hint off:
 
@@ -111,6 +114,43 @@ Example user file, adding a chathub variant for one model and turning a hint off
 The file is validated with zod at startup (when native MCP is enabled); an
 invalid or unreadable file, or an unknown/mistyped field, fails boot with one
 error naming the file and the offending field. It is never silently ignored.
+
+## One tool list per profile
+
+M365 caches a native agent's tool list per account for 3–5 minutes after its
+last use. Two harnesses with different tools (omp and Hermes, say) on one
+account's agent inside that window see each other's tools: the model calls the
+other harness's tool or reports a configuration conflict.
+
+With `M365_PROFILES=1` the proxy hashes a native tool request's tool list into a
+*tool profile* (`toolProfileOf`, `tp_<hash>`; `tool-bindings.ts`) and binds each
+account profile to one tool profile at a time. A native tool request goes to:
+
+1. the conversation's pinned profile, while it is bound to this tool profile;
+2. else the least loaded profile bound to it;
+3. else a free profile (the pinned one first), which is then bound to it.
+
+The candidates are the enabled profiles with a native agent id and budget for
+the model. With none free, the request runs where it would have without tool
+profiles, and the proxy warns that this turn may see another harness's tools. An
+explicit `<profile>/<model>` prefix, or a request answering a parked call, keeps
+its profile.
+
+Every routed request and every `/mcp` `tools/list` / `tools/call` for the tool
+profile keeps its binding alive. A binding idle for `M365_TOOL_PROFILE_IDLE_MS`
+(default `300000`, 5 min) with no `tools/call` parked is freed on the next native
+tool request, by which time M365 has dropped its cached list. Bindings live in
+`tool-bindings.json` beside `conversations.json`, so a restart keeps them, and
+the dashboard shows each profile's binding. Each decision is a log line:
+
+```
+tool-profile tp_<hash> → <profile> (claimed)
+tool-profile tp_<hash> → <profile> (bound)
+tool-profile tp_<hash> → <profile> (evicted, idle <n> s)
+```
+
+(`reused` for another conversation on a bound profile, `none-free` when every
+profile serves another tool list.)
 
 ## Install flow
 
@@ -206,6 +246,20 @@ needed for the tool to run. Set `M365_NATIVE_MCP_READONLY_HINT=0` to list the
 tools with no annotations. Microsoft decides from its cached copy of the tool
 list, so the first conversation after the list changes can still be gated.
 
+## 100 tool calls per turn
+
+M365 serves at most 100 tool calls in one native turn. Past that, a call returns
+nothing to the model and never reaches `/mcp`, and the model reports its tools as
+empty (Dec 23: six turns stopped at 99–100 calls; on each thread the next turn
+called tools again). An agent harness can run one turn for most of an hour, so the
+proxy rolls over before the cap: when the result for call
+`M365_NATIVE_TURN_CALL_LIMIT` (default 99; `0` off) comes back, the held call gets
+a placeholder result ("The result of this call is in the next message."), the turn
+is stopped, and a fresh turn on the same M365 thread opens with the real result and
+the "tools stay available" sentence, whatever the model's continuation-hint
+setting. A placeholder rather than an error, so the model doesn't run the call
+again. The harness sees one continuous reply, plus a `[m365-proxy]` reasoning line.
+
 ## Queued-message steering
 
 While a `tools/call` is parked (the client is running the tool), a harness like
@@ -238,21 +292,26 @@ resend, the queue is dropped and the turn cancelled.
   proxy (F71, 2026-12-20). The client's own turn structure (one call, result,
   next request) is unaffected; this caps calls the model fires within one open
   M365 turn.
-- **One harness per account + agent.** Cross-harness routing is phase-3 work.
-- **StreamHub native MCP (open item).** With a native turn on StreamHub
-  (`M365_TRANSPORT=streamhub`, which is global — it sets the transport for every
-  turn, not per model), M365 does the `/mcp` discovery (`tools/list`) but still
-  returns the tool call inline as an `InputRequired`/`isConsequential` frame
-  rather than an HTTP `tools/call`, so no tool runs. This is not yet handled;
-  **Chathub is the working native path.** Routing (the included scenario) is now
-  correct on StreamHub, so it no longer spends the paid budget.
+- **One tool list per account at a time.** Two harnesses on one account's agent
+  within M365's tool-list cache see each other's tools; with profiles on, each
+  profile serves one tool list ([One tool list per profile](#one-tool-list-per-profile)).
+- **Chathub is the working native path; StreamHub needs per-model settings.**
+  On Chathub native tools work with no extra settings (turn 0 and continuation
+  turns). On StreamHub turn 0 calls tools, but continuation turns lose them
+  unless the model gets its setting: FluxV4 for the GPT Sol models, the
+  direct-call hint (`continuationHint`) for Opus 4.8 and 5.5; the Sonnets need
+  neither, and FluxV4 breaks Sonnet 4.6 (`InternalError`). GPT-6.3 Astra and
+  Fable have no setting and are untested. `claude-auto` called a tool on its
+  first turn (1/1, hypotheses §80 F234); its later turns are untested. It goes
+  over StreamHub whatever `M365_TRANSPORT` says. Otherwise `M365_TRANSPORT` is
+  global. Per-model evidence: docs/hypotheses-native.md §79.
 
 ## Live verification (dev, `:4241`, sequential)
 
 Run one thread at a time (AGENTS.md rule 1), on the dev agent, against the dev
 origin. Native tool calling works on **Chathub** (the default — leave
-`M365_TRANSPORT` unset); StreamHub is the open item above. The exact env and
-commands for the working (Chathub) path:
+`M365_TRANSPORT` unset); StreamHub needs the per-model settings (Known limits
+above). The env and commands for the Chathub path:
 
 ```sh
 HOME=/tmp/m365-ato-home \
@@ -261,8 +320,7 @@ M365_NATIVE_MCP_AGENT_ID=<dev agent id> \
 PORT=4241 pnpm proxy   # m365-proxy reads PORT (or argv[1]); binds 127.0.0.1 unless HOST is set
 ```
 
-To reproduce the StreamHub open item instead, add `M365_TRANSPORT=streamhub`
-(global).
+For StreamHub instead, add `M365_TRANSPORT=streamhub` (global).
 
 Then drive pi against it per plan step 9 (install from a fresh app id, Data
 controls before/after, read-only A/B, Opus 4.8 + GPT-6 Sol + Sonnet resumed-turn

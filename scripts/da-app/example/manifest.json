@@ -1,0 +1,40 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.19/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.19",
+  "version": "1.0.0",
+  "id": "00000000-0000-4000-8000-000000000000",
+  "developer": {
+    "name": "Copilot Harness",
+    "websiteUrl": "https://harness.example.com",
+    "privacyUrl": "https://harness.example.com/privacy",
+    "termsOfUseUrl": "https://harness.example.com/terms"
+  },
+  "name": {
+    "short": "Copilot Harness",
+    "full": "Copilot Harness"
+  },
+  "description": {
+    "short": "Run connected workspace tools.",
+    "full": "Connects Microsoft 365 Copilot to a workspace tool service over MCP."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#0078D4",
+  "copilotAgents": {
+    "declarativeAgents": [
+      {
+        "id": "copilotHarnessAgent",
+        "file": "declarativeAgent.json"
+      }
+    ]
+  },
+  "permissions": [
+    "identity",
+    "messageTeamMembers"
+  ],
+  "validDomains": [
+    "harness.example.com"
+  ]
+}

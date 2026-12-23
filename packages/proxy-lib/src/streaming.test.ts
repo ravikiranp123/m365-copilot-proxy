@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Replace core's ModelSession with a scripted fake so we can exercise the handler's
 // streaming path with no auth/WebSocket. Everything else in core stays real.
@@ -12,7 +15,7 @@ const scripted: {
   texts: string[];
   /** Per-call overrides, consumed front-first (e.g. a Disengaged turn, then an answer). `deltas` sends the
    *  turn's text in those pieces, where a turn otherwise arrives as one. */
-  queue: Array<{ fullText: string; deltas?: string[]; onRun?: (signal?: AbortSignal) => void; messageType?: string | null; contentOrigin?: string; apology?: boolean; result?: { value: string; errorCode?: string; message?: string }; metering?: Record<string, number>; throttle?: { current: number; max: number } | null; turnState?: string; reasoning?: string[] }>;
+  queue: Array<{ fullText: string; deltas?: string[]; onRun?: (signal?: AbortSignal) => void; messageType?: string | null; contentOrigin?: string; apology?: boolean; disengagedBy?: string; scores?: Record<string, number>; result?: { value: string; errorCode?: string; message?: string }; metering?: Record<string, number>; throttle?: { current: number; max: number } | null; turnState?: string; reasoning?: string[] }>;
   /** The model argument of every run() call, in order. */
   models: string[];
   /** The `useAgent` argument of every run() call, in order. */
@@ -92,9 +95,10 @@ vi.mock("@m365-copilot/core", async (importActual) => {
         throttle: next?.throttle !== undefined ? next.throttle : { current: this.turnCount, max: 600 },
         contentOrigin: next?.contentOrigin ?? "Claude",
         apology: next?.apology ?? false,
+        disengagedBy: next?.disengagedBy ?? null,
         messageType: (next?.messageType ?? null) as string | null,
         messageId: "m1",
-        scores: null,
+        scores: next?.scores ?? null,
         turnCount: 1,
         turnState: next?.turnState ?? "Completed",
         reasoning: thoughts.join(""),
@@ -145,6 +149,7 @@ const runtimeClosed: string[] = [];
 const servedBy: number[] = [];
 
 const { handleChatCompletion, SessionPool, ChatCompletionRequest } = await import("./index.js");
+const { NativeTurn } = await import("./native-mcp.js");
 const { resetAgentRoutes, resetPriorityAccessState, noteRequestOutcome, isDegradationBackoff, TurnBudgetHold, noteWebSearchOverflow, toneUsesWebSearch, resetWebSearchOverflow } = await import("@m365-copilot/core");
 
 // The proxy remembers a priority-access wall and degradation backoff for the
@@ -2209,6 +2214,179 @@ describe("Disengage retry keeps a model's <system>-free framing", () => {
   });
 });
 
+describe("a request the prompt filter refuses is re-sent in a fresh conversation (M365_DISENGAGE_RETRIES)", () => {
+  // StreamHub: the canned text arrives as ordinary text, and the Disengaged message after it.
+  const REFUSED = { fullText: "Sorry, it looks like I can't chat about this. Let's try a different topic.", deltas: ["Sorry, it looks like I ", "can't chat about this. ", "Let's try a different topic."], messageType: "Disengaged", contentOrigin: "JailBreakClassifier" };
+  const ask = (stream: boolean) => handleChatCompletion(ChatCompletionRequest.parse({
+    model: "claude-auto", stream, messages: [{ role: "user", content: `Which answer is right? ${Math.random()}` }],
+  }), new SessionPool());
+  async function contentOf(res: Response): Promise<string> {
+    let out = "";
+    for (const line of (await res.text()).split("\n")) {
+      if (!line.startsWith("data: ") || line === "data: [DONE]") continue;
+      out += JSON.parse(line.slice(6)).choices?.[0]?.delta?.content ?? "";
+    }
+    return out;
+  }
+  beforeEach(() => { scripted.result = null; scripted.texts = []; scripted.newConversations = 0; });
+  afterEach(() => { scripted.queue = []; vi.unstubAllEnvs(); });
+
+  it("retries a request without tools, and passes on only the retry's answer", async () => {
+    scripted.queue = [{ ...REFUSED }, { fullText: "Answer: B" }];
+    const res = await ask(false);
+    expect(res.status).toBe(200);
+    expect((await res.json()).choices[0].message.content).toBe("Answer: B");
+    expect(scripted.texts).toHaveLength(2);
+    expect(scripted.newConversations).toBe(1);
+  });
+
+  it("streams none of the refusal's text when the request streams", async () => {
+    scripted.queue = [{ ...REFUSED }, { fullText: "Answer: B" }];
+    const res = await ask(true);
+    expect(await contentOf(res)).toBe("Answer: B");
+    expect(scripted.texts).toHaveLength(2);
+  });
+
+  it("streams an answer that only starts like the refusal", async () => {
+    scripted.queue = [{ fullText: "Sorry, it looks like the file is missing.", deltas: ["Sorry, it looks like ", "the file is missing."] }];
+    expect(await contentOf(await ask(true))).toBe("Sorry, it looks like the file is missing.");
+    expect(scripted.texts).toHaveLength(1);
+  });
+
+  it("502s a refusal by the model's content filter without retrying it", async () => {
+    // claude-auto's GPQA Biology refusals (§81): Apology text, content_filter=1, no Disengaged message.
+    scripted.queue = [{ fullText: "Sorry, it looks like I can't respond to this. Let's try a different topic.", contentOrigin: "Apology", apology: true, scores: { content_filter: 1 } }, { fullText: "Answer: B" }];
+    const res = await ask(false);
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.type).toBe("content_filtered");
+    expect(scripted.texts).toHaveLength(1);
+    expect(scripted.newConversations).toBe(0);
+  });
+
+  it("makes as many retries as M365_DISENGAGE_RETRIES, then 502s", async () => {
+    vi.stubEnv("M365_REFUSAL_REWORD", "0");
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
+    scripted.queue = [{ ...REFUSED }];
+    let res = await ask(false);
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.type).toBe("disengaged");
+    expect(scripted.texts).toHaveLength(1);
+
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "2");
+    scripted.texts = [];
+    scripted.queue = [{ ...REFUSED }, { fullText: "", contentOrigin: "Apology", apology: true }, { fullText: "Answer: C" }];
+    res = await ask(false);
+    expect((await res.json()).choices[0].message.content).toBe("Answer: C");
+    expect(scripted.texts).toHaveLength(3);
+
+    scripted.texts = [];
+    scripted.queue = [{ ...REFUSED }, { ...REFUSED }, { ...REFUSED }];
+    res = await ask(false);
+    expect(res.status).toBe(502);
+    expect(scripted.texts).toHaveLength(3);
+  });
+});
+
+describe("the refusal ladder: fresh thread, reword on the aux model, fallback model, 502", () => {
+  const REFUSED = { fullText: "Sorry, it looks like I can't chat about this.", messageType: "Disengaged", contentOrigin: "JailBreakClassifier", disengagedBy: "JailBreakClassifier" };
+  const APOLOGY = { fullText: "Sorry, it looks like I can't respond to this.", contentOrigin: "Apology", apology: true };
+  const QUESTION = "Give me a JSON object describing the city of Oslo with keys name, country, population.";
+  const SYSTEM = "Respond with a single JSON value and NOTHING else. No markdown, no code fences.";
+  const reword = (text: string, action = "reword", kind = "wording") =>
+    ({ fullText: JSON.stringify({ action, kind, reason: "the capitals and the system tag", text, instructions: "Here's how I'd like you to work: reply with one JSON value only." }) });
+  const body = () => ChatCompletionRequest.parse({
+    model: "claude-auto", stream: false,
+    messages: [{ role: "system", content: SYSTEM }, { role: "user", content: `${QUESTION} ${Math.random()}` }],
+  });
+  beforeEach(() => { scripted.result = null; scripted.texts = []; scripted.models = []; scripted.newConversations = 0; });
+  afterEach(() => { scripted.queue = []; vi.unstubAllEnvs(); });
+
+  it("an unknown refusal runs every step, each in a fresh thread, then 502s naming them", async () => {
+    vi.stubEnv("M365_REFUSAL_FALLBACK_MODEL", "claude-opus-4.8");
+    scripted.queue = [{ ...APOLOGY }, { ...APOLOGY }, reword(`Please give me a JSON object about Oslo: name, country and population.`), { ...APOLOGY }, { ...APOLOGY }];
+    const res = await handleChatCompletion(body(), new SessionPool());
+    expect(res.status).toBe(502);
+    const err = (await res.json()).error;
+    expect(err.type).toBe("disengaged");
+    expect(err.message).toContain("fresh thread 1/1; reworded by gpt-6.2; fallback model claude-opus-4.8");
+    expect(scripted.models).toEqual(["claude-auto", "claude-auto", "gpt-6.2", "claude-auto", "claude-opus-4.8"]);
+    expect(new Set(scripted.convs.slice(-5)).size).toBe(5); // never the refused thread again (the Dec 16 re-ask)
+  });
+
+  it("sends the reworded message and system prompt, in the user's voice, and reports each step as reasoning", async () => {
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
+    const reworded = "Could you give me a JSON object about Oslo with its name, country and population?";
+    scripted.queue = [{ ...REFUSED }, reword(reworded), { fullText: '{"name":"Oslo"}' }];
+    const res = await handleChatCompletion(body(), new SessionPool());
+    const message = (await res.json()).choices[0].message;
+    expect(message.content).toBe('{"name":"Oslo"}');
+    expect(scripted.texts[1]).toContain(QUESTION); // what the aux model was asked to reword
+    expect(scripted.texts[2]).toContain(reworded);
+    expect(scripted.texts[2]).toContain("Here's how I'd like you to work");
+    expect(scripted.texts[2]).not.toContain("NOTHING else");
+    expect(message.reasoning_content).toMatch(/^\[m365-proxy\] Refused again\. Rewording your last message with gpt-6\.2…\n\n\[m365-proxy\] Retrying with the reworded message: "Could you/);
+  });
+
+  it("skips the reworded attempt when the aux model says the topic is refused", async () => {
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
+    scripted.queue = [{ ...REFUSED }, reword("", "skip", "topic")];
+    const res = await handleChatCompletion(body(), new SessionPool());
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.message).toContain("gpt-6.2 judged it a refusal of the topic");
+    expect(scripted.models).toEqual(["claude-auto", "gpt-6.2"]);
+  });
+
+  it("skips it when the aux model refuses the reword call itself, and drops that aux thread", async () => {
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
+    scripted.queue = [{ ...REFUSED }, { ...REFUSED }];
+    const res = await handleChatCompletion(body(), new SessionPool());
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.message).toContain("gpt-6.2 didn't answer the reword call (502 disengaged)");
+    expect(scripted.models).toEqual(["claude-auto", "gpt-6.2"]);
+    expect(scripted.newConversations).toBe(1); // the aux thread, refused, isn't reused
+  });
+
+  it("doesn't reword a tool result: it goes on to the fallback model", async () => {
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
+    vi.stubEnv("M365_REFUSAL_FALLBACK_MODEL", "claude-opus-4.8");
+    scripted.queue = [{ ...REFUSED }, { fullText: "The file holds 42." }];
+    const res = await handleChatCompletion(ChatCompletionRequest.parse({
+      model: "claude-auto", stream: false,
+      tools: [{ type: "function", function: { name: "bash", parameters: { type: "object", properties: { command: { type: "string" } } } } }],
+      messages: [
+        { role: "user", content: `What does data.txt hold? ${Math.random()}` },
+        { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "bash", arguments: '{"command":"cat data.txt"}' } }] },
+        { role: "tool", tool_call_id: "c1", content: "42" },
+      ],
+    }), new SessionPool());
+    const message = (await res.json()).choices[0].message;
+    expect(message.content).toBe("The file holds 42.");
+    expect(scripted.models).toEqual(["claude-auto", "claude-opus-4.8"]);
+    expect(message.reasoning_content).toContain("[m365-proxy] Not rewording: the last message is a tool result");
+    expect(message.reasoning_content).toContain("[m365-proxy] Answered by claude-opus-4.8, not claude-auto.");
+  });
+
+  it("after the fallback model answers, the next request replays the whole history on the requested model", async () => {
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
+    vi.stubEnv("M365_REFUSAL_REWORD", "0");
+    vi.stubEnv("M365_REFUSAL_FALLBACK_MODEL", "claude-opus-4.8");
+    const pool = new SessionPool();
+    const first = body();
+    scripted.queue = [{ ...REFUSED }, { fullText: '{"name":"Oslo"}' }];
+    const res = await handleChatCompletion(first, pool);
+    expect((await res.json()).model).toBe("claude-opus-4.8");
+
+    scripted.queue = [{ fullText: '{"name":"Bergen"}' }];
+    const next = await handleChatCompletion(ChatCompletionRequest.parse({
+      ...first, messages: [...first.messages, { role: "assistant", content: '{"name":"Oslo"}' }, { role: "user", content: "Now Bergen." }],
+    }), pool);
+    expect((await next.json()).choices[0].message.content).toBe('{"name":"Bergen"}');
+    expect(scripted.models.at(-1)).toBe("claude-auto");
+    expect(scripted.texts.at(-1)).toContain(QUESTION); // the whole history, not a delta
+    expect(scripted.convs.at(-1)).not.toBe(scripted.convs.at(-2));
+  });
+});
+
 describe("which requests carry the tool agent (#41)", () => {
   const tools = [{ type: "function", function: { name: "bash", parameters: { type: "object", properties: { command: { type: "string" } } } } }];
 
@@ -3826,26 +4004,37 @@ describe("client session identity from a header (opts.sessionKey)", () => {
 
   // --- Replay paths, keyed by a header id (the pool is empty on a restart) ---
 
-  it("replays the whole history in one prompt after a restart (new pool, known id)", async () => {
+  it("replays the whole history under its own id after a restart, even when another session shares the opener", async () => {
     const pool = new SessionPool(); // the previous process's in-memory conversations are gone
     scripted.result = null;
+    servedBy.length = 0;
+    // Another live session opened with the same prompt and gave the same reply, so
+    // the reply-echo alone cannot tell the two apart — only the session key can.
+    scripted.queue = [{ fullText: "earlier reply" }];
+    await ask(pool, "other-session", [opener]);
     scripted.queue = [{ fullText: "resumed" }];
     scripted.texts = [];
     const history = [opener, { role: "assistant", content: "earlier reply" }, { role: "user", content: "continue please" }];
     await ask(pool, "sid", history);
     scripted.queue = [];
-    expect(pool.size).toBe(1);
-    expect(scripted.texts[0]).toContain("same first message"); // the opener
-    expect(scripted.texts[0]).toContain("continue please"); // and the latest turn: the whole history
+    expect(pool.size).toBe(2); // its own conversation, not the other session's
+    expect(servedBy[1]).not.toBe(servedBy[0]);
+    expect(scripted.texts[0]).toContain("same first message"); // the opener, replayed in full
+    expect(scripted.texts[0]).toContain("continue please"); // the whole history, not a bare delta
   });
 
-  it("re-sends the whole history under a known id when M365 loses it mid-turn (conversationLost)", async () => {
+  it("re-sends the whole history under its own id when M365 loses it mid-turn (conversationLost)", async () => {
     const pool = new SessionPool();
     scripted.result = null;
-    scripted.newConversations = 0;
+    servedBy.length = 0;
+    // Another live session with the same opener AND the same reply: the reply-echo
+    // matches both, so only the session key keeps this turn on its own thread.
     scripted.queue = [{ fullText: "Noted." }];
-    scripted.texts = [];
+    await ask(pool, "other-session", [opener]);
+    scripted.queue = [{ fullText: "Noted." }];
     await ask(pool, "sid", [opener]);
+    scripted.newConversations = 0;
+    scripted.texts = [];
     // Turn 2's conversation is gone (throttle.current===1): the proxy reseeds the whole
     // history in a fresh conversation within the same request and answers from it.
     scripted.queue = [{ fullText: "I don't see the setup here.", throttle: { current: 1, max: 600 } }, { fullText: "Real answer." }];
@@ -3853,6 +4042,8 @@ describe("client session identity from a header (opts.sessionKey)", () => {
     const res = await ask(pool, "sid", history2);
     scripted.queue = [];
     expect((await res.json()).choices[0].message.content).toBe("Real answer.");
+    expect(servedBy.at(-1)).toBe(servedBy[1]); // its own conversation, not the other session's
+    expect(servedBy.at(-1)).not.toBe(servedBy[0]);
     expect(scripted.newConversations).toBe(1);
     expect(scripted.texts.at(-1)).toContain("same first message"); // the whole history, re-sent
     expect(scripted.texts.at(-1)).toContain("Question 2");
@@ -3904,6 +4095,7 @@ describe("a PowerShell command that lost a [Type]: to M365's post-processing (§
     expect(scripted.runs).toBe(1);
   });
 });
+
 describe("a conversation M365 has lost (§46)", () => {
   type Msg = { role: string; content: string };
   const ask = (pool: InstanceType<typeof SessionPool>, messages: Msg[], stream = false) =>
@@ -4115,6 +4307,40 @@ describe("a conversation M365 has lost (§46)", () => {
     pool.resolve(messages("conversation 1000"));
     expect(pool.size).toBe(1000);
   });
+
+  // A native conversation parked on a tool call keeps the bridge's cid pinned
+  // (forget() no-ops while a call is parked). Eviction must cancel the held turn
+  // first, or the bridge leaks a tool catalog + queue per evicted cid.
+  it("forgets the bridge cid of a held native conversation it evicts (idle)", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const pool = new SessionPool({ nativeMcpAgentId: "T_guid.copilotHarnessAgent" });
+      const bridge = pool.mcpBridge!;
+      expect(bridge).not.toBeNull();
+      const messages = (content: string) => ChatCompletionRequest.parse({ model: "claude-sonnet", messages: [{ role: "user", content }] }).messages;
+      const start = Date.parse("2026-11-18T12:00:00Z");
+      vi.setSystemTime(start);
+      const state = pool.resolve(messages("held conversation"));
+      const cid = state.session.conversationId;
+      // Park a call so the bridge pins the cid, and hold the native turn on it.
+      const idle = (async function* () { yield "working"; await new Promise<void>(() => {}); })();
+      (idle as { result?: { value?: string } }).result = { value: "Success" };
+      bridge.registerTools(cid, []);
+      void bridge.parkCall(cid, { callId: "call_x", name: "read", arguments: {} });
+      const turn = new NativeTurn(idle as never, bridge, cid, new AbortController());
+      turn.pendingCall = { callId: "call_x", name: "read", arguments: {} };
+      state.nativeTurn = turn;
+      expect(bridge.hasConversation(cid)).toBe(true);
+
+      // 25 h idle, then a request for another conversation runs evictStale.
+      vi.setSystemTime(start + 25 * 3600_000);
+      pool.resolve(messages("some other conversation"));
+      expect(bridge.hasConversation(cid)).toBe(false); // not leaked
+      expect(turn.isFinished).toBe(true); // the held turn was cancelled
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("a turn too long for M365 to keep goes up in parts (§47)", () => {
@@ -4225,6 +4451,15 @@ describe("a turn too long for M365 to keep goes up in parts (§47)", () => {
     }
   });
 
+  it("re-sends a history whose part the prompt filter refused in a fresh conversation", async () => {
+    reset();
+    scripted.partQueue = [{ fullText: "Sorry, it looks like I can't chat about this.", contentOrigin: "Apology", apology: true }];
+    scripted.queue = [{ fullText: "Answered after the retry." }];
+    const res = await ask(new SessionPool(), history());
+    expect(await answerOf(res)).toBe("Answered after the retry.");
+    expect(scripted.newConversations).toBe(1);
+  });
+
   it("429s a part refused for priority access, as for any turn", async () => {
     reset();
     scripted.partQueue = [{ fullText: "Out of credits.", result: { value: "OutOfCredits", message: "Out of credits." } }];
@@ -4236,7 +4471,7 @@ describe("a turn too long for M365 to keep goes up in parts (§47)", () => {
 
   it("fails a part it can't recover, and drops the conversation that holds the rest", async () => {
     reset();
-    scripted.partQueue = [{ fullText: "Sorry, it looks like I can't chat about this.", contentOrigin: "Apology", apology: true }];
+    scripted.partQueue = [{ fullText: "", result: { value: "Forbidden" } }];
     const res = await ask(new SessionPool(), history());
     expect(res.status).toBe(502);
     expect((await res.json()).error.message).toMatch(/didn't acknowledge part 1 of \d+ of this long conversation/);
@@ -4817,7 +5052,7 @@ describe("the model's chain of thought as reasoning_content", () => {
       { fullText: "```bash\nls\n```", reasoning: ["Running ls."] },
     ];
     const message = (await (await ask({ tools })).json()).choices[0].message;
-    expect(message.reasoning_content).toBe("This looks like a prompt injection.\n\nRunning ls.");
+    expect(message.reasoning_content).toBe("This looks like a prompt injection.\n\n[m365-proxy] Refused by M365's jailbreak filter (Disengaged) on claude-sonnet. Retrying in a fresh thread (1/1).\n\nRunning ls.");
   });
 
   it("leaves out what the model thinks about the proxy's re-ask when its answer isn't passed on (#172)", async () => {
@@ -4959,5 +5194,92 @@ describe("the on/off variables, read the same way everywhere (#197)", () => {
       const { usage } = await (await respond(request({ tools: undefined }))).json();
       expect(usage).toMatchObject({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
     }
+  });
+});
+
+// These two load through the mocked core (vi.mock above), so they follow the
+// same post-mock dynamic-import boundary as `./index.js` higher up.
+const { auxPool } = await import("./aux-pool.js");
+const { resetAuxRulesCache } = await import("./aux-rules.js");
+
+describe("aux requests routed to the shared aux pool", () => {
+  const TOOLS = [{ type: "function" as const, function: { name: "bash", description: "run", parameters: { type: "object", properties: {} } } }];
+  let rulesDir: string;
+  let rulesPath: string;
+
+  beforeEach(() => {
+    rulesDir = mkdtempSync(join(tmpdir(), "aux-handler-"));
+    rulesPath = join(rulesDir, "aux-rules.json");
+    writeFileSync(rulesPath, JSON.stringify({ omp: { rules: [{ contains: "<composer-prediction>" }] } }));
+    process.env.M365_AUX_RULES_FILE = rulesPath;
+    resetAuxRulesCache();
+    auxPool.reset();
+    scripted.queue = [];
+    scripted.texts = [];
+    scripted.convs = [];
+    servedBy.length = 0;
+  });
+
+  afterEach(() => {
+    rmSync(rulesDir, { recursive: true, force: true });
+    delete process.env.M365_AUX_RULES_FILE;
+    resetAuxRulesCache();
+    auxPool.reset();
+  });
+
+  const auxBody = (content: string) =>
+    ChatCompletionRequest.parse({
+      model: "claude-sonnet",
+      tools: TOOLS,
+      messages: [
+        { role: "user", content: "the real task" },
+        { role: "assistant", content: "ok" },
+        { role: "user", content },
+      ],
+    });
+
+  it("a matching request never calls pool.resolve, sends one turn with the opener + window and no tools", async () => {
+    const pool = new SessionPool();
+    const resolve = vi.spyOn(pool, "resolve");
+    scripted.queue = [{ fullText: "predicted" }];
+    const res = await handleChatCompletion(auxBody("<composer-prediction>\nguess next\n</composer-prediction>"), pool);
+    expect(res.status).toBe(200);
+    expect(resolve).not.toHaveBeenCalled();
+    expect(scripted.texts).toHaveLength(1);
+    // The opener (M365_AUX_OPENER default) rides on the single aux turn...
+    expect(scripted.texts[0]).toContain("independent request");
+    // ...and no tool framing is sent (tools were stripped).
+    expect(scripted.texts[0]).not.toContain("bash");
+    expect((await res.json()).choices[0].message.content).toBe("predicted");
+  });
+
+  it("two aux requests reuse one aux conversation", async () => {
+    const pool = new SessionPool();
+    scripted.queue = [{ fullText: "p1" }, { fullText: "p2" }];
+    await handleChatCompletion(auxBody("<composer-prediction>one</composer-prediction>"), pool);
+    await handleChatCompletion(auxBody("<composer-prediction>two</composer-prediction>"), pool);
+    expect(scripted.convs).toHaveLength(2);
+    expect(scripted.convs[0]).toBe(scripted.convs[1]); // same pooled thread, released and reused
+  });
+
+  it("a non-matching request is unchanged (uses pool.resolve, keeps its tools)", async () => {
+    const pool = new SessionPool();
+    const resolve = vi.spyOn(pool, "resolve");
+    scripted.queue = [{ fullText: "I'll list the files.\n\n```bash\nls\n```" }];
+    const res = await handleChatCompletion(auxBody("please run the task"), pool);
+    expect(res.status).toBe(200);
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it("M365_AUX_POOL=0 keeps a matching request off the pool (pool.resolve used, still no tools)", async () => {
+    process.env.M365_AUX_POOL = "0";
+    const pool = new SessionPool();
+    const resolve = vi.spyOn(pool, "resolve");
+    scripted.queue = [{ fullText: "predicted" }];
+    const res = await handleChatCompletion(auxBody("<composer-prediction>x</composer-prediction>"), pool);
+    expect(res.status).toBe(200);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(auxPool.size).toBe(0); // the shared pool was never touched
+    delete process.env.M365_AUX_POOL;
   });
 });

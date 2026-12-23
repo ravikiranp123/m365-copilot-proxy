@@ -111,3 +111,59 @@ ato account, HOME=/tmp/m365-ato-home, dev origin on `:4241`.
   upstream error.`
 - No Disengaged/Apology wording on these native turns (the earlier agent+tool Disengaged was the prompt path).
   Stopped after the one prompt per the "report frames, no retry loops" rule.
+
+## 79. Dec 22 2026 — native MCP per model on StreamHub (proxy logs, no new turns)
+
+**Question.** Native tool calling was first verified on Chathub, where it needs no per-model setting
+(docs/native-mcp.md, *Live verification*). On StreamHub, which models make native tool calls (an HTTP
+`tools/call` to `/mcp`), on a conversation's first turn and on later turns, and what does each model need?
+
+**Method.** Read from the 15 per-profile logs of the multi-process build (`~/.config/opencode-m365/profiles/*/debug.log`,
+Dec 15–21) and the single-process log (`debug.log`, Dec 22). A native turn is a `[model] run:` / `runNative:` line with
+a declarative agent; its transport is the next `Routing:` line; a turn "has calls" when a `tools/call … parked` line
+names its CID before the CID's next turn. A turn that needed no tool counts as a miss, so the rates are lower bounds.
+The settings were rolled out by date, not logged per turn: FluxV4 per model from Dec 20 (F71.24), the direct-call
+hint from Dec 21 (F71.25).
+
+### F229 — on StreamHub, a first turn makes native calls on every model tested 🟢
+
+Opus 4.8 14 of 18 first turns and GPT-6.1 Sol 6 of 6 (Dec 22, per-profile logs); Opus 5.5 11 of 12 conversations
+(single-process log, Dec 22), up to 19–20 calls in one turn, consistent with F71.27's 20-call cap. The Dec 21 step-7b
+empty Opus 4.8 turns (above) predate the direct-call hint.
+
+### F230 — later turns need a per-model setting 🟡 (lower bounds; see the caveat)
+
+StreamHub turns after the first (turn ≥ 1) with at least one parked call:
+
+| Model | Before the setting | With it | Setting |
+|---|---|---|---|
+| Opus 4.8 included | 38/84 (Dec 15–20) | 255/269 Dec 21, 80/81 Dec 22 | direct-call hint |
+| Opus 5.5 paid | 10/25 | 97/143 Dec 21, 70/80 Dec 22 | direct-call hint |
+| GPT-6 Sol included | 0/26 (to Dec 19) | 19/22 (Dec 20) | FluxV4 |
+| GPT-6.1 Sol included | 0/9 (Dec 20) | 3/8 (Dec 21) | FluxV4 |
+| GPT-6.2 Sol included | — | 2/5 (Dec 20) | FluxV4 |
+| Sonnet 5.5 paid | — | 6/6, no setting | neither |
+| Sonnet 4.6 included | — | 7/17, no setting | neither (FluxV4 → `InternalError`, F71.24) |
+
+**Caveat.** A turn ≥ 1 can be an omp composer prediction that reached the main conversation (no aux rules file was
+installed): every Opus 5.5 turn 1 in the single-process log on Dec 22 was one (10 of 10). A prediction needs no tool,
+so a low count is not evidence against a setting. The per-profile counts were not re-split this way.
+
+The shipped settings follow this table (`config/native-models.json`, `streamhub` overlay): FluxV4 for the three GPT
+Sol models, the direct-call hint for both Opus models, nothing for the Sonnets. The hint's current wording
+(`475bb76`) is shorter than F71.25's and doesn't list the tool names; Opus 5.5 later turns made calls with it in use
+on Dec 22–23. Not A/B'd.
+
+### F231 — StreamHub turns rarely carry `throttling.metering` 🟢
+
+4 StreamHub turns carried it, all `Claude_Opus` (Dec 22); no other StreamHub tone did, in about 600 turns. Treat
+StreamHub as unmetered for accounting: a profile used over StreamHub keeps its last Chathub reading.
+
+### Open
+
+- **GPT-6.3 Astra.** Real Astra is served only on the paid scenario and is billed in Copilot credits; on the included
+  scenario the tone is a downgraded model that doesn't reason (docs/m365-copilot-api.md; hypotheses §70, §73 F212). Its
+  StreamHub later turns made no calls (0/49), but that count includes prediction turns. No setting shipped.
+- **`claude-fable-5.1`** (0/6 later turns, before the hint): no setting, too few turns.
+- **`claude-auto`**: a first turn calls tools on StreamHub (1/1 with `read`, hypotheses §80 F234), and its native
+  turns lowered no Opus allowance. Later turns: untested. No setting.

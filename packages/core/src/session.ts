@@ -39,7 +39,8 @@ import {
 } from "./native-actions.js";
 import { createLogger, trunc, FRAME_DIR } from "./log.js";
 import { recordThrottle, recordTurn } from "./turn-budget.js";
-import { parseMetering, meteredAllowance, METERED_BUDGETS, type MeteredBudget } from "./priority-access.js";
+import { parseMetering, meteredAllowance, noteMeteringReading, METERED_BUDGETS, type MeteredBudget } from "./priority-access.js";
+import { recordMetering } from "./metering-store.js";
 
 const RS = "\x1E";
 const log = createLogger("session");
@@ -460,11 +461,17 @@ export interface ChatTurnOptions {
    *  file-upload.ts). */
   images?: (ImageAnnotation | FileAnnotation)[];
   /** Called with each piece of the model's chain of thought as it arrives
-   *  (ChainOfThoughtComposer); the whole of it is `stream.reasoning`. */
-  onReasoning?: (delta: string) => void;
+   *  (ChainOfThoughtComposer); the whole of it is `stream.reasoning`. The optional
+   *  second argument is the chain-of-thought message id, so a consumer can count
+   *  distinct thinking blocks rather than streamed deltas. */
+  onReasoning?: (delta: string, messageId?: string) => void;
   /** The request's `reasoning_effort`, sent as the turn's `thinkingLevel` when
    *  the tone takes one (copilot.ts `thinkingLevelFor`). */
   reasoningEffort?: string;
+  /** Send this turn on this transport and scenario, agent-less, instead of the
+   *  model's own routing. The metering warmup uses it: only a Chathub turn under
+   *  the paid scenario carries `throttling.metering` (scripts/metering.mjs). */
+  route?: { transport: "chathub" | "streamhub"; scenario: string; licenseType: string };
 }
 
 export interface CopilotSessionOptions {
@@ -653,7 +660,9 @@ export class CopilotSession {
     const thinkingLevel = thinkingLevelFor(tone, opts?.reasoningEffort);
     // Native MCP shapes routing and the StreamHub request (native-request.ts);
     // agent-less turns are unchanged.
-    const { nativeMcpAgent, transport, scenario, licenseType, extraVariants } = nativeTurnRouting(model, this.agentId, this.nativeMcp);
+    const { nativeMcpAgent, transport, scenario, licenseType, extraVariants } = opts?.route
+      ? { ...opts.route, nativeMcpAgent: false, extraVariants: [] }
+      : nativeTurnRouting(model, this.agentId, this.nativeMcp);
     const streamHub = transport === "streamhub";
     log.info(`Routing: tone=${tone}${thinkingLevel ? `, thinkingLevel=${thinkingLevel}` : ""}, scenario=${scenario}, licenseType=${licenseType}, transport=${transport}`);
     const params = streamHub
@@ -713,6 +722,11 @@ export class CopilotSession {
       let throttleInfo: { current: number; max: number } | null = null;
       let contentOrigin: string | null = null;
       let sawApology = false;
+      let disengagedBy: string | null = null;
+      const noteDisengaged = (m: { messageType?: string; contentOrigin?: string; hiddenText?: string; text?: string }) => {
+        if (m.messageType !== "Disengaged" || disengagedBy) return;
+        disengagedBy = m.contentOrigin || m.hiddenText || m.text?.trim() || "Disengaged";
+      };
       let messageType: string | null = null;
       let messageId: string | null = null;
       // Highest per-component score across all messages this turn. The most
@@ -832,6 +846,9 @@ export class CopilotSession {
         },
         get apology() {
           return sawApology;
+        },
+        get disengagedBy() {
+          return disengagedBy;
         },
         get messageType() {
           return messageType;
@@ -1304,6 +1321,8 @@ export class CopilotSession {
       const noteThrottling = (t: any) => {
         throttleInfo = { current: t.numUserMessagesInConversation, max: t.maxNumUserMessagesInConversation };
         metering = parseMetering(t.metering);
+        recordMetering(metering);
+        noteMeteringReading(metering);
         for (const [budget, { label }] of Object.entries(METERED_BUDGETS)) {
           const left = meteredAllowance(metering, budget as MeteredBudget);
           if (left) log.info(`${label} priority access left: ${left.daily ?? "?"} today, ${left.weekly ?? "?"} this week`);
@@ -1313,9 +1332,10 @@ export class CopilotSession {
       // A chain-of-thought snapshot (an update's, or the final item's restatement).
       const noteThought = (m: { contentOrigin?: unknown; messageId?: unknown; text?: unknown }) => {
         if (m.contentOrigin !== "ChainOfThoughtSummary" || typeof m.text !== "string") return;
-        const piece = thoughts.add(typeof m.messageId === "string" ? m.messageId : "", m.text);
+        const mid = typeof m.messageId === "string" ? m.messageId : "";
+        const piece = thoughts.add(mid, m.text);
         if (!piece || !onReasoning) return;
-        try { onReasoning(piece); } catch (e) { log.error("onReasoning failed:", (e as Error).message); }
+        try { onReasoning(piece, mid || undefined); } catch (e) { log.error("onReasoning failed:", (e as Error).message); }
       };
 
       const noteResult = (value: string, errorCode?: string, message?: string) => {
@@ -1359,6 +1379,7 @@ export class CopilotSession {
               captureImages(m);
               if (m.contentOrigin) contentOrigin = m.contentOrigin;
               if (m.contentOrigin === "Apology") sawApology = true;
+              noteDisengaged(m);
               if (m.messageType) messageType = m.messageType;
               if (m.messageId) messageId = m.messageId;
               if (m.scores) {
@@ -1503,6 +1524,7 @@ export class CopilotSession {
               captureImages(m);
               if (m.contentOrigin) contentOrigin = m.contentOrigin;
               if (m.contentOrigin === "Apology") sawApology = true;
+              noteDisengaged(m);
               if (m.messageType) messageType = m.messageType;
               if (m.messageId) messageId = m.messageId;
               if (typeof m.turnCount === "number") turnCountServer = m.turnCount;

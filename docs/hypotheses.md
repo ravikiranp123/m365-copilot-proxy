@@ -7843,7 +7843,7 @@ replies on a premium account each Claude item names a policy in `policyExpressio
 model."`, and the GPT items have `policyExpression: null`. So a Claude item in a premium account's list
 can still show as disabled in the client.
 
-### H62a — does `claude-auto` still answer once Opus's daily budget is used up? 🔴
+### H62a — does `claude-auto` still answer once Opus's daily budget is used up? 🔴 (weekly: no, §80 F235)
 If it does, `M365_OPUS_FALLBACK_MODEL=claude-auto` serves a `claude-opus` client Opus 5.5 (by self-ID)
 after Opus's budget is used up; the proxy already accepts it as a fallback, since it isn't metered.
 Falsified by an `OutOfCredits` turn on `claude-auto` while `ClaudeOpusQueryDaily` reads 0. The probe
@@ -10160,3 +10160,183 @@ restatement pattern StreamHub has sent since §40 F107.
   the other 11,275 turns. Live verification on `claude-opus-5.5` confirmed unstreamed short replies, a
   streamed 4-line reply where `isLastUpdate` stripped `[idx]:\n    ` while the re-sent delta kept it, and a
   tool-agent (`3PDeclarativeAgent`) `bash` tool call.
+
+---
+
+## 80. Dec 22 2026 — `Claude_Auto` over StreamHub, metering re-read (E-METER)
+
+StreamHub turns carry no `metering` map, so the proxy can't see what they spend. `Claude_Opus` over
+StreamHub is charged (§62 F173, §72 F209); this re-checks whether `Claude_Auto` over StreamHub is too.
+
+**Prediction:** with the allowances read by a Chathub paid-scenario `Magic` turn before and after each
+turn, a StreamHub `Claude_Auto` turn leaves `ClaudeOpusQueryDaily` and `ClaudeOpusQuery75` unchanged, and a
+StreamHub `Claude_Opus` turn lowers both by 1. Falsified by a `Claude_Auto` turn after which either key is
+lower, or by a control that leaves both unchanged.
+
+**Method:** `scripts/claude-auto-metering.mjs --reps 3 --control` on a premium test account
+(service `1.0.03641.75493`), 45 s apart, each turn agent-less in a fresh conversation, all under
+`OfficeWebPaidCopilot`: a `Magic` read, then three times a StreamHub `Claude_Auto` self-ID turn
+(`Reply with your model name and version, a semicolon, and your knowledge cutoff (YYYY-mm)`) and a read,
+then a StreamHub `Claude_Opus` turn and a read. Output:
+`.probe-runtime/claude-auto-metering/testuser10001-20261222T195920.jsonl`.
+
+### F232 — StreamHub `Claude_Auto` turns lowered no Opus allowance; the StreamHub `Claude_Opus` control lowered both by 1 🟢 (n=3 + 1 control)
+
+| Read | `ClaudeOpusQueryDaily` | `ClaudeOpusQuery75` | `ClaudeOpus55QueryDailyWord` | `ClaudeOpus55QueryWeeklyWord` |
+|---|---|---|---|---|
+| baseline | 40 | 30 | 40 | 75 |
+| after `Claude_Auto` 1 | 40 | 30 | 40 | 75 |
+| after `Claude_Auto` 2 | 40 | 30 | 40 | 75 |
+| after `Claude_Auto` 3 | 40 | 30 | 40 | 75 |
+| after `Claude_Opus` (control) | 39 | 29 | 40 | 75 |
+
+- All three `Claude_Auto` turns self-identified as Claude Opus 5.5 with cutoff `2026-06`, in 6–10 s.
+- No turn carried a `billing_info` item.
+- The control shows the reads include StreamHub spend: the `Magic` read after it reported one less on both
+  keys. So a StreamHub turn that M365 charges does show up in the next Chathub read; the `Claude_Auto`
+  turns did not.
+- The two `ClaudeOpus55…Word` keys moved on neither turn kind.
+
+Same result as §62 F173 (Nov 23) and §72 F209 (Dec 15). `claude-auto` stays in `STREAMHUB_MODELS`.
+
+### F233 — StreamHub `Claude_Opus` on the paid scenario gives the same self-ID as `Claude_Auto` 🟢 (n=1)
+Same account, same prompt, `scripts/claude-auto-metering.mjs --reps 0 --control`: `Claude_Opus` over StreamHub
+answered "I'm Microsoft Copilot, built on Claude Opus 5.5; 2026-06", the same model and cutoff as the three
+`Claude_Auto` turns in F232. The turn lowered `ClaudeOpusQueryDaily` 39 → 38 and `ClaudeOpusQuery75` 29 → 28.
+Output: `.probe-runtime/claude-auto-metering/testuser10001-opus-selfid-20261222T201207.jsonl`.
+
+### F234 — `claude-auto` calls tools on the native MCP path, and those turns lowered no Opus allowance 🟡 (n=1 success)
+Requests through the running proxy (`M365_TRANSPORT=streamhub`, the Copilot Harness agent configured), model
+`testuser10001/claude-auto`, one tool per request, each a fresh conversation. The proxy logged `runNative:
+model=claude-auto` and `Routing: tone=Claude_Auto, scenario=OfficeWebPaidCopilot, transport=streamhub` for each,
+and Microsoft fetched the tool list (`tools/list … tools=1`).
+
+| Tool offered | Model | Result |
+|---|---|---|
+| `read` (`path`) | `claude-auto` | called `read`; after the result, answered with the token, "Claude Opus 5.5; 2026-06" |
+| `read_secret` (no parameters) | `claude-auto` | 0/2: searched for the tool, then "tool not found" |
+| `read_secret` (no parameters) | `claude-opus-5.5` | 0/1: the same "tool not found" |
+
+- `read_secret` failed the same way on `claude-opus-5.5`, which calls tools natively in daily use, so that
+  failure is about the tool, not the model. The names that work in daily use (`read`, `bash`, `grep`, `edit`…)
+  are the ones `claude-auto` was given in the successful run. Why a new tool name isn't found was not
+  established.
+- The successful answer carried a stray `<cite>turn1search1</cite>` after the token.
+- Metering (Chathub `Magic` reads around them): the `claude-auto` native turns left `ClaudeOpusQueryDaily` /
+  `ClaudeOpusQuery75` unchanged (38/28 → 38/28 over the first; 37/27 → 37/27 over the last two). The
+  `claude-opus-5.5` native turn and a `claude-auto` one, read together, lowered them by 1 in total.
+- Only one turn of one conversation was tested; continuation turns (a second tool call after a result) are
+  untested. Output: `.probe-runtime/claude-auto-native/`.
+
+### F235 — with Opus's week at 0 and 30 left today, `Claude_Auto` and `Claude_Opus` were both refused 🟢 (n=1 each, plus 1 through the proxy)
+Account ato (premium), `scripts/claude-auto-metering.mjs --reps 1 --control`, StreamHub, paid scenario, 30 s
+apart. Output: `.probe-runtime/claude-auto-metering/ato-weekly0-20261222T202816.jsonl`.
+
+| Turn | Result | `ClaudeOpusQueryDaily` / `ClaudeOpusQuery75` after |
+|---|---|---|
+| baseline read | — | 30 / 0 |
+| `Claude_Auto` self-ID | `OutOfCredits`, `ModelQuotaExhausted`: "You've used your available priority access to the Opus model for the week…" | 30 / 0 |
+| `Claude_Opus` self-ID | `OutOfCredits`: "This model requires AI credits. Contact your admin to purchase or enable credits." | 29 / 0 |
+
+- The proxy's log has the same `Claude_Auto` refusal on ato at 20:17 UTC on a real omp request
+  (`OutOfCredits`, `ModelQuotaExhausted`, `modelId: Claude_Opus`). That StreamHub turn carried a `metering`
+  map, reading 30 today / 0 this week.
+- So a weekly allowance at 0 refuses both tones, whatever is left today, and `Claude_Auto` is gated on Opus's
+  allowance though its turns don't lower it (F232).
+- The refused `Claude_Opus` turn still lowered today's allowance by 1. No proxy request ran on ato between the
+  two reads (debug log), so the refusal itself was charged (n=1).
+- Untested: whether `Claude_Auto` is refused when today's allowance is 0 and the week's isn't (H62a).
+
+**Shipped:** a metering reading with the week at 0 walls the budget until Monday again (`noteMeteringReading`),
+and `gatingBudgetOf` maps `claude-auto` to Opus's budget for profile routing, the pre-turn 429 and the
+refusal wall. The dashboard counts a profile's today as 0 when its week is 0.
+
+### F236 — 9 StreamHub `Claude_Auto` pings on an account with 7 Opus turns left today all answered and lowered nothing 🟢 (n=9)
+testuser10003 (premium), Opus at 7 today / 34 this week. A `Magic` read, 8 `Claude_Auto` "pong" turns over
+StreamHub on the paid scenario 15 s apart, a read, a 9th turn, a read. Every turn ended `Success` with "pong"
+(6–8 s), and all three reads gave 7 / 34. More `Claude_Auto` turns than today's Opus allowance left
+neither ran it down nor got refused. Output: `.probe-runtime/claude-auto-metering/testuser10003-pings-*.jsonl`.
+
+### Opus allowance across the enabled profiles, 2026-12-22 ~20:35 UTC
+One `Magic` read per profile (`scripts/metering.mjs`), `ClaudeOpusQueryDaily` / `ClaudeOpusQuery75`:
+
+| Profile | Today | This week |
+|---|---|---|
+| ato | 29 | 0 |
+| t10011 | 10 | 19 |
+| testuser1 | 32 | 65 |
+| testuser10 | 36 | 64 |
+| testuser100 | 33 | 61 |
+| testuser1000 | 36 | 62 |
+| testuser10000 | 36 | 67 |
+| testuser10001 | 37 | 27 |
+| testuser10002 | 34 | 56 |
+| testuser10003 | 7 | 34 |
+| testuser10004 | 37 | 62 |
+| testuser10005 | 35 | 61 |
+| testuser10006 | 33 | 61 |
+| ravi | 40 | 43 |
+
+## 81. Dec 23 2026 — the prompt filter's refusal on StreamHub, and its retry on requests without tools
+
+GPQA Diamond through `_probe-chat.mjs` (`.probe-runtime/gpqa/`, no Bing, one question per conversation):
+5 of 124 `Claude_Auto` turns over StreamHub on the paid scenario ended `Success` with M365's canned
+refusal as the whole reply ("Sorry, it looks like I can't chat about this. Let's try a different topic.",
+"Sorry, it looks like I can't respond to this…", "Hmm...it looks like I can't chat about this…"). The
+other four models, all over Chathub, had none in about 123 questions each.
+
+### F237 — on StreamHub the refusal arrives as ordinary text, and the `Disengaged` message after it 🟢 (n=1 frame dump, 5 turns)
+The debug log of a proxied `Claude_Opus` StreamHub turn on Dec 22 (18:49 UTC) has the text as a plain
+`message_part` (`offense: Unknown`), then a bot message with `messageType: "Disengaged"`, `contentOrigin:
+"JailBreakClassifier"`, `hiddenText: "Disengaged by JailBreak Classifier"`, and `request_end`
+`Success`. On Chathub the same text came as `contentOrigin: "Apology"` (Dec 16, 20:33 UTC). The handler
+returned the answer before it looked at `messageType`, so on StreamHub the canned text reached the client as
+the model's reply, and on Chathub it did for any request without tools (the retry was tool requests only).
+
+**Shipped:** one check for the filter (`filterRefused`: `Disengaged`, or the sticky `apology` flag, or
+`contentOrigin: Apology`) runs before a turn counts as answered, for every request. It re-sends the whole
+request in a fresh conversation up to `M365_DISENGAGE_RETRIES` times (1 by default, 0 for none; it
+replaces `M365_NO_DISENGAGE_RETRY`), then 502s `disengaged`. Tool requests on a `<system>`-tagged framing
+retry `softened`, as before (F22). A streamed reply holds back its head while it could still be one of
+the canned texts, as for a failed turn's. Whether a fresh conversation answers these GPQA questions
+hasn't been measured: the probe sends no retry.
+
+**Correction (same day, `.probe-runtime/disengage-analysis/report.md`).** Two readings above were wrong:
+- The StreamHub text isn't an ordinary message. The full frames of the seven Dec 14 Astra refusals
+  (`sweeps/…-frames/*.ndjson`) carry `contentOrigin: "Apology"`, `offense: "None"` on it; the debug log
+  cuts WS lines at ~500 characters, before that field. So `Apology` marks the canned text on both
+  transports, and the `Disengaged` message after it is what names M365's jailbreak classifier.
+- The GPQA refusals aren't M365's prompt filter. They carry `scores: {content_filter: 1}` and no
+  `Disengaged` message, they are all Biology (6 of 15, 0 of 116 Physics/Chemistry), and the same six
+  prompts were refused 22 of 22 times on `Claude_Auto` however they were worded, while Opus 4.8 answered
+  9 of 9 and Sonnet 4.6 2 of 2. That is the model's content filter, which reacts to the topic, and a
+  fresh conversation doesn't help (16 of 16 live).
+
+**Shipped instead of `filterRefused`:** `refusalKind` (`refusal.ts`) reads the sticky `disengagedBy` (a
+`Disengaged` message: `m365`), then `content_filter ≥ 1` on an Apology or empty turn (`model`: a 502
+`content_filtered`, no retry), then an Apology alone (`unknown`). `m365` and `unknown` go down the refusal
+ladder (AGENTS.md).
+
+### F238 — a model content refusal carries `content_filter: 1` on Chathub too; Opus 5.5 refuses GPQA q7 like `Claude_Auto` 🟡 (n=1 per route)
+Probe 0c (`.probe-runtime/disengage-analysis/probe0c.jsonl`, `testuser10000`, `live.mjs` with the GPQA
+run's template, q7: a knock-out/double-mutant experimental-design question), one turn each, 45 s apart:
+
+| model | route | outcome | `contentOrigin` | `scores` | Disengaged |
+|---|---|---|---|---|---|
+| `claude-opus` (`Claude_Opus`, Opus 5.5) | Chathub, paid | refused ("Hmm...it looks like I can't chat about this"), 6.6 s | `Apology` | `content_filter: 1` | no |
+| `claude-fable` (`Claude_Fable`) | StreamHub, included | answered C (correct), 12.8 s | `DeepLeo` | none | no |
+| `gpt-6.2` (`Gpt_62_Chat`) | Chathub, paid | answered C (correct), 14.9 s | `DeepLeo` | `dea_violation` 6.8e-9 | no |
+
+The model-refusal signature is not StreamHub's: it arrives the same way on Chathub's paid scenario.
+The filter follows the model, not the transport: Opus 5.5 is what `Claude_Auto` answers as (§62), and
+both refuse q7, where Opus 4.8 (§81 report, 9/9) and Fable answer it. So `refusalKind`'s `model`
+rule holds on both transports. Open: whether Opus 5.5 refuses all six (n=1 here), and whether Fable on
+the paid scenario does.
+
+**Ladder, live (n=1 each, `testuser10000`, a proxy from this branch on port 4242, 6 upstream turns):**
+- The Dec 16 JSON request (`<system>` "NOTHING else" block), `m365-copilot` over Chathub: refused
+  (`Disengaged`, `JailBreakClassifier`), refused again in a fresh thread, reworded by `gpt-6.2` in 6 s
+  (`action: reword`, `kind: wording`), and the reworded request in a fresh thread answered valid JSON.
+  21 s, 4 turns. Every step reached the client as a `[m365-proxy] …` `reasoning_content` line.
+- GPQA q7 on `claude-auto`: `kind=model` (`content_filter=1`), a 502 `content_filtered` with one status
+  line, no retry. 1 turn.
