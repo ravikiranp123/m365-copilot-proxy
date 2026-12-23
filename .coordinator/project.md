@@ -9,7 +9,7 @@
 - Background notes (read only): /Users/ravi/projects/.coordinator/projects/m365-copilot-proxy.md
 
 ## Current state (2026-12-24)
-- Single worktree: main checkout on `staging` at 7d4434a = `fork/staging`.
+- Single worktree: main checkout on `staging`; `fork/staging` = e13063d (coordinator init pushed).
 - `main` = `origin/main` = ae09c05 (`fork/main` fast-forwarded to it).
 - Last full unit run on 7d4434a: 1995 pass, 0 fail.
 - Working tree: uncommitted `resolve()` debug lines in `packages/proxy-lib/src/handler.ts`
@@ -26,8 +26,9 @@
    Scope: tools not being detected only; bash tool-policy rejections and single failed tool calls
    are out of scope. Next: restart proxy with the debug lines, capture which `resolve` state
    rejects the continuation, then a fix plus a regression test (text turn, aux request, next turn).
+   ON HOLD: the restart reproduction is not approved (spends M365 turns).
 2. Debug lines in handler.ts: stay uncommitted until item 1 is resolved; never part of a
    coordinator commit.
 
 ## Done
-- 2026-12-24: `.coordinator/` and `BOARD.md` initialised.
+- 2026-12-24: `.coordinator/` and `BOARD.md` initialised (e13063d), pushed to `fork/staging`.
