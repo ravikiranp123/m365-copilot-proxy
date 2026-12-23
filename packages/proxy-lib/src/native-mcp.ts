@@ -280,11 +280,11 @@ export interface NativeMcpOptions {
  * fresh turn on the same M365 thread. M365 serves at most 100 tool calls in one
  * turn: later calls come back empty to the model without reaching /mcp (Dec 23:
  * six turns stopped at 99–100 calls, the next turn on each thread called tools
- * again). M365_NATIVE_TURN_CALL_LIMIT, default 90; 0 turns the rollover off.
+ * again). M365_NATIVE_TURN_CALL_LIMIT, default 99; 0 turns the rollover off.
  */
 export function nativeTurnCallLimit(env: Record<string, string | undefined> = process.env): number {
-  const n = Number(env.M365_NATIVE_TURN_CALL_LIMIT ?? 90);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 90;
+  const n = Number(env.M365_NATIVE_TURN_CALL_LIMIT ?? 99);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 99;
 }
 
 /** What a rolled-over turn's last call returns inside the old turn; the real

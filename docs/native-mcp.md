@@ -253,7 +253,7 @@ nothing to the model and never reaches `/mcp`, and the model reports its tools a
 empty (Dec 23: six turns stopped at 99–100 calls; on each thread the next turn
 called tools again). An agent harness can run one turn for most of an hour, so the
 proxy rolls over before the cap: when the result for call
-`M365_NATIVE_TURN_CALL_LIMIT` (default 90; `0` off) comes back, the held call gets
+`M365_NATIVE_TURN_CALL_LIMIT` (default 99; `0` off) comes back, the held call gets
 a placeholder result ("The result of this call is in the next message."), the turn
 is stopped, and a fresh turn on the same M365 thread opens with the real result and
 the "tools stay available" sentence, whatever the model's continuation-hint
