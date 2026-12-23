@@ -5,18 +5,21 @@
       {
         "name": "composer-prediction",
         "contains": "<composer-prediction>",
-        "note": "Next-message prediction side turn. prompts/system/composer-prediction-user.md, user prompt after the side-channel reminder. oh-my-pi @126b2de (2026-12-22)"
+        "sideTurn": "Ephemeral side-channel turn; reuses current conversation context.",
+        "note": "Next-message prediction side turn. prompts/system/composer-prediction-user.md, user prompt after the side-channel reminder. oh-my-pi @126b2de (2026-12-22). Matched only in the side-turn shape (sideTurn), so a user turn that pastes the marker stays on the main thread."
       },
       {
         "name": "title-fork",
         "contains": "<title-request>",
-        "note": "Session title as a side turn (agent-session.ts #forkTitle, prompts/system/title-fork.md). Needs only the recent window."
+        "sideTurn": "Ephemeral side-channel turn; reuses current conversation context.",
+        "note": "Session title as a side turn (agent-session.ts #forkTitle, prompts/system/title-fork.md). Needs only the recent window. Matched only in the side-turn shape (sideTurn), so a user turn that pastes the marker stays on the main thread."
       },
       {
         "name": "progress-check",
         "contains": "<progress-check>",
+        "sideTurn": "Ephemeral side-channel turn; reuses current conversation context.",
         "route": false,
-        "note": "Subagent completion probe side turn (task/completion-probe.ts). Kept on the subagent's main thread: it fires repeatedly and the main thread only sends a delta. Must sit above side-turn-*."
+        "note": "Subagent completion probe side turn (task/completion-probe.ts). Kept on the subagent's main thread: it fires repeatedly and the main thread only sends a delta. Must sit above side-turn. Matched only in the side-turn shape (sideTurn), so a user turn that pastes the marker stays on the main thread."
       },
       {
         "name": "handoff-document",
@@ -25,19 +28,16 @@
         "note": "/handoff and threshold handoff (agent compaction/prompts/handoff-document.md). Its output replaces the session context, so it stays on the main model. Flip route to true to send it to the pool with full context."
       },
       {
-        "name": "side-turn-system",
-        "in": "system",
-        "contains": "Ephemeral side-channel turn; reuses current conversation context.",
-        "notContains": "Only these tools run this turn",
-        "fullContext": true,
-        "note": "Catch-all for tool-less side turns (idle recap, auto-learn, other runEphemeralTurn callers). The reminder is a role=developer message just before the side prompt (agent-session.ts #buildEphemeralSnapshot); the proxy maps developer to system. Read-only /btw (side-channel-read-tools.md) carries tools and is excluded."
+        "name": "side-turn-read-only",
+        "sideTurn": "Only these tools run this turn",
+        "route": false,
+        "note": "Read-only /btw side turn (side-channel-read-tools.md): its reminder lists the tools it may run, so it stays on the main thread. Must sit above side-turn."
       },
       {
-        "name": "side-turn-user",
-        "contains": "Ephemeral side-channel turn; reuses current conversation context.",
-        "notContains": "Only these tools run this turn",
+        "name": "side-turn",
+        "sideTurn": "Ephemeral side-channel turn; reuses current conversation context.",
         "fullContext": true,
-        "note": "Same reminder when omp sends developer turns as user (providers without developer-role support, Anthropic Messages)."
+        "note": "Catch-all for the other runEphemeralTurn side turns (idle recap, auto-learn, …). omp 19.8.11 sends the reminder as a <system-reminder> user message right before the side prompt, whatever the compat flags; older builds sent it as developer (→ system). sideTurn matches either shape and never a single user turn."
       },
       {
         "name": "compaction",

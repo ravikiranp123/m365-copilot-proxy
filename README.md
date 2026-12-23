@@ -1248,7 +1248,15 @@ name) shown in the logs; a rule matches when all of its conditions hold for
 conditions are:
 
 - text: `contains`, `notContains`, `startsWith`, `endsWith`, `regex` (with an
-  optional `flags`; `g`/`y` are stripped) — a rule needs at least one;
+  optional `flags`; `g`/`y` are stripped);
+- `sideTurn`: a string; the request must be a harness side turn by its structure,
+  not its text — a system (or `developer`) message containing the string, or the
+  last two messages both user with the second-last one whole
+  `<system-reminder>…</system-reminder>` block containing it. omp sends every side
+  turn (composer prediction, title, recap, progress check) the second way. A user
+  can paste a marker into their own message but can't add a system message or a
+  second consecutive user message, so a rule with `sideTurn` never catches a typed
+  turn. A rule needs at least one text condition or `sideTurn`;
 - `in`: which message(s) to test — `last-user` (default: the trailing run of user
   messages, each checked on its own), `system`, or `last` (the final message);
 - `tools`: `true`/`false` — the request must (or must not) carry a non-empty tools

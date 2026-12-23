@@ -27,7 +27,8 @@
 // Top-level key = label (shown in logs). A rule is an AND of conditions applied
 // to ONE message's text; rules within an entry are OR; the first matching rule
 // wins. Each rule may carry `name` (shown in logs), `enabled` (default true),
-// `fullContext` (default: the entry's, else false), `route` (default true;
+// `fullContext` (default: the entry's, else false), `sideTurn` (a request-level
+// structural check, below), `route` (default true;
 // false ⇒ a match keeps the request on its main thread and stops matching, so
 // a narrow exclusion can sit above a broad catch-all) and `note`
 // (documentation only, ignored by the matcher).
@@ -55,6 +56,12 @@ export interface CompiledRule {
   /** When set, the request must (true) or must not (false) carry a non-empty
    *  tools array. Omitted ⇒ not checked. */
   tools?: boolean;
+  /** When set, the request must be a harness side turn by its structure, not
+   *  its text (sideTurnShape): a system/developer message containing this
+   *  string, or a `<system-reminder>` user message containing it right before
+   *  the last user message. A user can paste any marker into their own turn,
+   *  but can't add a system message or a second consecutive user message. */
+  sideTurn?: string;
   /** Serve this request with the whole conversation, not a short window. */
   fullContext: boolean;
   /** false ⇒ a match keeps the request on the main thread (stops matching). */
@@ -96,6 +103,7 @@ const KNOWN_KEYS: Record<string, true> = {
   flags: true,
   in: true,
   tools: true,
+  sideTurn: true,
 };
 /** The text conditions; a rule needs at least one. */
 const TEXT_KEYS = ["contains", "notContains", "startsWith", "endsWith", "regex"] as const;
@@ -135,7 +143,11 @@ function compileRule(raw: unknown, name: string, defaultFullContext: boolean): {
     hasText = true;
   }
 
-  if (!hasText) return { drop: "no text condition (contains / notContains / startsWith / endsWith / regex)" };
+  if (obj.sideTurn !== undefined) {
+    if (typeof obj.sideTurn !== "string" || !obj.sideTurn) return { drop: `"sideTurn" must be a non-empty string` };
+    rule.sideTurn = obj.sideTurn;
+  }
+  if (!hasText && rule.sideTurn === undefined) return { drop: "no condition (contains / notContains / startsWith / endsWith / regex / sideTurn)" };
 
   if (obj.in !== undefined) {
     if (typeof obj.in !== "string" || !SCOPES.includes(obj.in as AuxScope)) return { drop: `invalid "in": ${JSON.stringify(obj.in)}` };
@@ -275,11 +287,30 @@ function textMatches(rule: CompiledRule, text: string): boolean {
   return true;
 }
 
+/** Whether a request is a side turn carrying `marker` by its message structure:
+ *  a system message (developer is normalised to system) containing it, or the
+ *  last two messages both `user` with the second-last, trimmed, one whole
+ *  `<system-reminder>…</system-reminder>` block containing it. omp sends every
+ *  runEphemeralTurn side turn the second way (19.8.11, all compat settings). */
+export function sideTurnShape(messages: Message[], marker: string): boolean {
+  if (messages.some((m) => m.role === "system" && getMessageContent(m).includes(marker))) return true;
+  const n = messages.length;
+  if (n < 2 || messages[n - 1].role !== "user" || messages[n - 2].role !== "user") return false;
+  const reminder = getMessageContent(messages[n - 2]).trim();
+  return reminder.startsWith("<system-reminder>") && reminder.endsWith("</system-reminder>") && reminder.includes(marker);
+}
+
+function hasTextCondition(rule: CompiledRule): boolean {
+  return TEXT_KEYS.some((k) => rule[k] !== undefined);
+}
+
 function ruleMatches(rule: CompiledRule, req: AuxMatchRequest): boolean {
   if (rule.tools !== undefined) {
     const hasTools = Array.isArray(req.tools) && req.tools.length > 0;
     if (rule.tools !== hasTools) return false;
   }
+  if (rule.sideTurn !== undefined && !sideTurnShape(req.messages, rule.sideTurn)) return false;
+  if (!hasTextCondition(rule)) return true;
   return candidateTexts(rule, req.messages).some((text) => textMatches(rule, text));
 }
 
