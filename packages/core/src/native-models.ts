@@ -68,6 +68,7 @@ export const SHIPPED_NATIVE_MODELS: ConfigFile = {
     "gpt-6.2-sol": { streamHubVariants: ["feature.enableFluxV4"] },
     "claude-opus-4.8": { continuationHint: true },
     "claude-opus-5.5": { continuationHint: true },
+    "claude-auto": { continuationHint: true },
   },
   chathub: {},
 };
