@@ -464,6 +464,53 @@ describe("native MCP steering (queued interjections)", () => {
     await readSse(await res2);
   });
 
+  // Rollover: at M365_NATIVE_TURN_CALL_LIMIT the held call gets a placeholder (not
+  // an error the model could retry), the held turn stops, and the real result opens
+  // a fresh turn on the same session with the continuation sentence.
+  it("rolls a turn over to a fresh one at the tool-call limit, carrying the result", async () => {
+    vi.stubEnv("M365_NATIVE_TURN_CALL_LIMIT", "3");
+    try {
+      const bridge = new McpToolBridge({ timeoutMs: 5000 });
+      const { state, run } = await openHeld(bridge);
+      const held = state.nativeTurn!;
+      held.toolCallsCompleted = 2; // this result is the 3rd
+      const resolveSpy = vi.spyOn(held, "resolvePending");
+      run.mockImplementation(async () => (async function* () { yield "next"; })() as unknown as CopilotStream);
+      const res2 = await handleNativeMcpCompletion({
+        messages: [userMsg("read the file"), { role: "assistant", content: "", tool_calls: [{ id: "call_held", function: { name: "read", arguments: "{}" } }] }, toolResult("call_held", "the contents")],
+        tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }],
+      }, state, { bridge, model: "claude-auto", responseModel: "claude-auto" });
+      const sse = JSON.stringify(await readSse(res2));
+      expect(JSON.stringify(resolveSpy.mock.calls[0][0])).toContain("in the next message");
+      expect(held.isFinished).toBe(true);
+      expect(state.nativeTurn).not.toBe(held);
+      expect(run).toHaveBeenCalledTimes(2);
+      const prompt = run.mock.calls[1][0] as string;
+      expect(prompt).toContain("the contents");
+      expect(prompt).toContain("workspace_read");
+      expect(prompt).toContain("stay available directly as workspace tools");
+      expect(sse).toContain("next");
+      expect(sse).toContain("Started a fresh M365 turn");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps the held turn below the limit", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const { state, release, run } = await openHeld(bridge);
+    const held = state.nativeTurn!;
+    held.toolCallsCompleted = 80;
+    const res2 = handleNativeMcpCompletion({
+      messages: [userMsg("read the file"), toolResult("call_held", "contents")],
+      tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }],
+    }, state, { bridge, model: "claude-auto", responseModel: "claude-auto" });
+    expect(state.nativeTurn).toBe(held);
+    expect(run).toHaveBeenCalledTimes(1);
+    release();
+    await readSse(await res2);
+  });
+
   // Test 2: a trailing all-tool continuation (no user) is unchanged — no steering.
   it("leaves an all-tool continuation unchanged (no interjection queued)", async () => {
     const bridge = new McpToolBridge({ timeoutMs: 5000 });

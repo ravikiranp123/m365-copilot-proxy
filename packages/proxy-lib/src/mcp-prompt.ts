@@ -50,10 +50,13 @@ export function formatNativeMcpPrompt(
   isFirstTurn: boolean,
   model: string,
   transport: NativeTransport,
+  /** Send the continuation sentence whatever the model's setting: a turn the
+   *  proxy opened itself (rollover) must not leave the model to rediscover tools. */
+  alwaysHint = false,
 ): string {
   const sentence = isFirstTurn
     ? firstTurnSentence(tools)
-    : nativeSettings(model, transport).continuationHint
+    : alwaysHint || nativeSettings(model, transport).continuationHint
       ? NATIVE_MCP_CONTINUATION_SENTENCE
       : null;
 

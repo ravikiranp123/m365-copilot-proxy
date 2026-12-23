@@ -246,6 +246,20 @@ needed for the tool to run. Set `M365_NATIVE_MCP_READONLY_HINT=0` to list the
 tools with no annotations. Microsoft decides from its cached copy of the tool
 list, so the first conversation after the list changes can still be gated.
 
+## 100 tool calls per turn
+
+M365 serves at most 100 tool calls in one native turn. Past that, a call returns
+nothing to the model and never reaches `/mcp`, and the model reports its tools as
+empty (Dec 23: six turns stopped at 99–100 calls; on each thread the next turn
+called tools again). An agent harness can run one turn for most of an hour, so the
+proxy rolls over before the cap: when the result for call
+`M365_NATIVE_TURN_CALL_LIMIT` (default 90; `0` off) comes back, the held call gets
+a placeholder result ("The result of this call is in the next message."), the turn
+is stopped, and a fresh turn on the same M365 thread opens with the real result and
+the "tools stay available" sentence, whatever the model's continuation-hint
+setting. A placeholder rather than an error, so the model doesn't run the call
+again. The harness sees one continuous reply, plus a `[m365-proxy]` reasoning line.
+
 ## Queued-message steering
 
 While a `tools/call` is parked (the client is running the tool), a harness like

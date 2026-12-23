@@ -219,8 +219,8 @@ export function trailingToolResults(messages: Message[]): Message[] {
 /** Build the prompt text for a fresh native turn. The transport decides the
  *  continuation hint (per-transport config overlay); a paid/metered model gets
  *  the turn-budget directive when M365_PAID_TURN_PROMPT is on (off by default). */
-export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string): string {
-  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransport());
+export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string, alwaysHint = false): string {
+  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransport(), alwaysHint);
   const directive = paidTurnDirective(model, tools);
   return directive ? `${base}\n\n${directive}` : base;
 }
@@ -274,6 +274,22 @@ export interface NativeMcpOptions {
   streamErrors?: "chunk" | "text";
   userAgent?: string | null;
 }
+
+/**
+ * How many tool calls a native turn runs before the proxy rolls it over to a
+ * fresh turn on the same M365 thread. M365 serves at most 100 tool calls in one
+ * turn: later calls come back empty to the model without reaching /mcp (Dec 23:
+ * six turns stopped at 99–100 calls, the next turn on each thread called tools
+ * again). M365_NATIVE_TURN_CALL_LIMIT, default 90; 0 turns the rollover off.
+ */
+export function nativeTurnCallLimit(env: Record<string, string | undefined> = process.env): number {
+  const n = Number(env.M365_NATIVE_TURN_CALL_LIMIT ?? 90);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 90;
+}
+
+/** What a rolled-over turn's last call returns inside the old turn; the real
+ *  result goes in the next turn's message. Soft wording (disengage guard). */
+export const ROLLOVER_PLACEHOLDER = "The result of this call is in the next message.";
 
 /** The empty-upstream-reply error, matching the prompt path's shape. */
 const EMPTY_RESPONSE_MESSAGE =
@@ -416,6 +432,12 @@ export async function handleNativeMcpCompletion(
     ? trailingUserRun(body.messages)
     : [];
 
+  // The held turn is near M365's per-turn tool-call cap: hand this result to a
+  // fresh turn on the same thread instead of the held one (nativeTurnCallLimit).
+  const callLimit = nativeTurnCallLimit();
+  const rollover = !!(held && toolMatch && held.pendingCall && callLimit > 0 && held.toolCallsCompleted + 1 >= callLimit);
+  let rolloverNotice: string | undefined;
+
   let turn: NativeTurn;
   if (held && !toolMatch && resendInterjections.length > 0 && held.pendingCall) {
     conv.heldInterjections = [...(conv.heldInterjections ?? []), ...resendInterjections];
@@ -429,7 +451,7 @@ export async function handleNativeMcpCompletion(
     held.resolvePending(content);
     conv.sentMessageCount = body.messages.length;
     turn = held;
-  } else if (held && toolMatch) {
+  } else if (held && toolMatch && !rollover) {
     // Queue any trailing `user` interjection(s) after the tool result; they are
     // held and released only at a boundary (never sent as a bare turn).
     const interjections = trailingUserInterjections(body.messages, toolMatch.index);
@@ -454,9 +476,19 @@ export async function handleNativeMcpCompletion(
     conv.sentMessageCount = body.messages.length;
     turn = held;
   } else {
+    // Rollover: the parked call gets a placeholder (not an error, which the model
+    // could read as a failure and run again), and its real result plus any
+    // trailing interjections open the fresh turn below.
+    let rolled: Message[] | null = null;
+    if (rollover && held && toolMatch && held.pendingCall) {
+      const call = held.pendingCall;
+      held.resolvePending([{ type: "text", text: ROLLOVER_PLACEHOLDER }]);
+      rolled = [{ ...toolMatch.message, name: `workspace_${call.name}` }, ...trailingUserInterjections(body.messages, toolMatch.index)];
+      rolloverNotice = `Started a fresh M365 turn after ${held.toolCallsCompleted} tool calls in one turn (M365 stops tool calls at 100 per turn).`;
+    }
     // Fresh turn. Stop any turn still held for this conversation first, so its
     // next /mcp call can't reach the new turn's listener (F2).
-    if (held && !held.isFinished) held.cancel("a new turn started before this one finished");
+    if (held && !held.isFinished) held.cancel(rolled ? "rolled over to a fresh turn" : "a new turn started before this one finished");
     if (!conv.session.runNative) {
       return jsonError(500, "the session cannot run the native MCP path");
     }
@@ -473,12 +505,13 @@ export async function handleNativeMcpCompletion(
     // has run no native turn in this conversation (nativeTurnCount, which
     // newConversation resets — so it survives a reconnect that leaves
     // sentMessageCount stale).
-    const firstTurn = conv.sentMessageCount === 0 && (conv.session.nativeTurnCount ?? 0) === 0;
+    const firstTurn = !rolled && conv.sentMessageCount === 0 && (conv.session.nativeTurnCount ?? 0) === 0;
     // A fresh turn in an existing conversation sends only the new messages; a new
     // or restarted conversation replays the whole history (F4). Carried
-    // interjections are prepended so the model reads them this turn.
-    const toSend = [...carried, ...(firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount))];
-    const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model);
+    // interjections are prepended so the model reads them this turn. A rolled-over
+    // turn sends the held call's result, with the continuation sentence always.
+    const toSend = [...carried, ...(rolled ?? (firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount)))];
+    const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
     // Count CoT blocks for the thinking-block release rule (steering rule b): once
@@ -565,7 +598,8 @@ export async function handleNativeMcpCompletion(
   const errorsAsText = opts.streamErrors ? opts.streamErrors === "text" : streamErrorsAsText(opts.userAgent);
   // No profile was free for this tool list (profile-registry resolveNative): say
   // so as a `[m365-proxy]` reasoning line, which no endpoint sends back to the model.
-  const status = toolRoute?.notice ? `[m365-proxy] ${toolRoute.notice}` : undefined;
+  const notices = [toolRoute?.notice, rolloverNotice].filter((n): n is string => !!n);
+  const status = notices.length ? notices.map((n) => `[m365-proxy] ${n}`).join("\n") : undefined;
   return body.stream === false
     ? nativeJsonResponse(turn, conv, responseModel, done, openSubTurn, status)
     : nativeSseResponse(turn, conv, responseModel, errorsAsText, done, openSubTurn, status);
