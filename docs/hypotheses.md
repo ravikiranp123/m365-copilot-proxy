@@ -10276,3 +10276,27 @@ One `Magic` read per profile (`scripts/metering.mjs`), `ClaudeOpusQueryDaily` / 
 | testuser10005 | 35 | 61 |
 | testuser10006 | 33 | 61 |
 | ravi | 40 | 43 |
+
+## 81. Dec 23 2026 — the prompt filter's refusal on StreamHub, and its retry on requests without tools
+
+GPQA Diamond through `_probe-chat.mjs` (`.probe-runtime/gpqa/`, no Bing, one question per conversation):
+5 of 124 `Claude_Auto` turns over StreamHub on the paid scenario ended `Success` with M365's canned
+refusal as the whole reply ("Sorry, it looks like I can't chat about this. Let's try a different topic.",
+"Sorry, it looks like I can't respond to this…", "Hmm...it looks like I can't chat about this…"). The
+other four models, all over Chathub, had none in about 123 questions each.
+
+### F237 — on StreamHub the refusal arrives as ordinary text, and the `Disengaged` message after it 🟢 (n=1 frame dump, 5 turns)
+The debug log of a proxied `Claude_Opus` StreamHub turn on Dec 22 (18:49 UTC) has the text as a plain
+`message_part` (`offense: Unknown`), then a bot message with `messageType: "Disengaged"`, `contentOrigin:
+"JailBreakClassifier"`, `hiddenText: "Disengaged by JailBreak Classifier"`, and `request_end`
+`Success`. On Chathub the same text came as `contentOrigin: "Apology"` (Dec 16, 20:33 UTC). The handler
+returned the answer before it looked at `messageType`, so on StreamHub the canned text reached the client as
+the model's reply, and on Chathub it did for any request without tools (the retry was tool requests only).
+
+**Shipped:** one check for the filter (`filterRefused`: `Disengaged`, or the sticky `apology` flag, or
+`contentOrigin: Apology`) runs before a turn counts as answered, for every request. It re-sends the whole
+request in a fresh conversation up to `M365_DISENGAGE_RETRIES` times (1 by default, 0 for none; it
+replaces `M365_NO_DISENGAGE_RETRY`), then 502s `disengaged`. Tool requests on a `<system>`-tagged framing
+retry `softened`, as before (F22). A streamed reply holds back its head while it could still be one of
+the canned texts, as for a failed turn's. Whether a fresh conversation answers these GPQA questions
+hasn't been measured: the probe sends no retry.

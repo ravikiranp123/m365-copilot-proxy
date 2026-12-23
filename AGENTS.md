@@ -480,6 +480,13 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
   any PowerShell call the re-ask returns. The re-ask's evidence is a scripted-model run, a 900-reply
   parser replay and a probe of what the models answer to the note (`scripts/reask-probe.mjs`, §68), not
   a live A/B.
+- **The prompt filter's refusal can arrive as text, and it is no answer.** On StreamHub the canned "Sorry,
+  it looks like I can't chat about this…" streams as an ordinary message and the `Disengaged` message
+  (`JailBreakClassifier`) comes after it; on Chathub it is `contentOrigin: Apology` (§81 F237).
+  `filterRefused` in `handler.ts` checks for either before a turn counts as answered, on every request,
+  and re-sends the whole request in a fresh conversation up to `M365_DISENGAGE_RETRIES` times (default 1,
+  `0` off), then 502s `disengaged`. A streamed reply holds its head back while it could still be one of
+  the canned texts (`CANNED_REFUSAL_HEADS`). Each retry is a new thread.
 - **The fence scanner nests fences, which CommonMark doesn't; keep that.** Inside an open fence, an
   opener with an info string and at least that fence's length nests, and a bare line at least as long
   closes the innermost (`scanFences`). Same-length nesting keeps a document's ```` ```bash ```` examples

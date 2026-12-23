@@ -13,6 +13,7 @@ import {
   optionalEnvFlag,
   getToneForModel,
   getTurnRouting,
+  getTransportForModel,
   INCLUDED_SCENARIO,
   requestUsesAgent,
   isPremiumOnlyModel,
@@ -632,12 +633,47 @@ function progressOnlyTurn(stream: TurnStream): boolean {
     !stream.reasoning && stream.contentOrigin === "EarlyProgress";
 }
 
-/** Could the head of a live stream still be that canned text? Like
+/** M365's canned texts that stand in for an answer: a failed turn's, and the
+ *  prompt filter's. On StreamHub the filter's arrives as ordinary text, and the
+ *  `Disengaged` message that marks it comes after it; on Chathub it comes as
+ *  `contentOrigin: Apology` (docs/hypotheses.md §81). */
+const CANNED_REFUSAL_HEADS = [
+  "sorry, i wasn't able to respond to that",
+  "sorry, it looks like i can't chat about this",
+  "sorry, it looks like i can't respond to this",
+  "hmm...it looks like i can't chat about this",
+  "hmm...it looks like i can't respond to this",
+];
+/** Could the head of a live stream still be one of those texts? Like
  *  couldBePriorityAccessPrefix: hold it back until it can't. */
-const FAILED_TURN_TEXT = "sorry, i wasn't able to respond to that";
-function couldBeFailedTurnText(text: string): boolean {
-  const t = text.replace(/[\u2018\u2019]/g, "'").trimStart().toLowerCase().slice(0, FAILED_TURN_TEXT.length);
-  return !t || FAILED_TURN_TEXT.startsWith(t) || t.startsWith(FAILED_TURN_TEXT);
+function couldBeCannedRefusal(text: string): boolean {
+  const t = text.replace(/[\u2018\u2019]/g, "'").trimStart().toLowerCase();
+  if (!t) return true;
+  return CANNED_REFUSAL_HEADS.some((head) => head.startsWith(t.slice(0, head.length)));
+}
+
+/** M365's prompt filter refused the turn: a `Disengaged` message (the jailbreak
+ *  classifier's), or its canned apology (`contentOrigin: Apology`, sticky for the
+ *  turn because the final item restates the text under another origin). */
+function filterRefused(stream: TurnStream): boolean {
+  return stream.messageType === "Disengaged" || stream.apology || stream.contentOrigin === "Apology";
+}
+
+/** How many times a request refused by the prompt filter is re-sent whole in a
+ *  fresh conversation: M365_DISENGAGE_RETRIES, 1 by default, 0 for none. */
+function disengageRetryLimit(): number {
+  const n = Number(process.env.M365_DISENGAGE_RETRIES ?? 1);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 1;
+}
+
+/** The 502 for a request the prompt filter still refused after its retries. */
+function disengagedResponse(): Response {
+  return jsonResponse(502, {
+    error: {
+      message: "M365 Copilot disengaged from this request (its safety filter declined to answer), after the fresh-conversation retries M365_DISENGAGE_RETRIES allows. Common causes: too many tools, jailbreak-shaped instructions, or pairing a non-default model with the tool agent. Reduce the toolset or use the default model.",
+      type: "disengaged",
+    },
+  });
 }
 
 /** What a session's run() streams for one turn. */
@@ -1548,8 +1584,7 @@ export async function handleChatCompletion(
       }
       if (
         (stream.result && stream.result.value !== "Success") || turnFailed(stream) ||
-        stream.messageType === "Disengaged" || stream.apology || stream.contentOrigin === "Apology" ||
-        priorityAccessExhaustionOf(stream.result, stream.fullText)
+        filterRefused(stream) || priorityAccessExhaustionOf(stream.result, stream.fullText)
       ) {
         log.info(`M365 didn't acknowledge ${label} of a long turn (${stream.result?.value ?? "no result"}${stream.messageType ? `, ${stream.messageType}` : ""})`);
         return { refused: stream, label };
@@ -1574,7 +1609,7 @@ export async function handleChatCompletion(
     { forcing = false }: { forcing?: boolean } = {},
   ): Promise<{ fullText: string } | { error: Response }> {
     let agentRefreshed = false;
-    let disengageRetried = false;
+    let disengageRetries = 0;
     let agentFallbackDone = false;
     let webSearchFallbackDone = false;
     let priorityFallbackDone = false;
@@ -1943,27 +1978,37 @@ export async function handleChatCompletion(
         return { error: priorityAccessResponse(exhausted, model) };
       }
 
-      // M365's prompt filter can answer with a canned apology instead of a
-      // Disengaged message: contentOrigin "Apology", "Sorry, it looks like I can't
-      // chat about this. Let's try a different topic." GPT-5.6 Think Deeper did on
-      // a benign Codex edit task (§39). It is F22's refusal with text, and it
-      // reached the client as the model's answer. The final item restates that
-      // message under another origin, so read the turn's sticky `apology` flag.
-      // Retry it like a Disengage, once, in a fresh conversation; a second apology
-      // goes through as before. Tool requests only: they're buffered, so nothing
-      // has been streamed yet.
-      if (
-        (copilotStream.apology || copilotStream.contentOrigin === "Apology") &&
-        hasTools && !disengageRetried && !envFlag("M365_NO_DISENGAGE_RETRY")
-      ) {
-        disengageRetried = true;
-        session.newConversation();
-        const retryVariant = transcriptStyleForVariant(framingVariant).framingTag === "system" ? "softened" : framingVariant;
-        text = formatWhole(retryVariant);
-        inputAttachments = attachmentUrls(body.messages);
-        log.info(`Upstream Apology (prompt filter) — retrying once with '${retryVariant}' framing in a fresh conversation (F22)`);
-        attempt--; // free retry; bounded — disengageRetried flips once
-        continue;
+      // M365's prompt filter refused the turn (filterRefused). Its canned text
+      // ("Sorry, it looks like I can't chat about this…") is no answer, though on
+      // StreamHub it arrives as ordinary text ahead of the `Disengaged` message,
+      // so this runs before the turn counts as answered. A refused conversation
+      // stays refused, so re-send the WHOLE request in a fresh one, up to
+      // M365_DISENGAGE_RETRIES times (1 by default), for requests with and
+      // without tools. F22: the `<system>`-tagged framings' override-shaped
+      // wording trips the jailbreak classifier on benign requests, so their
+      // retries go out `softened`; a framing without the tag (Claude Sonnet's
+      // `relay`) keeps itself, since `softened` would put the tag back.
+      if (filterRefused(copilotStream)) {
+        const signal = copilotStream.messageType === "Disengaged" ? `Disengaged (${copilotStream.contentOrigin ?? "no origin"})` : "Apology";
+        // What already reached the client can't be taken back, and a retry would add to it.
+        if (liveGate?.released()) {
+          log.info(`Upstream ${signal} after part of the reply had streamed — 502`);
+          return { error: disengagedResponse() };
+        }
+        if (disengageRetries < disengageRetryLimit()) {
+          disengageRetries++;
+          liveGate?.discard(); // so the retry's answer streams live
+          session.newConversation();
+          const retryVariant = hasTools && transcriptStyleForVariant(framingVariant).framingTag === "system" ? "softened" : framingVariant;
+          text = formatWhole(retryVariant);
+          inputAttachments = attachmentUrls(body.messages);
+          originalText = text;
+          log.info(`Upstream ${signal} on ${getTransportForModel(model)} — retry ${disengageRetries}/${disengageRetryLimit()} with '${retryVariant}' framing in a fresh conversation (F22)`);
+          attempt--; // free retry, bounded by M365_DISENGAGE_RETRIES
+          continue;
+        }
+        log.info(`Upstream ${signal} after ${disengageRetries} fresh-conversation retr${disengageRetries === 1 ? "y" : "ies"} — 502`);
+        return { error: disengagedResponse() };
       }
 
       if (answered) {
@@ -1973,43 +2018,6 @@ export async function handleChatCompletion(
         conv.servedModel = model;
         inputAttachments = []; // on the server now: a forcing retry in this conversation needn't resend them
         return { fullText };
-      }
-
-      // Disengaged is a deliberate safety refusal, NOT a transient empty. Retrying
-      // it with "Please continue." just disengages again and burns the 600-msg
-      // quota (observed: 5 wasted messages in one turn). Fail fast with a clear
-      // signal instead. Commonly fires when a heavy tool prompt is paired with a
-      // non-default model/agent (e.g. a Claude tone + the declarative agent).
-      if (copilotStream.messageType === "Disengaged") {
-        // F22: the default framing's override-shape language occasionally trips Azure
-        // Prompt Shields (jailbreak classifier) on benign requests (e.g. "replace X
-        // with Y, leave everything else unchanged"). Retry ONCE with the low-override
-        // `softened` framing in a FRESH conversation (a Disengaged conversation stays
-        // Disengaged). Drops the worst-case disengage ~100%→~4%. Off via
-        // M365_NO_DISENGAGE_RETRY.
-        if (hasTools && !disengageRetried && !envFlag("M365_NO_DISENGAGE_RETRY")) {
-          disengageRetried = true;
-          session.newConversation();
-          // `softened` is the low-override twin of the `<system>`-tagged framings.
-          // A variant that deliberately avoids `<system>` tags (Claude Sonnet's
-          // `relay`) keeps itself: swapping to `softened` would reintroduce
-          // exactly the tag that model reads as a forged system prompt.
-          const retryVariant = transcriptStyleForVariant(framingVariant).framingTag === "system" ? "softened" : framingVariant;
-          text = formatWhole(retryVariant);
-          inputAttachments = attachmentUrls(body.messages);
-          log.info(`Upstream Disengaged — retrying once with '${retryVariant}' framing in a fresh conversation (F22)`);
-          attempt--; // free retry; bounded — disengageRetried flips once
-          continue;
-        }
-        log.info("Upstream Disengaged — failing fast (no retry) to preserve quota");
-        return {
-          error: jsonResponse(502, {
-            error: {
-              message: "M365 Copilot disengaged from this request (its safety filter declined to answer). Common causes: too many tools, jailbreak-shaped instructions, or pairing a non-default model with the tool agent. Reduce the toolset or use the default model.",
-              type: "disengaged",
-            },
-          }),
-        };
       }
 
       // A content-less `InternalError` is a turn M365 dropped, and the
@@ -2590,14 +2598,15 @@ export async function handleChatCompletion(
       // live would put the refusal in front of the client before the 429 that
       // replaces it — delivering exactly the confusion the 429 prevents. The
       // gate releases within ~45 chars, i.e. one short delta on a normal turn.
-      // A failed turn's canned apology (turnFailed) is held back the same way.
+      // A failed turn's canned apology (turnFailed) and the prompt filter's
+      // (filterRefused) are held back the same way.
       let head = "";
       let gated = true;
       const liveDelta = hasTools ? undefined : (delta: string) => {
         if (!delta) return;
         if (gated) {
           head += delta;
-          if (couldBePriorityAccessPrefix(head) || couldBeFailedTurnText(head)) return; // still undecided — keep buffering
+          if (couldBePriorityAccessPrefix(head) || couldBeCannedRefusal(head)) return; // still undecided — keep buffering
           gated = false;
           delta = head; // release everything held so far, in order
         }

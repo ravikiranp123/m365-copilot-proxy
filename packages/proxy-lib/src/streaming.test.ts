@@ -2213,6 +2213,68 @@ describe("Disengage retry keeps a model's <system>-free framing", () => {
   });
 });
 
+describe("a request the prompt filter refuses is re-sent in a fresh conversation (M365_DISENGAGE_RETRIES)", () => {
+  // StreamHub: the canned text arrives as ordinary text, and the Disengaged message after it.
+  const REFUSED = { fullText: "Sorry, it looks like I can't chat about this. Let's try a different topic.", deltas: ["Sorry, it looks like I ", "can't chat about this. ", "Let's try a different topic."], messageType: "Disengaged", contentOrigin: "JailBreakClassifier" };
+  const ask = (stream: boolean) => handleChatCompletion(ChatCompletionRequest.parse({
+    model: "claude-auto", stream, messages: [{ role: "user", content: `Which answer is right? ${Math.random()}` }],
+  }), new SessionPool());
+  async function contentOf(res: Response): Promise<string> {
+    let out = "";
+    for (const line of (await res.text()).split("\n")) {
+      if (!line.startsWith("data: ") || line === "data: [DONE]") continue;
+      out += JSON.parse(line.slice(6)).choices?.[0]?.delta?.content ?? "";
+    }
+    return out;
+  }
+  beforeEach(() => { scripted.result = null; scripted.texts = []; scripted.newConversations = 0; });
+  afterEach(() => { scripted.queue = []; vi.unstubAllEnvs(); });
+
+  it("retries a request without tools, and passes on only the retry's answer", async () => {
+    scripted.queue = [{ ...REFUSED }, { fullText: "Answer: B" }];
+    const res = await ask(false);
+    expect(res.status).toBe(200);
+    expect((await res.json()).choices[0].message.content).toBe("Answer: B");
+    expect(scripted.texts).toHaveLength(2);
+    expect(scripted.newConversations).toBe(1);
+  });
+
+  it("streams none of the refusal's text when the request streams", async () => {
+    scripted.queue = [{ ...REFUSED }, { fullText: "Answer: B" }];
+    const res = await ask(true);
+    expect(await contentOf(res)).toBe("Answer: B");
+    expect(scripted.texts).toHaveLength(2);
+  });
+
+  it("streams an answer that only starts like the refusal", async () => {
+    scripted.queue = [{ fullText: "Sorry, it looks like the file is missing.", deltas: ["Sorry, it looks like ", "the file is missing."] }];
+    expect(await contentOf(await ask(true))).toBe("Sorry, it looks like the file is missing.");
+    expect(scripted.texts).toHaveLength(1);
+  });
+
+  it("makes as many retries as M365_DISENGAGE_RETRIES, then 502s", async () => {
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "0");
+    scripted.queue = [{ ...REFUSED }];
+    let res = await ask(false);
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.type).toBe("disengaged");
+    expect(scripted.texts).toHaveLength(1);
+
+    vi.stubEnv("M365_DISENGAGE_RETRIES", "2");
+    scripted.texts = [];
+    scripted.queue = [{ ...REFUSED }, { fullText: "", contentOrigin: "Apology", apology: true }, { fullText: "Answer: C" }];
+    res = await ask(false);
+    expect((await res.json()).choices[0].message.content).toBe("Answer: C");
+    expect(scripted.texts).toHaveLength(3);
+
+    scripted.texts = [];
+    scripted.queue = [{ ...REFUSED }, { ...REFUSED }, { ...REFUSED }];
+    res = await ask(false);
+    expect(res.status).toBe(502);
+    expect(scripted.texts).toHaveLength(3);
+  });
+});
+
 describe("which requests carry the tool agent (#41)", () => {
   const tools = [{ type: "function", function: { name: "bash", parameters: { type: "object", properties: { command: { type: "string" } } } } }];
 
@@ -4277,6 +4339,15 @@ describe("a turn too long for M365 to keep goes up in parts (§47)", () => {
     }
   });
 
+  it("re-sends a history whose part the prompt filter refused in a fresh conversation", async () => {
+    reset();
+    scripted.partQueue = [{ fullText: "Sorry, it looks like I can't chat about this.", contentOrigin: "Apology", apology: true }];
+    scripted.queue = [{ fullText: "Answered after the retry." }];
+    const res = await ask(new SessionPool(), history());
+    expect(await answerOf(res)).toBe("Answered after the retry.");
+    expect(scripted.newConversations).toBe(1);
+  });
+
   it("429s a part refused for priority access, as for any turn", async () => {
     reset();
     scripted.partQueue = [{ fullText: "Out of credits.", result: { value: "OutOfCredits", message: "Out of credits." } }];
@@ -4288,7 +4359,7 @@ describe("a turn too long for M365 to keep goes up in parts (§47)", () => {
 
   it("fails a part it can't recover, and drops the conversation that holds the rest", async () => {
     reset();
-    scripted.partQueue = [{ fullText: "Sorry, it looks like I can't chat about this.", contentOrigin: "Apology", apology: true }];
+    scripted.partQueue = [{ fullText: "", result: { value: "Forbidden" } }];
     const res = await ask(new SessionPool(), history());
     expect(res.status).toBe(502);
     expect((await res.json()).error.message).toMatch(/didn't acknowledge part 1 of \d+ of this long conversation/);
