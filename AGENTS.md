@@ -31,6 +31,17 @@ promote it out of the notebook into the right reference doc so it isn't lost:
   what backfires) → [`docs/prompt-engineering.md`](docs/prompt-engineering.md).
 Leave a one-line pointer + evidence reference behind in the notebook.
 
+## Branches and remotes (read before any git operation)
+
+- `origin` is upstream (`cramt/m365-copilot-proxy`). Never push to it.
+- `fork` is the owner's fork (`ravikiranp123/m365-copilot-proxy`). All pushes go here.
+- `main` tracks `origin/main` and mirrors it. Fast-forward only; never commit on it. This keeps upstream features easy to pull in.
+- `staging` (`fork/staging`) is this fork's real main line. All own work merges here.
+- **New work:** branch off `staging` in its own worktree, then merge back into `staging`. Do not commit in the main checkout.
+- **Pulling in upstream:** fast-forward `main` to `origin/main`, then merge `main` into `staging` in a separate worktree. Expect conflicts; resolve them carefully, run `pnpm test:unit`, and get the owner's approval before pushing `staging`.
+- `experiments/*` holds old or reference branches (including `experiments/integration`, the organically grown original). Don't merge them; read only.
+- Ignore branches from other remotes (such as `bertogim`).
+
 ## Operating principles (read first)
 
 Hard-won defaults for working on this proxy. Internalize these before touching anything.
