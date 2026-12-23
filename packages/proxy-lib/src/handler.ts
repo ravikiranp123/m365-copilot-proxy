@@ -87,6 +87,7 @@ import { PRIORITY_ACCESS_EXHAUSTED_HEADER, anyProfileHasNativeAgent, profileRegi
 import { conversationTtlMs } from "./conversation-ttl.js";
 import { matchAuxRequest } from "./aux-rules.js";
 import { auxBody, auxConfig, auxPool, type AuxSlot } from "./aux-pool.js";
+import { describeRefusal, refusalKind } from "./refusal.js";
 import {
   cleanHarnessMessages,
   harnessPromptMode,
@@ -652,18 +653,22 @@ function couldBeCannedRefusal(text: string): boolean {
   return CANNED_REFUSAL_HEADS.some((head) => head.startsWith(t.slice(0, head.length)));
 }
 
-/** M365's prompt filter refused the turn: a `Disengaged` message (the jailbreak
- *  classifier's), or its canned apology (`contentOrigin: Apology`, sticky for the
- *  turn because the final item restates the text under another origin). */
-function filterRefused(stream: TurnStream): boolean {
-  return stream.messageType === "Disengaged" || stream.apology || stream.contentOrigin === "Apology";
-}
-
 /** How many times a request refused by the prompt filter is re-sent whole in a
  *  fresh conversation: M365_DISENGAGE_RETRIES, 1 by default, 0 for none. */
 function disengageRetryLimit(): number {
   const n = Number(process.env.M365_DISENGAGE_RETRIES ?? 1);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 1;
+}
+
+/** The 502 for a request the model's own content filter refused (refusalKind
+ *  `model`): it refuses the topic, however the request is worded, so nothing is retried. */
+function contentFilteredResponse(model: string): Response {
+  return jsonResponse(502, {
+    error: {
+      message: `${model} declined this request (the model's content filter: scores content_filter=1, no M365 Disengaged message). It refuses the topic, not the wording, so the proxy didn't retry it. Another model may answer it.`,
+      type: "content_filtered",
+    },
+  });
 }
 
 /** The 502 for a request the prompt filter still refused after its retries. */
@@ -1584,7 +1589,7 @@ export async function handleChatCompletion(
       }
       if (
         (stream.result && stream.result.value !== "Success") || turnFailed(stream) ||
-        filterRefused(stream) || priorityAccessExhaustionOf(stream.result, stream.fullText)
+        refusalKind(stream) !== null || priorityAccessExhaustionOf(stream.result, stream.fullText)
       ) {
         log.info(`M365 didn't acknowledge ${label} of a long turn (${stream.result?.value ?? "no result"}${stream.messageType ? `, ${stream.messageType}` : ""})`);
         return { refused: stream, label };
@@ -1988,12 +1993,18 @@ export async function handleChatCompletion(
       // wording trips the jailbreak classifier on benign requests, so their
       // retries go out `softened`; a framing without the tag (Claude Sonnet's
       // `relay`) keeps itself, since `softened` would put the tag back.
-      if (filterRefused(copilotStream)) {
-        const signal = copilotStream.messageType === "Disengaged" ? `Disengaged (${copilotStream.contentOrigin ?? "no origin"})` : "Apology";
+      const refusal = refusalKind(copilotStream);
+      if (refusal) {
+        const signal = `refusal (${describeRefusal(copilotStream, refusal)})`;
         // What already reached the client can't be taken back, and a retry would add to it.
         if (liveGate?.released()) {
           log.info(`Upstream ${signal} after part of the reply had streamed — 502`);
-          return { error: disengagedResponse() };
+          return { error: refusal === "model" ? contentFilteredResponse(model) : disengagedResponse() };
+        }
+        // The model's own content filter refuses the topic: a resend costs a thread and is refused again (§81).
+        if (refusal === "model") {
+          log.info(`Upstream ${signal} on ${model} — 502 content_filtered, no retry`);
+          return { error: contentFilteredResponse(model) };
         }
         if (disengageRetries < disengageRetryLimit()) {
           disengageRetries++;

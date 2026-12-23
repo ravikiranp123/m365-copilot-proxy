@@ -15,7 +15,7 @@ const scripted: {
   texts: string[];
   /** Per-call overrides, consumed front-first (e.g. a Disengaged turn, then an answer). `deltas` sends the
    *  turn's text in those pieces, where a turn otherwise arrives as one. */
-  queue: Array<{ fullText: string; deltas?: string[]; onRun?: (signal?: AbortSignal) => void; messageType?: string | null; contentOrigin?: string; apology?: boolean; result?: { value: string; errorCode?: string; message?: string }; metering?: Record<string, number>; throttle?: { current: number; max: number } | null; turnState?: string; reasoning?: string[] }>;
+  queue: Array<{ fullText: string; deltas?: string[]; onRun?: (signal?: AbortSignal) => void; messageType?: string | null; contentOrigin?: string; apology?: boolean; disengagedBy?: string; scores?: Record<string, number>; result?: { value: string; errorCode?: string; message?: string }; metering?: Record<string, number>; throttle?: { current: number; max: number } | null; turnState?: string; reasoning?: string[] }>;
   /** The model argument of every run() call, in order. */
   models: string[];
   /** The `useAgent` argument of every run() call, in order. */
@@ -95,9 +95,10 @@ vi.mock("@m365-copilot/core", async (importActual) => {
         throttle: next?.throttle !== undefined ? next.throttle : { current: this.turnCount, max: 600 },
         contentOrigin: next?.contentOrigin ?? "Claude",
         apology: next?.apology ?? false,
+        disengagedBy: next?.disengagedBy ?? null,
         messageType: (next?.messageType ?? null) as string | null,
         messageId: "m1",
-        scores: null,
+        scores: next?.scores ?? null,
         turnCount: 1,
         turnState: next?.turnState ?? "Completed",
         reasoning: thoughts.join(""),
@@ -2250,6 +2251,16 @@ describe("a request the prompt filter refuses is re-sent in a fresh conversation
     scripted.queue = [{ fullText: "Sorry, it looks like the file is missing.", deltas: ["Sorry, it looks like ", "the file is missing."] }];
     expect(await contentOf(await ask(true))).toBe("Sorry, it looks like the file is missing.");
     expect(scripted.texts).toHaveLength(1);
+  });
+
+  it("502s a refusal by the model's content filter without retrying it", async () => {
+    // claude-auto's GPQA Biology refusals (§81): Apology text, content_filter=1, no Disengaged message.
+    scripted.queue = [{ fullText: "Sorry, it looks like I can't respond to this. Let's try a different topic.", contentOrigin: "Apology", apology: true, scores: { content_filter: 1 } }, { fullText: "Answer: B" }];
+    const res = await ask(false);
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.type).toBe("content_filtered");
+    expect(scripted.texts).toHaveLength(1);
+    expect(scripted.newConversations).toBe(0);
   });
 
   it("makes as many retries as M365_DISENGAGE_RETRIES, then 502s", async () => {

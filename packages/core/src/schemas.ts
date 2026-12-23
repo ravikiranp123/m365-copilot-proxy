@@ -53,6 +53,8 @@ export const BotMessage = z.object({
   requestId: z.string().optional(),
   offense: z.string().optional(),
   messageType: z.string().optional(),
+  // On a `Disengaged` message: "Disengaged by JailBreak Classifier" (StreamHub).
+  hiddenText: z.string().optional(),
   adaptiveCards: z.array(z.any()).optional(),
   sourceAttributions: z.array(z.any()).optional(),
   contentOrigin: z.string().optional(),

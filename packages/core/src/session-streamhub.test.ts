@@ -239,6 +239,26 @@ describe("CopilotSession over StreamHub", () => {
     expect(streamed.join("")).toBe(full);
   });
 
+  it("keeps who disengaged a turn after later messages, and the content filter's score", async () => {
+    // Astra frame dumps (Dec 14): the canned text under Apology, then the Disengaged message.
+    const jailbreak = await turn(new CopilotSession(), [
+      part({ messages: [{ author: "bot", text: "Sorry, it looks like I can't chat about this.", contentOrigin: "Apology", offense: "None", messageId: "m1" }] }),
+      part({ messages: [{ author: "bot", text: "", messageType: "Disengaged", contentOrigin: "JailBreakClassifier", hiddenText: "Disengaged by JailBreak Classifier", messageId: "d1" }] }),
+      part({ messages: [{ author: "bot", text: "", messageType: "EndOfRequest", contentOrigin: "Other", messageId: "e1" }] }),
+      end,
+    ]);
+    expect(jailbreak.stream.disengagedBy).toBe("JailBreakClassifier");
+    expect(jailbreak.stream.apology).toBe(true);
+
+    // claude-auto's GPQA refusals: Apology and content_filter=1, no Disengaged message.
+    const filtered = await turn(new CopilotSession(), [
+      part({ messages: [{ author: "bot", text: "Sorry, it looks like I can't respond to this.", contentOrigin: "Apology", messageId: "m1", scores: [{ component: "content_filter", score: 1 }] }] }),
+      end,
+    ]);
+    expect(filtered.stream.disengagedBy).toBeNull();
+    expect(filtered.stream.scores).toEqual({ content_filter: 1 });
+  });
+
   it("ignores StreamHub adaptiveCards replace patches on Progress messages", async () => {
     const { stream } = await turn(new CopilotSession(), [
       part({ messages: [{ author: "bot", text: "Thinking…", messageType: "Progress", contentOrigin: "EarlyProgress", messageId: "p1" }] }),

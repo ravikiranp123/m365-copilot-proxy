@@ -880,6 +880,11 @@ export interface CopilotStream {
    *  this…"). `contentOrigin` keeps only the last message's origin, and the final
    *  item restates the bot message under another one. */
   apology?: boolean;
+  /** Set once a `messageType: "Disengaged"` message arrives this turn (M365's
+   *  jailbreak classifier): its `contentOrigin` (`JailBreakClassifier`), else its
+   *  `hiddenText` or text ("> Conversation disengaged" on Chathub). Sticky, like
+   *  `apology`: `messageType` and `contentOrigin` keep only the last message's. */
+  disengagedBy?: string | null;
   /** Last seen messageType (e.g. `Disengaged`, `EndOfRequest`). Null when M365 sends an unmistakably content message. */
   messageType?: string | null;
   /** Server-assigned bot message id, useful for telemetry correlation. */

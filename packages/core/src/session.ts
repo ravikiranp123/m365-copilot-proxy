@@ -722,6 +722,11 @@ export class CopilotSession {
       let throttleInfo: { current: number; max: number } | null = null;
       let contentOrigin: string | null = null;
       let sawApology = false;
+      let disengagedBy: string | null = null;
+      const noteDisengaged = (m: { messageType?: string; contentOrigin?: string; hiddenText?: string; text?: string }) => {
+        if (m.messageType !== "Disengaged" || disengagedBy) return;
+        disengagedBy = m.contentOrigin || m.hiddenText || m.text?.trim() || "Disengaged";
+      };
       let messageType: string | null = null;
       let messageId: string | null = null;
       // Highest per-component score across all messages this turn. The most
@@ -841,6 +846,9 @@ export class CopilotSession {
         },
         get apology() {
           return sawApology;
+        },
+        get disengagedBy() {
+          return disengagedBy;
         },
         get messageType() {
           return messageType;
@@ -1371,6 +1379,7 @@ export class CopilotSession {
               captureImages(m);
               if (m.contentOrigin) contentOrigin = m.contentOrigin;
               if (m.contentOrigin === "Apology") sawApology = true;
+              noteDisengaged(m);
               if (m.messageType) messageType = m.messageType;
               if (m.messageId) messageId = m.messageId;
               if (m.scores) {
@@ -1515,6 +1524,7 @@ export class CopilotSession {
               captureImages(m);
               if (m.contentOrigin) contentOrigin = m.contentOrigin;
               if (m.contentOrigin === "Apology") sawApology = true;
+              noteDisengaged(m);
               if (m.messageType) messageType = m.messageType;
               if (m.messageId) messageId = m.messageId;
               if (typeof m.turnCount === "number") turnCountServer = m.turnCount;
