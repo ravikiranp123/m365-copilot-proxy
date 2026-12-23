@@ -9,7 +9,7 @@
 - Background notes (read only): /Users/ravi/projects/.coordinator/projects/m365-copilot-proxy.md
 
 ## Current state (2026-12-24)
-- Single worktree: main checkout on `staging`; `fork/staging` = e13063d (coordinator init pushed).
+- Single worktree: main checkout on `staging`; `fork/staging` = 3aef571 plus later notes-only commits.
 - `main` = `origin/main` = ae09c05 (`fork/main` fast-forwarded to it).
 - Last full unit run on 7d4434a: 1995 pass, 0 fail.
 - Working tree: uncommitted `resolve()` debug lines in `packages/proxy-lib/src/handler.ts`
@@ -32,3 +32,4 @@
 
 ## Done
 - 2026-12-24: `.coordinator/` and `BOARD.md` initialised (e13063d), pushed to `fork/staging`.
+- 2026-12-24: notes commit 3aef571 pushed to `fork/staging`.
