@@ -6,7 +6,7 @@ import {
   listModelEntries,
   resolveModelRoute,
 } from "./backends.js";
-import { getAvailableModels } from "./copilot.js";
+import { gatingBudgetOf, getAvailableModels, getScenarioForModel, getToneForModel, getTransportForModel, meteredBudgetOf } from "./copilot.js";
 
 afterEach(() => {
   delete process.env.M365_BACKENDS;
@@ -24,6 +24,19 @@ describe("model IDs with a backend", () => {
   it("keeps an ID without a backend on Chat, unchanged", () => {
     expect(resolveModelRoute("gpt-6.2-sol")).toEqual({ requested: "gpt-6.2-sol", backend: "chat", model: "gpt-6.2-sol" });
     expect(resolveModelRoute("claude-opus-5[1m]").model).toBe("claude-opus-5[1m]");
+  });
+
+  it("routes claude-opus-5.5@auto exactly as claude-auto, echoing the requested ID", () => {
+    const route = resolveModelRoute("claude-opus-5.5@auto");
+    expect(route).toEqual({ requested: "claude-opus-5.5@auto", backend: "chat", model: "claude-auto" });
+    // Unresolved, an `opus` string would go to metered Opus on Chathub.
+    expect(getToneForModel(route.model)).toBe("Claude_Auto");
+    expect(getTransportForModel(route.model)).toBe("streamhub");
+    expect(getScenarioForModel(route.model)).toEqual(getScenarioForModel("claude-auto"));
+    expect(meteredBudgetOf(route.model)).toBeNull();
+    expect(gatingBudgetOf(route.model)).toBe(gatingBudgetOf("claude-auto"));
+    expect(getAvailableModels()).toContain("claude-opus-5.5@auto");
+    expect(resolveModelRoute("claude-opus-5.5@auto(chat)")).toMatchObject({ backend: "chat", model: "claude-auto" });
   });
 
   it("routes on the parentheses and ignores the suffixes after them", () => {

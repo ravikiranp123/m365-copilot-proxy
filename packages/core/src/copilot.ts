@@ -260,6 +260,26 @@ const MODEL_TONES: Record<string, string> = {
   "gpt-5.2-think-deeper": "Gpt_5_2_Reasoning",
 };
 
+/**
+ * Extra IDs for a model, resolved to it before any routing (resolveModelRoute),
+ * so an alias behaves exactly like its target: tone, transport, scenario,
+ * budgets, native settings. Listed in /v1/models beside the target.
+ *
+ * `claude-opus-5.5@auto` is `claude-auto` under an ID harnesses already know:
+ * omp strips an `@…` suffix when it looks a model up, so it gives this ID Opus
+ * 5.5's context window and output limit (1M / 128K) where `claude-auto` gets its
+ * generic 128K / 16K — through a gateway whose /v1/models carries no window
+ * too. `-auto` and `:auto` suffixes don't resolve that way (omp 19.8.11).
+ */
+export const MODEL_ALIASES: Readonly<Record<string, string>> = {
+  "claude-opus-5.5@auto": "claude-auto",
+};
+
+/** The model an ID names: its alias target, else the ID itself. */
+export function canonicalModelId(model: string): string {
+  return MODEL_ALIASES[model] ?? model;
+}
+
 export function getToneForModel(model: string): string {
   const exact = MODEL_TONES[model];
   if (exact) return exact;
@@ -835,7 +855,7 @@ export function priorityAccessFallbackModel(budget: MeteredBudget): string | nul
 }
 
 export function getAvailableModels(): string[] {
-  return Object.keys(MODEL_TONES);
+  return [...Object.keys(MODEL_TONES), ...Object.keys(MODEL_ALIASES)];
 }
 
 export function decodeJwt(token: string) {

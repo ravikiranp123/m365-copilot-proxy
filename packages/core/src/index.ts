@@ -51,6 +51,8 @@ export {
   thinkingLevelsForModel,
   thinkingLevelFor,
   getAvailableModels,
+  MODEL_ALIASES,
+  canonicalModelId,
   getScenarioForTone,
   getScenarioForModel,
   isSonnet5Model,
