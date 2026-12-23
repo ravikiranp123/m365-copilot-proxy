@@ -480,13 +480,20 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
   any PowerShell call the re-ask returns. The re-ask's evidence is a scripted-model run, a 900-reply
   parser replay and a probe of what the models answer to the note (`scripts/reask-probe.mjs`, §68), not
   a live A/B.
-- **The prompt filter's refusal can arrive as text, and it is no answer.** On StreamHub the canned "Sorry,
-  it looks like I can't chat about this…" streams as an ordinary message and the `Disengaged` message
-  (`JailBreakClassifier`) comes after it; on Chathub it is `contentOrigin: Apology` (§81 F237).
-  `filterRefused` in `handler.ts` checks for either before a turn counts as answered, on every request,
-  and re-sends the whole request in a fresh conversation up to `M365_DISENGAGE_RETRIES` times (default 1,
-  `0` off), then 502s `disengaged`. A streamed reply holds its head back while it could still be one of
-  the canned texts (`CANNED_REFUSAL_HEADS`). Each retry is a new thread.
+- **A refusal arrives as text, and it is no answer; read who refused it, not the text.** The canned "Sorry,
+  it looks like I can't chat about this…" comes under `contentOrigin: Apology` on both transports (§81
+  F237). `refusalKind` (`refusal.ts`) decides before a turn counts as answered: a `Disengaged` message
+  (sticky `disengagedBy`, `JailBreakClassifier` / "> Conversation disengaged") is M365's jailbreak
+  classifier, `m365`; `content_filter: 1` on an Apology with no Disengaged message is the model's own
+  filter, `model` (claude-auto's GPQA Biology refusals, 22/22 however worded), a 502 `content_filtered`
+  with no retry; an Apology alone is `unknown`. `m365`/`unknown` go down the ladder in `runBuffered`, each
+  step a fresh thread (a refused conversation stays refused): `M365_DISENGAGE_RETRIES` retries (default 1,
+  `softened` for `<system>` framings); the latest user message and the one system prompt reworded in the
+  user's voice on the reword aux thread (`M365_AUX_REWORD_MODEL`, default `gpt-6.2`; `M365_REFUSAL_REWORD=0`
+  off), never a tool result; `M365_REFUSAL_FALLBACK_MODEL` if set; then a 502 `disengaged` naming the steps.
+  Rewrites stay in `conv.rewrites` for later replays. Not for aux requests or the agent runtime. Each step
+  is a `[m365-proxy] …` line in the reasoning (`emitStatus`), which no endpoint sends back to the model. A
+  streamed reply holds its head back while it could still be a canned text (`CANNED_REFUSAL_HEADS`).
 - **The fence scanner nests fences, which CommonMark doesn't; keep that.** Inside an open fence, an
   opener with an info string and at least that fence's length nests, and a bare line at least as long
   closes the innermost (`scanFences`). Same-length nesting keeps a document's ```` ```bash ```` examples

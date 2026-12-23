@@ -10300,3 +10300,43 @@ replaces `M365_NO_DISENGAGE_RETRY`), then 502s `disengaged`. Tool requests on a 
 retry `softened`, as before (F22). A streamed reply holds back its head while it could still be one of
 the canned texts, as for a failed turn's. Whether a fresh conversation answers these GPQA questions
 hasn't been measured: the probe sends no retry.
+
+**Correction (same day, `.probe-runtime/disengage-analysis/report.md`).** Two readings above were wrong:
+- The StreamHub text isn't an ordinary message. The full frames of the seven Dec 14 Astra refusals
+  (`sweeps/…-frames/*.ndjson`) carry `contentOrigin: "Apology"`, `offense: "None"` on it; the debug log
+  cuts WS lines at ~500 characters, before that field. So `Apology` marks the canned text on both
+  transports, and the `Disengaged` message after it is what names M365's jailbreak classifier.
+- The GPQA refusals aren't M365's prompt filter. They carry `scores: {content_filter: 1}` and no
+  `Disengaged` message, they are all Biology (6 of 15, 0 of 116 Physics/Chemistry), and the same six
+  prompts were refused 22 of 22 times on `Claude_Auto` however they were worded, while Opus 4.8 answered
+  9 of 9 and Sonnet 4.6 2 of 2. That is the model's content filter, which reacts to the topic, and a
+  fresh conversation doesn't help (16 of 16 live).
+
+**Shipped instead of `filterRefused`:** `refusalKind` (`refusal.ts`) reads the sticky `disengagedBy` (a
+`Disengaged` message: `m365`), then `content_filter ≥ 1` on an Apology or empty turn (`model`: a 502
+`content_filtered`, no retry), then an Apology alone (`unknown`). `m365` and `unknown` go down the refusal
+ladder (AGENTS.md).
+
+### F238 — a model content refusal carries `content_filter: 1` on Chathub too; Opus 5.5 refuses GPQA q7 like `Claude_Auto` 🟡 (n=1 per route)
+Probe 0c (`.probe-runtime/disengage-analysis/probe0c.jsonl`, `testuser10000`, `live.mjs` with the GPQA
+run's template, q7: a knock-out/double-mutant experimental-design question), one turn each, 45 s apart:
+
+| model | route | outcome | `contentOrigin` | `scores` | Disengaged |
+|---|---|---|---|---|---|
+| `claude-opus` (`Claude_Opus`, Opus 5.5) | Chathub, paid | refused ("Hmm...it looks like I can't chat about this"), 6.6 s | `Apology` | `content_filter: 1` | no |
+| `claude-fable` (`Claude_Fable`) | StreamHub, included | answered C (correct), 12.8 s | `DeepLeo` | none | no |
+| `gpt-6.2` (`Gpt_62_Chat`) | Chathub, paid | answered C (correct), 14.9 s | `DeepLeo` | `dea_violation` 6.8e-9 | no |
+
+The model-refusal signature is not StreamHub's: it arrives the same way on Chathub's paid scenario.
+The filter follows the model, not the transport: Opus 5.5 is what `Claude_Auto` answers as (§62), and
+both refuse q7, where Opus 4.8 (§81 report, 9/9) and Fable answer it. So `refusalKind`'s `model`
+rule holds on both transports. Open: whether Opus 5.5 refuses all six (n=1 here), and whether Fable on
+the paid scenario does.
+
+**Ladder, live (n=1 each, `testuser10000`, a proxy from this branch on port 4242, 6 upstream turns):**
+- The Dec 16 JSON request (`<system>` "NOTHING else" block), `m365-copilot` over Chathub: refused
+  (`Disengaged`, `JailBreakClassifier`), refused again in a fresh thread, reworded by `gpt-6.2` in 6 s
+  (`action: reword`, `kind: wording`), and the reworded request in a fresh thread answered valid JSON.
+  21 s, 4 turns. Every step reached the client as a `[m365-proxy] …` `reasoning_content` line.
+- GPQA q7 on `claude-auto`: `kind=model` (`content_filter=1`), a 502 `content_filtered` with one status
+  line, no retry. 1 turn.

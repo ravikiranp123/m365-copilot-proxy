@@ -866,7 +866,15 @@ When M365 dislikes a prompt — **looks like a jailbreak / prompt injection**, o
 - Prefer a **Copilot Studio agent** (§10) whose tool-calling instructions live server-side, so the per-request prompt can be gentle instead of a wall of rules.
 - Detect `Disengaged` explicitly and surface it rather than retrying blindly.
 
-**It can come with text.** On StreamHub the filter's refusal can arrive as an ordinary message whose text is a canned line ("Sorry, it looks like I can't chat about this. Let's try a different topic."), followed by a separate bot message with `messageType: "Disengaged"` and `contentOrigin: "JailBreakClassifier"`, and the turn ends `Success`. On Chathub the same line comes with `contentOrigin: "Apology"`. A client that reads only the text takes the line for the model's answer (hypotheses §81 F237). The proxy re-sends such a request in a fresh conversation (`M365_DISENGAGE_RETRIES`, default 1) and returns a 502 `disengaged` when the filter still refuses.
+**It comes with text, and the text doesn't say who refused.** Newer turns carry a canned line instead of empty content ("Sorry, it looks like I can't chat about this. Let's try a different topic.", "…can't respond to this…", "Hmm…it looks like I can't…") on a bot message with `contentOrigin: "Apology"`, `offense: "None"`, on both transports, and the turn ends `Success`. The messages around it tell two refusals apart (hypotheses §81 F237):
+
+| | M365's jailbreak classifier | The model's content filter |
+|---|---|---|
+| A bot message with `messageType: "Disengaged"` after the text | yes: `contentOrigin: "JailBreakClassifier"`, `hiddenText: "Disengaged by JailBreak Classifier"` (StreamHub), or `hiddenText: "> Conversation disengaged"` (Chathub) | no |
+| `scores` | the usual `BotOffense` / `dea_violation`, or none | `content_filter: 1` |
+| Reacts to | how the prompt is written: a fresh thread in the user's voice answered 11/11 | the topic: claude-auto refused six GPQA Biology prompts 22/22 however worded; Opus 4.8 answered them 9/9 |
+
+A client that reads only the text takes the line for the model's answer. The proxy classifies the refusal (`refusalKind`), returns the model's as a 502 `content_filtered` with no retry, and runs M365's through its refusal ladder: a fresh-thread retry, a reworded request, an optional fallback model, then a 502 `disengaged`. A refused conversation stays refused (a re-ask in it got `> Conversation disengaged` 2/2), so every step opens a fresh one.
 
 ### Trimming a heavy harness: opencode
 
