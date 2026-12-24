@@ -86,6 +86,11 @@
   no give-ups, no 20-call cap, Opus allowance unchanged (40/61). Hint +3/30 checks (Fisher p=0.6). The
   prompt decides checking far more (fix 20/20, CLI 13/20, rename 4/20). Worker cleaned up (worktree,
   tab, registry; branch kept).
+- Permanent tool-profile binding (go-ahead msg_a3a4cfa33ac6): idle rebind put Claude Code on OMP's
+  testuser1 at 18:41Z and M365 served the old tool list; 10-min idle premise false. Worker
+  m365-pinning-worker, dispatch ctx_d532c610b5b4, task task_d533d9282574, worktree
+  m365-wt-profile-pinning, branch fix/tool-profile-permanent-binding, :4241 only. Option 2 (agent ID
+  per tool profile) report-only. Coordinator merges when green; :4141 restart needs separate approval.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
