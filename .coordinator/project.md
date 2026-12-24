@@ -42,7 +42,12 @@
   m365-wt-thinking-v2 off staging 6833744, branch exp/thinking-depth-v2. Script-driven (worker
   session sends no test turns), :4241 only, <=144 turns, Q1 thinkingLevel for Claude_Auto first.
   If tools die: stop, no retry, collect debug.log tool-profile lines for its cid.
-  Also owed (read-only): did reasoning_content reach omp via new-api :8321 on post-restart :4141 turns.
+  reasoning_content via new-api :8321 to omp on post-restart :4141: CONFIRMED working by owner.
+  v2 worker paused 14:16: one empty tool result, stopped per rule; patch + 34-item generator built,
+  uncommitted. Resumed: commit first, Q3 = system message vs user message (M365_PAID_TURN_PROMPT
+  never fires for claude-auto: native-only and metered-only).
+  Lesson: a single empty tool result is transient here (coordinator hit 3 in a row, then recovered on
+  a direct call); a worker should retry a call once before treating tools as dead.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
