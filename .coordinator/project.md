@@ -88,6 +88,13 @@
    (drops the direct-call history); attach dropped (no OneDrive). Decision input: fix 1 = discovery
    instruction on turn 0 of rotated/fresh threads; replay shrinking is a separate size question.
    Matrix worker cleaned up: worktree removed (branch kept), tab closed, tmp files removed.
+   Fix 1 approved 10:25Z: worker m365-replay-discovery-worker (term_311db13e…, dispatch
+   ctx_c6278c20b19a), worktree m365-wt-replay-discovery, branch fix/native-replay-discovery off
+   staging, flag M365_NATIVE_REPLAY_DISCOVERY. Sentence appended (not replacing) on turn 0 of
+   history-without-pool / resolve-miss only. Differs from c1d963b (replaced the base sentence on
+   every fresh thread, "the first step is a tool discovery call"). Live evidence waits until the
+   none-free worker frees :4241. Brief /tmp/m365-dev-live/brief-worker-c.md.
+   Decision proposed: backstop (c09abee) stays a separate flag, off by default.
    On resume: re-create a watcher on both dispatches (orca orchestration worker-show --dispatch).
    Cleanup done: m365-wt-discovery removed (branch kept), load-test files removed, matrix/nonefree
    watchers stopped. Pending: remove /tmp/m365-dev-home-nf and the run files once the repro
