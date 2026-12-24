@@ -16,7 +16,7 @@
  * events into one queue a response pump drains.
  */
 
-import { type CopilotStream, type Message, getTransport, ModelSession, createLogger, clearToolFrames, toolFrameCount } from "@m365-copilot/core";
+import { type CopilotStream, type Message, getTransport, ModelSession, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
 import { nativeToolOutcome } from "./resolve-trace.js";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
 import { formatNativeMcpPrompt, replayDiscoveryApplies } from "./mcp-prompt.js";
@@ -58,9 +58,10 @@ function isObjectSchema(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-/** One item the response pump drains: model prose, a tool call, or the end. */
+/** One item the response pump drains: model prose, its chain of thought, a tool call, or the end. */
 type TurnEvent =
   | { type: "text"; delta: string }
+  | { type: "reasoning"; delta: string }
   | { type: "call"; call: ParkedToolCall }
   | { type: "done" }
   | { type: "cancel"; reason: string }
@@ -73,23 +74,38 @@ export type PumpOutcome =
   | { kind: "cancel"; reason: string }
   | { kind: "error"; message: string };
 
-/** A CoT-block counter for the thinking-block steering rule. It counts one block
- *  per distinct chain-of-thought message id, not per streamed delta: on Chat the
- *  model restates one thinking message across many deltas (same id), which must
- *  count once. A delta with no id (a StreamHub tool-step line) is its own block. */
-function newReasoningCounter(): { reasoning: { blocks: number }; onReasoning: (delta: string, messageId?: string) => void } {
-  const reasoning = { blocks: 0 };
-  const seen = new Set<string>();
-  let anon = 0;
-  return {
-    reasoning,
-    onReasoning: (_delta: string, messageId?: string) => {
-      const key = messageId ?? `\u0000anon:${anon++}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      reasoning.blocks++;
-    },
+/** One native turn's chain of thought, fed by the session's `onReasoning`
+ *  (ChainOfThoughtComposer's de-duplicated deltas). It counts blocks for the
+ *  thinking-block steering rule: one per distinct message id, not per delta (the
+ *  model restates one thinking message across many deltas, same id); a delta with
+ *  no id is its own block. Unless M365_NO_REASONING=1 it also hands each delta to
+ *  the turn's queue, holding those that arrive before the NativeTurn attaches, so
+ *  they go out as `reasoning_content` in arrival order. */
+export class TurnReasoning {
+  blocks = 0;
+  private readonly seen = new Set<string>();
+  private anon = 0;
+  private readonly forward = !envFlag("M365_NO_REASONING");
+  private pending: string[] = [];
+  private sink: ((delta: string) => void) | null = null;
+
+  readonly onReasoning = (delta: string, messageId?: string): void => {
+    const key = messageId ?? `\u0000anon:${this.anon++}`;
+    if (!this.seen.has(key)) {
+      this.seen.add(key);
+      this.blocks++;
+    }
+    if (!this.forward || !delta) return;
+    if (this.sink) this.sink(delta);
+    else this.pending.push(delta);
   };
+
+  /** Pass deltas on to `sink`, first the ones that arrived before it. */
+  attach(sink: (delta: string) => void): void {
+    this.sink = sink;
+    for (const delta of this.pending) sink(delta);
+    this.pending = [];
+  }
 }
 
 /**
@@ -113,10 +129,11 @@ export class NativeTurn {
     private readonly bridge: McpToolBridge,
     private readonly cid: string,
     abort: AbortController,
-    /** Live CoT-block counter the turn's onReasoning increments (steering rule b). */
-    private readonly reasoning: { blocks: number } = { blocks: 0 },
+    /** The turn's chain of thought: block counter (steering rule b) and deltas. */
+    private readonly reasoning: TurnReasoning = new TurnReasoning(),
   ) {
     this.abort = abort;
+    reasoning.attach((delta) => this.push({ type: "reasoning", delta }));
     void this.consumeStream();
     void this.consumeBridge();
   }
@@ -168,13 +185,16 @@ export class NativeTurn {
     return ok;
   }
 
-  /** Drain events to `onText` until a tool call or the turn ends. */
-  async pump(onText: (delta: string) => void): Promise<PumpOutcome> {
+  /** Drain events to `onText` / `onReasoning` until a tool call or the turn ends. */
+  async pump(onText: (delta: string) => void, onReasoning?: (delta: string) => void): Promise<PumpOutcome> {
     for (;;) {
       const event = await this.next();
       switch (event.type) {
         case "text":
           onText(event.delta);
+          break;
+        case "reasoning":
+          onReasoning?.(event.delta);
           break;
         case "call":
           this.pendingCall = event.call;
@@ -532,14 +552,14 @@ export async function handleNativeMcpCompletion(
     log.info(`native turn start cid=${cid} turn=${conv.session.nativeTurnCount ?? 0} isFirst=${firstTurn} fresh=${firstTurn ? conv.freshReason ?? "unknown" : "no"} discoverySentence=${firstTurn ? "injected" : "no"} replayDiscovery=${replayDiscovery ? "on" : "off"} tools=${tools.length} sending=${toSend.length}/${body.messages.length}${rolled ? " rollover" : ""}${carried.length ? ` carried=${carried.length}` : ""}`);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
-    // Count CoT blocks for the thinking-block release rule (steering rule b): once
-    // per new thinking message id, not per streamed delta.
-    const { reasoning, onReasoning } = newReasoningCounter();
+    // The chain of thought: streamed as reasoning_content and counted for the
+    // thinking-block release rule (steering rule b).
+    const reasoning = new TurnReasoning();
     let stream: CopilotStream;
     try {
       stream = await conv.session.runNative(prompt, model, upstreamSignal, {
         reasoningEffort: body.reasoning_effort,
-        onReasoning,
+        onReasoning: reasoning.onReasoning,
       });
     } catch (err) {
       return jsonError(502, err instanceof Error ? err.message : String(err));
@@ -600,10 +620,10 @@ export async function handleNativeMcpCompletion(
     const prompt = nativeTurnPrompt(subMessages, tools, false, model);
     const subAbort = new AbortController();
     const subSignal = signal ? AbortSignal.any([signal, subAbort.signal]) : subAbort.signal;
-    const { reasoning, onReasoning } = newReasoningCounter();
+    const reasoning = new TurnReasoning();
     let stream: CopilotStream;
     try {
-      stream = await conv.session.runNative(prompt, model, subSignal, { reasoningEffort: body.reasoning_effort, onReasoning });
+      stream = await conv.session.runNative(prompt, model, subSignal, { reasoningEffort: body.reasoning_effort, onReasoning: reasoning.onReasoning });
     } catch {
       return null;
     }
@@ -628,6 +648,26 @@ export async function handleNativeMcpCompletion(
 type SubTurnOpener = (finishedAnswer: string) => Promise<NativeTurn | null>;
 
 const enc = new TextEncoder();
+
+/** A response's `reasoning_content`: the `[m365-proxy]` status, then each turn's
+ *  chain of thought, a blank line between turns. `add` returns the piece to send.
+ *  A held turn's continuation can start with the composer's blank line between
+ *  thinking messages; a response doesn't. */
+function reasoningCollector(status?: string): { add: (delta: string) => string; newTurn: () => void; readonly text: string } {
+  let text = status ?? "";
+  let fresh = true;
+  return {
+    add(delta) {
+      if (fresh) delta = delta.replace(/^\n+/, "");
+      const piece = fresh && text ? `\n\n${delta}` : delta;
+      fresh = false;
+      text += piece;
+      return piece;
+    },
+    newTurn() { fresh = true; },
+    get text() { return text; },
+  };
+}
 
 function openAiToolCall(call: ParkedToolCall): { id: string; type: "function"; function: { name: string; arguments: string } } {
   return { id: call.callId, type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) } };
@@ -655,6 +695,10 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
       const send = (obj: unknown) => controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`));
       send({ ...base, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] });
       if (status) send({ ...base, choices: [{ index: 0, delta: { reasoning_content: status }, finish_reason: null }] });
+      const reasoning = reasoningCollector(status);
+      const onReasoning = (delta: string) => {
+        send({ ...base, choices: [{ index: 0, delta: { reasoning_content: reasoning.add(delta) }, finish_reason: null }] });
+      };
       let current: NativeTurn = turn;
       // Whether any sub-turn on this SSE has streamed content. Once something has
       // been sent, a later empty sub-turn is a normal end (finish_reason stop),
@@ -665,11 +709,12 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
         // it ends with a queued interjection, a sub-turn for the interjection.
         for (;;) {
           let text = "";
+          reasoning.newTurn();
           const outcome = await current.pump((delta) => {
             text += delta;
             streamedAny = true;
             send({ ...base, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] });
-          });
+          }, onReasoning);
           if (outcome.kind !== "tool_calls") current.logEnd(text, outcome.kind);
           if (outcome.kind === "tool_calls") {
             send({ ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...openAiToolCall(outcome.call) }] }, finish_reason: null }] });
@@ -732,15 +777,19 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
     const base = { id, object: "chat.completion", created, model };
     let current: NativeTurn = turn;
     let all = "";
+    const reasoning = reasoningCollector(status);
+    const onReasoning = (delta: string) => { reasoning.add(delta); };
     for (;;) {
       let text = "";
-      const outcome = await current.pump((delta) => { text += delta; });
+      reasoning.newTurn();
+      const outcome = await current.pump((delta) => { text += delta; }, onReasoning);
       if (outcome.kind !== "tool_calls") current.logEnd(text, outcome.kind);
+      const reasoningField = reasoning.text ? { reasoning_content: reasoning.text } : {};
       if (outcome.kind === "tool_calls") {
         noteReply(conv, { callId: outcome.call.callId });
         return jsonResponse(200, {
           ...base,
-          choices: [{ index: 0, message: { role: "assistant", content: (all + text) || null, ...(status ? { reasoning_content: status } : {}), tool_calls: [openAiToolCall(outcome.call)] }, finish_reason: "tool_calls" }],
+          choices: [{ index: 0, message: { role: "assistant", content: (all + text) || null, ...reasoningField, tool_calls: [openAiToolCall(outcome.call)] }, finish_reason: "tool_calls" }],
         });
       }
       if (outcome.kind === "done" && (conv.heldInterjections?.length ?? 0) > 0) {
@@ -759,7 +808,7 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
       const suffix = outcome.kind === "cancel" ? `\n\n(${outcome.reason})` : outcome.kind === "error" ? `\n\n(${outcome.message})` : "";
       return jsonResponse(200, {
         ...base,
-        choices: [{ index: 0, message: { role: "assistant", content: all + text + suffix, ...(status ? { reasoning_content: status } : {}) }, finish_reason: "stop" }],
+        choices: [{ index: 0, message: { role: "assistant", content: all + text + suffix, ...reasoningField }, finish_reason: "stop" }],
       });
     }
   } finally {

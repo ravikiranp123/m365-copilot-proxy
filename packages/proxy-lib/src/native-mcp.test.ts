@@ -10,7 +10,7 @@ import {
   trailingToolResults,
   type NativeConvState,
 } from "./native-mcp.js";
-import type { CopilotStream } from "@m365-copilot/core";
+import { ChainOfThoughtComposer, type CopilotStream } from "@m365-copilot/core";
 import type { Message } from "@m365-copilot/core";
 
 const AGENT = "T_guid.copilotHarnessAgent";
@@ -413,6 +413,103 @@ describe("handleNativeMcpCompletion", () => {
     // No error: the stream finished on stop, not an upstream error.
     expect((chunks[chunks.length - 1].choices as any)[0].finish_reason).toBe("stop");
     expect(state.nativeTurn).toBeNull();
+  });
+});
+
+describe("native MCP chain of thought", () => {
+  afterEach(() => { vi.restoreAllMocks(); delete process.env.M365_NO_REASONING; });
+
+  type Step = string | { thought: string; id: string } | { call: string };
+  const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+
+  // A native turn whose stream plays `steps`: text deltas, CoT snapshots fed
+  // through the session's ChainOfThoughtComposer into the turn's onReasoning (as
+  // session.ts does), and tool calls parked on the bridge. `early` is a snapshot
+  // M365 sends before runNative returns, before the NativeTurn exists.
+  function cotTurn(bridge: McpToolBridge, steps: Step[], early?: { thought: string; id: string }) {
+    const composer = new ChainOfThoughtComposer();
+    let onReasoning: ((d: string, id?: string) => void) | undefined;
+    const think = (s: { thought: string; id: string }) => {
+      const piece = composer.add(s.id, s.thought);
+      if (piece) onReasoning?.(piece, s.id);
+    };
+    const stream = (async function* () {
+      for (const s of steps) {
+        if (typeof s === "string") yield s;
+        else if ("thought" in s) think(s);
+        else {
+          bridge.parkCall("cid-cot", { callId: s.call, name: "read", arguments: {} });
+          await new Promise(() => {});
+        }
+      }
+    })() as unknown as CopilotStream;
+    (stream as { result?: { value?: string } }).result = { value: "Success" };
+    const runNative = vi.fn(async (_t: string, _m?: string, _s?: AbortSignal, turn?: { onReasoning?: (d: string, id?: string) => void }) => {
+      onReasoning = turn?.onReasoning;
+      if (early) think(early);
+      return stream;
+    });
+    const state: NativeConvState = {
+      session: { conversationId: "cid-cot", turnCount: 0, nativeTurnCount: 0, runNative },
+      sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
+    };
+    return { state, composer };
+  }
+
+  const delta = (c: Record<string, unknown>) => (c.choices as Array<{ delta: Record<string, any> }>)[0].delta;
+
+  it("streams each new piece of the cumulative CoT as reasoning_content, before the answer", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const { state, composer } = cotTurn(bridge, [
+      { thought: "I am asked", id: "m1" },
+      { thought: "I am asked", id: "m1" },
+      { thought: "I am asked about effort.", id: "m1" },
+      { thought: "Answer briefly.", id: "m2" },
+      "Hello",
+      " world",
+    ], { thought: "I", id: "m1" });
+    const res = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "hi" }], tools }, state, { bridge, model: "claude-auto", responseModel: "claude-auto" });
+    const chunks = await readSse(res);
+    const pieces = chunks.map((c) => delta(c).reasoning_content).filter((r): r is string => r !== undefined);
+    expect(pieces).toEqual(["I", " am asked", " about effort.", "\n\nAnswer briefly."]);
+    expect(pieces.join("")).toBe(composer.text);
+    const firstContent = chunks.findIndex((c) => delta(c).content);
+    const lastReasoning = chunks.map((c) => delta(c).reasoning_content !== undefined).lastIndexOf(true);
+    expect(lastReasoning).toBeLessThan(firstContent);
+    expect(chunks.map((c) => delta(c).content).filter(Boolean).join("")).toBe("Hello world");
+  });
+
+  it("streams the CoT ahead of a tool_calls chunk", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const { state } = cotTurn(bridge, [{ thought: "Read the file first.", id: "m1" }, { call: "call_cot" }]);
+    const res = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "read it" }], tools }, state, { bridge, model: "claude-auto", responseModel: "claude-auto" });
+    const chunks = await readSse(res);
+    const reasoningAt = chunks.findIndex((c) => delta(c).reasoning_content === "Read the file first.");
+    const callAt = chunks.findIndex((c) => delta(c).tool_calls);
+    expect(reasoningAt).toBeGreaterThan(-1);
+    expect(reasoningAt).toBeLessThan(callAt);
+    state.nativeTurn?.cancel("test over");
+  });
+
+  it("returns the whole CoT as message.reasoning_content when not streaming", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const { state, composer } = cotTurn(bridge, [{ thought: "Think", id: "m1" }, { thought: "Think hard.", id: "m1" }, "ok"], { thought: "T", id: "m1" });
+    const res = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "hi" }], tools, stream: false }, state, { bridge, model: "claude-auto", responseModel: "claude-auto" });
+    const body = await res.json() as { choices: Array<{ message: { content: string; reasoning_content?: string } }> };
+    expect(body.choices[0].message.content).toBe("ok");
+    expect(body.choices[0].message.reasoning_content).toBe("Think hard.");
+    expect(composer.text).toBe("Think hard.");
+  });
+
+  it("leaves the CoT out with M365_NO_REASONING=1, still counting thinking blocks", async () => {
+    process.env.M365_NO_REASONING = "1";
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const { state } = cotTurn(bridge, [{ thought: "secret", id: "m1" }, { thought: "more", id: "m2" }, { call: "call_q" }]);
+    const res = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "hi" }], tools }, state, { bridge, model: "claude-auto", responseModel: "claude-auto" });
+    const chunks = await readSse(res);
+    expect(chunks.some((c) => delta(c).reasoning_content !== undefined)).toBe(false);
+    expect(state.nativeTurn!.thinkingBlocks).toBe(2);
+    state.nativeTurn!.cancel("test over");
   });
 });
 
