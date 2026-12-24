@@ -71,6 +71,8 @@
   app id 83281b5e unchanged. Zip kept at ~/.config/opencode-m365/harness/pkg-1.1.3/copilot-harness-1.1.3.zip
   (sha256 00896af8…). Awaiting owner admin-center upload. Follow-up: staging now has two prod builders
   (build-copilot-harness.mjs vs build-remote-mcp-probe.mjs); reconcile separately.
+  17:12 local: owner cancelled the tool-awareness matrix (run run_a8849295a281, ctx_7026460ea12c stopped);
+  :4241 released and verified free (no listener).
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
