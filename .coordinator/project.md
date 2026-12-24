@@ -113,6 +113,10 @@
   m365-wt-agent-instructions, branch exp/agent-instructions. Arms A-E x 3 tasks x 2 = 30 omp runs, dev
   port :4341 (:4241 is the safeguards worker's), cap 900 turns. Publishes nothing; dev agent change needs
   my OK.
+  Blocker: dev agent T_dc70f270 callbacks go via copilot-harness-dev tunnel to :4241 only, so :4341 is
+  useless. Decision: prepare offline now; run on :4241 after the safeguards worker releases it (never
+  concurrently: same agent/account = tool-list sharing). Slot = prompt prefix in nativeTurnPrompt
+  (weaker evidence). I send 'go :4241' to ctx_6a9f8ea52d52 when free.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
