@@ -323,7 +323,7 @@ pnpm test:live      # M365_LIVE=1; live tests that hit real M365 (uses quota)
   list for 3–5 minutes, so omp and Hermes on one account's agent see each other's tools (a call to the
   other harness's tool, or a "configuration conflict"). With profiles on, a native tool request is
   routed by the hash of its tool list (`toolProfileOf`, `tool-bindings.ts`): each profile is bound to
-  one tool profile and freed after `M365_TOOL_PROFILE_IDLE_MS` (5 min) with no traffic and no call
+  one tool profile and freed after `M365_TOOL_PROFILE_IDLE_MS` (5 min; 10 min in `NONE_FREE=wait` mode) with no traffic and no call
   parked. Don't route native tool requests by the conversation pin alone, and don't set the idle time
   below M365's cache. See docs/native-mcp.md *One tool list per profile*.
 - **Entitlement-gated ≠ metered.** `gpt-6-think-deeper` (`Gpt_6_Reasoning`) and `claude-sonnet-5`

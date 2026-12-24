@@ -24,6 +24,7 @@
 // time. tool-bindings.json sits beside conversations.json.
 
 import { existsSync, readFileSync, writeFileSync, renameSync, statSync, mkdirSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { dirname, join } from "node:path";
 import {
   DAILY_TURN_LIMIT_KEY,
@@ -46,7 +47,7 @@ import { auxConfig } from "./aux-pool.js";
 import { matchAuxRequest } from "./aux-rules.js";
 import { conversationTtlMs } from "./conversation-ttl.js";
 import { nativeMcpAgentId } from "./native-mcp.js";
-import { ToolBindings, runWithToolRoute, toolBindingsFile, type ToolRoute } from "./tool-bindings.js";
+import { ToolBindings, noneFreeMode, runWithToolRoute, toolBindingsFile, type ToolRoute } from "./tool-bindings.js";
 
 const log = createLogger("profiles");
 
@@ -342,26 +343,44 @@ export class ProfileRegistry {
       this.toolBindings.touch(routed.name, toolProfile);
       return { ...routed, toolRoute: { profile: routed.name, toolProfile } };
     }
+    const own = this.tryResolveNative(conversationKey, model, toolProfile, userAgent);
+    if (own) return own;
+    const routed = this.resolveWithBudget(conversationKey, model);
+    const notice = `No profile is free for this tool list (${toolProfile}): every profile with the native agent serves another harness's tools, so this turn runs on ${routed.name} and may see them.`;
+    log.info(`tool-profile ${toolProfile} → ${routed.name} (none-free)`);
+    warnOnStderr(notice);
+    return { ...routed, toolRoute: { profile: routed.name, toolProfile, notice } };
+  }
+
+  /**
+   * `resolveNative`'s own-profile routes only: the pinned or another profile bound
+   * to this tool profile, else a free one, which is bound to it. Null when every
+   * candidate serves another tool profile (none free); then nothing is pinned or bound.
+   */
+  tryResolveNative(
+    conversationKey: string | undefined,
+    model: string,
+    toolProfile: string,
+    userAgent?: string | null,
+  ): (RoutedProfile & { toolRoute: ToolRoute }) | null {
     this.reloadIfChanged();
     const pinned = conversationKey ? this.conversations.get(conversationKey)?.profile : undefined;
-    const candidates = this.enabledProfiles().filter((n) => this.hasNativeAgentFor(n) && !this.exhaustedFor(n, model));
     const choice = this.toolBindings.choose({
       toolProfile,
       pinned,
-      candidates,
+      candidates: this.nativeCandidates(model),
       load: (n) => this.conversationsFor(n).length,
       userAgent: userAgent ?? undefined,
     });
-    if (!choice) {
-      const routed = this.resolveWithBudget(conversationKey, model);
-      const notice = `No profile is free for this tool list (${toolProfile}): every profile with the native agent serves another harness's tools, so this turn runs on ${routed.name} and may see them.`;
-      log.info(`tool-profile ${toolProfile} → ${routed.name} (none-free)`);
-      warnOnStderr(notice);
-      return { ...routed, toolRoute: { profile: routed.name, toolProfile, notice } };
-    }
+    if (!choice) return null;
     log.info(`tool-profile ${toolProfile} → ${choice.profile} (${choice.reason})`);
     if (conversationKey) this.pin(conversationKey, choice.profile);
     return { name: choice.profile, model, scope: this.scopeFor(choice.profile), toolRoute: { profile: choice.profile, toolProfile } };
+  }
+
+  /** The enabled profiles with the native agent and budget for `model`. */
+  nativeCandidates(model: string): string[] {
+    return this.enabledProfiles().filter((n) => this.hasNativeAgentFor(n) && !this.exhaustedFor(n, model));
   }
 
   /** `/mcp` traffic for a routed native conversation: a `tools/list`, or a
@@ -535,6 +554,11 @@ export function withProfile<T>(
   const route = (model: string): RoutedProfile & { toolRoute?: ToolRoute } => toolProfile
     ? registry.resolveNative(conversationKey, model, toolProfile, opts.userAgent, isNativeCallParked)
     : registry.resolveWithBudget(conversationKey, model, isNativeCallParked);
+  if (toolProfile && noneFreeMode() === "wait") {
+    const slash = body.model.indexOf("/");
+    const prefixed = slash > 0 && registry.isListedProfile(body.model.slice(0, slash));
+    if (!prefixed && !isNativeCallParked?.()) return waitForOwnProfile(registry, conversationKey, body, toolProfile, fn, opts) as unknown as T;
+  }
   const routed = route(body.model);
   if (routed.model !== body.model) body.model = routed.model;
   const first = runRouted(routed, fn);
@@ -542,6 +566,63 @@ export function withProfile<T>(
   // (test) fn is returned unchanged.
   if (!(first instanceof Promise)) return first;
   return replayRefusedTurn(registry, route, fn, routed, originalModel, isNativeCallParked, first) as unknown as T;
+}
+
+/** M365_TOOL_PROFILE_WAIT_MS: how long a native tool request waits for a free
+ *  profile in "wait" mode before the 429 (default 60 s). */
+export function noneFreeWaitMs(env: EnvLike = process.env): number {
+  const n = Number(env.M365_TOOL_PROFILE_WAIT_MS?.trim() || NaN);
+  return Number.isFinite(n) && n >= 0 ? n : 60_000;
+}
+
+/** The 429 a native tool request gets in "wait" mode when no profile freed in time. */
+export const TOOL_PROFILE_BUSY_TYPE = "tool_profile_busy";
+
+/**
+ * "wait" mode: route a native tool request only to a profile that serves its own
+ * tool list (`tryResolveNative`). With none free, poll until one frees (a binding
+ * idles out) or `M365_TOOL_PROFILE_WAIT_MS` passes, then answer 429 with
+ * Retry-After. Never runs the turn on a profile bound to another tool list, where
+ * M365's cached tool list would be the other harness's (2026-12-24 tool loss).
+ */
+async function waitForOwnProfile<T>(
+  registry: ProfileRegistry,
+  conversationKey: string | undefined,
+  body: RoutableBody,
+  toolProfile: string,
+  fn: () => T,
+  opts: WithProfileOptions,
+): Promise<unknown> {
+  const pollMs = Math.max(10, Number(process.env.M365_TOOL_PROFILE_POLL_MS) || 1_000);
+  const deadline = Date.now() + noneFreeWaitMs();
+  let warned = false;
+  for (;;) {
+    const own = registry.tryResolveNative(conversationKey, body.model, toolProfile, opts.userAgent);
+    if (own) {
+      if (warned) log.info(`tool-profile ${toolProfile} → ${own.name}: freed after waiting`);
+      return runRouted(own, fn);
+    }
+    const candidates = registry.nativeCandidates(body.model);
+    const freeAt = registry.toolBindings.nextFreeAt(candidates);
+    if (!warned) {
+      warned = true;
+      const notice = `No profile is free for this tool list (${toolProfile}): every profile with the native agent serves another harness's tools. Waiting up to ${Math.round(noneFreeWaitMs() / 1000)} s for one to free instead of sharing it.`;
+      log.info(`tool-profile ${toolProfile} → (none-free, waiting)`);
+      warnOnStderr(notice);
+    }
+    const now = Date.now();
+    if (now >= deadline) {
+      const retryAfterS = Math.max(1, Math.ceil(((freeAt ?? now + 60_000) - now) / 1000));
+      const message = `No M365 profile is free for this tool list: every profile with the native agent is serving another harness's tools, and running this turn there would mix the two tool lists. Retry in about ${retryAfterS} s.`;
+      log.info(`tool-profile ${toolProfile} → 429 (none-free after ${Math.round(noneFreeWaitMs() / 1000)} s, retry ${retryAfterS} s)`);
+      return new Response(JSON.stringify({ error: { message, type: TOOL_PROFILE_BUSY_TYPE, code: "tool_profile_busy" } }), {
+        status: 429,
+        headers: { "Content-Type": "application/json", "Retry-After": String(retryAfterS) },
+      });
+    }
+    const untilFree = freeAt !== undefined ? Math.max(0, freeAt - now) : pollMs;
+    await sleep(Math.min(pollMs, untilFree + 5, deadline - now));
+  }
 }
 
 /** Run `fn` in the routed profile's account, with its tool route when it has one. */

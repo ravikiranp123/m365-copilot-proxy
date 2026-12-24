@@ -5,9 +5,12 @@
 // window see each other's tools. Each profile is therefore free or bound to one
 // tool profile (core `toolProfileOf`), with the time of its last tool traffic: a
 // request routed to it, or a `/mcp` `tools/list` / `tools/call` for that tool
-// profile. A binding idle for M365_TOOL_PROFILE_IDLE_MS (5 min) with no
-// `tools/call` in flight is freed, after which M365 has dropped the cached list
-// and the profile can take any tool profile.
+// profile. A binding idle for M365_TOOL_PROFILE_IDLE_MS (5 min; 10 min in
+// M365_TOOL_PROFILE_NONE_FREE=wait mode) with no `tools/call` in flight is
+// freed, after which M365 has dropped the cached list and the profile can take
+// any tool profile. Wait mode's longer default: a harness missed its tools 6.6
+// min after another harness used the same agent
+// (docs/experiments/2026-12-24-none-free-repro.md).
 //
 // Kept in tool-bindings.json beside conversations.json, so a restart keeps them
 // ({ <profile>: { toolProfile, userAgent?, at, calls } }). A call in flight
@@ -69,12 +72,22 @@ export function currentToolRoute(): ToolRoute | undefined {
   return routeStore.getStore();
 }
 
-const DEFAULT_IDLE_MS = 5 * 60_000;
+const SHARE_IDLE_MS = 5 * 60_000;
+const WAIT_IDLE_MS = 10 * 60_000;
 
-/** M365_TOOL_PROFILE_IDLE_MS, default 5 min; an unreadable value is the default. */
+/** M365_TOOL_PROFILE_NONE_FREE: "share" (default, today's routing: a turn with no
+ *  free profile runs on a profile bound to another tool list, with a notice) or
+ *  "wait" (it never does: it waits for a profile to free, then answers 429). */
+export function noneFreeMode(env: EnvLike = process.env): "share" | "wait" {
+  return env.M365_TOOL_PROFILE_NONE_FREE?.trim().toLowerCase() === "wait" ? "wait" : "share";
+}
+
+/** M365_TOOL_PROFILE_IDLE_MS; default 5 min, 10 min in "wait" mode; an
+ *  unreadable value is the default. */
 export function toolProfileIdleMs(env: EnvLike = process.env): number {
   const n = Number(env.M365_TOOL_PROFILE_IDLE_MS?.trim() || NaN);
-  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_IDLE_MS;
+  if (Number.isFinite(n) && n >= 0) return n;
+  return noneFreeMode(env) === "wait" ? WAIT_IDLE_MS : SHARE_IDLE_MS;
 }
 
 /** tool-bindings.json, beside profiles.json and conversations.json. */
@@ -157,6 +170,19 @@ export class ToolBindings {
     this.bindings.set(profile, { toolProfile, ...(req.userAgent ? { userAgent: req.userAgent } : {}), at: this.now(), calls: 0 });
     this.save();
     return { profile, reason: "claimed" };
+  }
+
+  /** When the first of `profiles` that is bound with no call in flight will be
+   *  freed (epoch ms), or undefined when none of them will free on its own. */
+  nextFreeAt(profiles: string[]): number | undefined {
+    let next: number | undefined;
+    for (const p of profiles) {
+      const b = this.bindings.get(p);
+      if (!b || b.calls > 0) continue;
+      const at = b.at + this.idleMs;
+      if (next === undefined || at < next) next = at;
+    }
+    return next;
   }
 
   /** Record tool traffic for `toolProfile` on `profile`; a no-op unless the

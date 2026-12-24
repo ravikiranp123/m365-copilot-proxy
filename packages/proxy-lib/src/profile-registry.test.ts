@@ -14,12 +14,13 @@ import {
 import {
   PRIORITY_ACCESS_EXHAUSTED_HEADER,
   ProfileRegistry,
+  TOOL_PROFILE_BUSY_TYPE,
   loadProfilesConfig,
   saveProfilesConfig,
   withProfile,
   type ProfilesConfig,
 } from "./profile-registry.js";
-import { ToolBindings, currentToolRoute, toolBindingsFile } from "./tool-bindings.js";
+import { ToolBindings, currentToolRoute, noneFreeMode, toolBindingsFile } from "./tool-bindings.js";
 
 let dir: string;
 let profilesPath: string;
@@ -357,6 +358,77 @@ describe("withProfile routes native tool requests by tool profile", () => {
     expect(reg.toolBindings.binding("beta")?.toolProfile).toBe(ompTp);
     // Hermes, pinned to beta, now finds nothing free: it stays on its pin, with a notice.
     expect(withProfile(reg, "hermes-1", hermes(), serve)).toMatchObject({ profile: "beta", route: { notice: expect.stringMatching(/No profile is free/) } });
+  });
+
+  describe("with no free profile (M365_TOOL_PROFILE_NONE_FREE)", () => {
+    const one = { ato: { enabled: true, nativeMcpAgentId: "agent" } };
+    // Real clock: the wait loop and the bindings must agree on time.
+    const realRegistry = (idleMs: number) => new ProfileRegistry({
+      profilesFile: profilesPath,
+      toolBindings: new ToolBindings({ file: toolBindingsFile(profilesPath), idleMs }),
+    });
+    const servedOn = () => vi.fn(async () => new Response(JSON.stringify({ profile: currentAccount().name, route: currentToolRoute() })));
+
+    it("defaults to share: today's routing, the turn runs on the other harness's profile with a notice", () => {
+      expect(noneFreeMode({})).toBe("share");
+      expect(noneFreeMode({ M365_TOOL_PROFILE_NONE_FREE: "Wait" })).toBe("wait");
+      writeConfig({ default: "ato", profiles: one });
+      const reg = registry();
+      withProfile(reg, "omp-1", omp(), serve);
+      expect(withProfile(reg, "hermes-1", hermes(), serve)).toMatchObject({ profile: "ato", route: { notice: expect.stringMatching(/may see them/) } });
+    });
+
+    it("wait: never runs the turn on a profile bound to another tool list; 429 with Retry-After when none frees", async () => {
+      vi.stubEnv("M365_TOOL_PROFILE_NONE_FREE", "wait");
+      vi.stubEnv("M365_TOOL_PROFILE_WAIT_MS", "60");
+      vi.stubEnv("M365_TOOL_PROFILE_POLL_MS", "10");
+      writeConfig({ default: "ato", profiles: one });
+      const reg = realRegistry(300_000);
+      const omp1 = servedOn();
+      const ompTp = ((await ((await withProfile(reg, "omp-1", omp(), omp1)) as Response).json()) as { route: { toolProfile: string } }).route.toolProfile;
+      expect(omp1).toHaveBeenCalledTimes(1);
+      const hermes1 = servedOn();
+      const res = (await withProfile(reg, "hermes-1", hermes(), hermes1)) as Response;
+      expect(hermes1).not.toHaveBeenCalled();
+      expect(res.status).toBe(429);
+      expect((await res.json()).error.type).toBe(TOOL_PROFILE_BUSY_TYPE);
+      // ato's binding idles out 300 s after omp's request: Retry-After says so.
+      expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(290);
+      // Hermes was neither pinned nor bound, and omp keeps its profile.
+      expect(reg.pinnedProfile("hermes-1")).toBeUndefined();
+      expect(reg.toolBindings.binding("ato")?.toolProfile).toBe(ompTp);
+      expect(await ((await withProfile(reg, "omp-1", omp(), servedOn())) as Response).json()).toMatchObject({ profile: "ato" });
+    });
+
+    it("wait: runs the turn once the other harness's binding idles out, on its own binding", async () => {
+      vi.stubEnv("M365_TOOL_PROFILE_NONE_FREE", "wait");
+      vi.stubEnv("M365_TOOL_PROFILE_WAIT_MS", "2000");
+      vi.stubEnv("M365_TOOL_PROFILE_POLL_MS", "10");
+      writeConfig({ default: "ato", profiles: one });
+      const reg = realRegistry(80);
+      const ompTp = ((await (await withProfile(reg, "omp-1", omp(), servedOn()) as Response).json()) as { route: { toolProfile: string } }).route.toolProfile;
+      const hermes1 = servedOn();
+      const started = Date.now();
+      const body = await ((await withProfile(reg, "hermes-1", hermes(), hermes1)) as Response).json();
+      expect(Date.now() - started).toBeGreaterThanOrEqual(60);
+      expect(hermes1).toHaveBeenCalledTimes(1);
+      expect(body).toMatchObject({ profile: "ato", route: { profile: "ato" } });
+      expect(body.route.notice).toBeUndefined();
+      expect(body.route.toolProfile).not.toBe(ompTp);
+      expect(reg.toolBindings.binding("ato")?.toolProfile).toBe(body.route.toolProfile);
+    });
+
+    it("wait: keeps a held native call where it is (a parked call is continued, not re-routed)", async () => {
+      vi.stubEnv("M365_TOOL_PROFILE_NONE_FREE", "wait");
+      vi.stubEnv("M365_TOOL_PROFILE_WAIT_MS", "5000");
+      writeConfig({ default: "ato", profiles: one });
+      const reg = realRegistry(300_000);
+      await withProfile(reg, "omp-1", omp(), servedOn());
+      const started = Date.now();
+      const res = (await withProfile(reg, "hermes-1", hermes(), servedOn(), { isNativeCallParked: () => true })) as Response;
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect(res.status).toBe(200);
+    });
   });
 
   it("leaves prompt-emulated, toolless and tool_choice none requests on today's routing", () => {

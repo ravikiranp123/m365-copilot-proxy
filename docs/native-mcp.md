@@ -138,8 +138,11 @@ its profile.
 
 Every routed request and every `/mcp` `tools/list` / `tools/call` for the tool
 profile keeps its binding alive. A binding idle for `M365_TOOL_PROFILE_IDLE_MS`
-(default `300000`, 5 min) with no `tools/call` parked is freed on the next native
-tool request, by which time M365 has dropped its cached list. Bindings live in
+(default `300000`, 5 min; `600000`, 10 min, with `M365_TOOL_PROFILE_NONE_FREE=wait`)
+with no `tools/call` parked is freed on the next native tool request, by which
+time M365 has dropped its cached list. In wait mode a harness still missed its
+tools 6.6 min after another harness's last turn on the agent, hence the longer
+default (docs/experiments/2026-12-24-none-free-repro.md). Bindings live in
 `tool-bindings.json` beside `conversations.json`, so a restart keeps them, and
 the dashboard shows each profile's binding. Each decision is a log line:
 
