@@ -1578,10 +1578,14 @@ export async function handleChatCompletion(
   // each turn's goes there as one entry, a retry's included, and
   // `releaseReasoning` passes them on with a call from the answer, or drops
   // them with an answer that isn't passed on (§68 F190).
+  // An aux request (opts.auxSlot: a pooled aux or reword call) returns its final
+  // answer only: no chain of thought and no `[m365-proxy]` status lines.
+  const auxReply = !!opts.auxSlot;
   let reasoning = "";
   let liveReasoning: ((delta: string) => void) | null = null;
   let heldReasoning: string[] | null = null;
   const passOnReasoning = (delta: string) => {
+    if (auxReply) return;
     reasoning += delta;
     liveReasoning?.(delta);
   };
@@ -1595,7 +1599,7 @@ export async function handleChatCompletion(
     passOnReasoning(`${reasoning ? "\n\n" : ""}[m365-proxy] ${line}`);
   };
   const reasoningSink = (): ((delta: string) => void) | undefined => {
-    if (envFlag("M365_NO_REASONING")) return undefined;
+    if (auxReply || envFlag("M365_NO_REASONING")) return undefined;
     const held = heldReasoning;
     if (held) {
       const turn = held.push("") - 1;
