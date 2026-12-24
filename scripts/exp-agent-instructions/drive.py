@@ -22,16 +22,39 @@ INSTANCE = f"exp-agent-instructions-{PORT}"  # env marker; distinguishes this in
 _OWN = []  # Popen handles this driver spawned; teardown touches only these PIDs
 
 
+class ProdGuardError(RuntimeError):
+    pass
+
+
+def listener_pids(port):
+    r = subprocess.run(["lsof", "-nP", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"],
+                       capture_output=True, text=True)
+    return {int(x) for x in r.stdout.split()}
+
+
+def stop_own(proc, prod_port=PROD_PORT):
+    """Rule 17: stop one proxy this driver spawned, by its own PID only.
+    Refuses (before sending any signal) if that PID is not ours or listens on the prod port."""
+    if proc not in _OWN:
+        raise ProdGuardError(f"refusing to signal pid {proc.pid}: not spawned by this driver")
+    if proc.pid in listener_pids(prod_port):
+        raise ProdGuardError(f"refusing to signal pid {proc.pid}: it listens on prod :{prod_port}")
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    _OWN.remove(proc)
+
+
 def _teardown_own(*_):
-    # Rule 17: stop only proxies this driver started, by their own PID. Never pkill/port/name.
-    while _OWN:
-        p = _OWN.pop()
-        if p.poll() is None:
-            p.terminate()
-            try:
-                p.wait(15)
-            except subprocess.TimeoutExpired:
-                p.kill()
+    for p in list(_OWN):
+        try:
+            stop_own(p)
+        except ProdGuardError as e:
+            print(f"[teardown] {e}", file=sys.stderr)
+            _OWN.remove(p)
 
 
 def _on_signal(signum, _frame):
@@ -261,14 +284,7 @@ def run_one(arm, task, rep, idx):
 
 
 def stop_proxy(proxy):
-    # Only ever our own child PID (rule 17).
-    proxy.terminate()
-    try:
-        proxy.wait(15)
-    except subprocess.TimeoutExpired:
-        proxy.kill()
-    if proxy in _OWN:
-        _OWN.remove(proxy)
+    stop_own(proxy)  # own child PID only; refuses a :4141 listener (rule 17)
     (OUT / "proxy.pid").unlink(missing_ok=True)
     log("proxy stopped")
 
