@@ -159,6 +159,19 @@ export class ToolBindings {
     return { profile, reason: "claimed" };
   }
 
+  /** When the first of `profiles` that is bound with no call in flight will be
+   *  freed (epoch ms), or undefined when none of them will free on its own. */
+  nextFreeAt(profiles: string[]): number | undefined {
+    let next: number | undefined;
+    for (const p of profiles) {
+      const b = this.bindings.get(p);
+      if (!b || b.calls > 0) continue;
+      const at = b.at + this.idleMs;
+      if (next === undefined || at < next) next = at;
+    }
+    return next;
+  }
+
   /** Record tool traffic for `toolProfile` on `profile`; a no-op unless the
    *  profile is bound to that tool profile. */
   touch(profile: string, toolProfile: string): boolean {
