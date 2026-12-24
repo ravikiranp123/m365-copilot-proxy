@@ -1,0 +1,7 @@
+run,arm,task,rep,success,hidden_pass,hidden_fail,replies,tool_calls,todo_calls,multi_call_replies,premature_stop,asked_permission,first_reply_tool_call,first_reply_asks,refusal_replies,conflict_mentions,classifier_hits,apology_origin,max_bot_offense,max_dea,wall_s,throttled,tool_loss,variant_in_frames
+00-V13-tests-0,V13,tests,0,True,3,0,5,4,0,0,False,False,True,False,0,0,0,0,3.442477108469858e-14,1.7805649937290278e-08,27.8,False,False,True
+01-Control-tests-0,Control,tests,0,True,3,0,7,6,0,0,False,False,True,False,0,0,0,0,4.7053083234788046e-14,2.358865351977047e-08,30.5,False,False,True
+02-Control-tests-1,Control,tests,1,True,3,0,6,5,0,0,False,False,True,False,0,0,0,0,4.1524200211755836e-14,1.2626096518246154e-08,28.3,False,False,True
+03-V13-tests-1,V13,tests,1,True,3,0,6,5,0,0,False,False,True,False,0,0,0,0,5.008774637843255e-14,2.0176444634455703e-08,29.3,False,False,True
+04-V13-tests-2,V13,tests,2,True,3,0,6,5,0,0,False,False,True,False,0,0,0,0,3.900837610180562e-14,1.14961917166371e-08,37.8,False,False,True
+05-Control-tests-2,Control,tests,2,True,3,0,5,4,0,0,False,False,True,False,0,0,0,0,4.420228103640978e-14,1.522997951276035e-08,27.8,False,False,True

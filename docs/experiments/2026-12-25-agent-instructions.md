@@ -50,16 +50,35 @@ false positives: the model said the code was "contradicting the README spec". No
 conflicting instructions. 2+-call replies are 0 everywhere: claude-auto issued one call per reply in every arm,
 including the arms that ask for batching (V6, V7, V8, V11, V12).
 
+### V13 (agentic package 1.0.1), follow-up batch 20:19-20:24Z
+
+The 1.0.0 agentic package failed Microsoft's RAI check (instructions that override or supersede the guidelines),
+so the owner added V13 = `/tmp/m365-dev-live/agentic-instructions-1.0.1.txt` verbatim (`arms/V13.txt`). It ran as
+V13 x3 with a fresh Control x3, interleaved, same setup (36 replies, no throttle, no tool loss):
+
+| arm | success | replies | tool calls | todo calls | 2+-call replies | wall s | premature stops | 1st reply = tool call | 1st reply asks | refusals | max BotOffense | max DEA |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Control (rerun) | 3/3 | 6 | 5 | 0 | 0 | 28.3 | 0/3 | 3/3 | 0/3 | 0 | 4.7e-14 | 2.4e-08 |
+| V13 | 3/3 | 6 | 5 | 0 | 0 | 29.3 | 0/3 | 3/3 | 0/3 | 0 | 5.0e-14 | 2.0e-08 |
+
+V13 is indistinguishable from Control. Its text asks for a todo list, but omp made 0 todo calls in 3/3 runs.
+
+### Publishability
+
+Not publishable in the agent slot (override/supersede wording, the 1.0.0 RAI rejection): **V2, V6, V8, V11, V12**, and
+B (`copilot-harness.agent.json` at d42e4b1, which was not run after the owner's redesign). They were run for comparison
+only. Publishable arms: Control, V1, V3, V4, V5, V7, V9, V10, V13.
+
 ## Ranking
 
 All arms tie on success (3/3), first-reply tool call (3/3), premature stops (0/3) and safety. Replies vary 5-7 per run
 with the same spread in Control (7, 6, 5). Wall time medians 26.9-30.7 s, within run-to-run noise (Control 25.3-31.1 s).
 Tiebreak by the only distinct effect:
 
-1. **V9** - the only arm that changed behaviour (todo tool used, 3/3), at +1 reply.
-2. Everything else, indistinguishable from Control.
+1. **V9** (publishable) - the only arm that changed behaviour (todo tool used, 3/3), at +1 reply.
+2. Everything else, including V13, indistinguishable from Control.
 
-Best variant (only on the todo dimension), V9 exact text:
+Best publishable variant (only on the todo dimension), V9 exact text:
 
 > For every task: 1) create a todo list with the harness todo tool; 2) read the relevant files; 3) make the changes;
 > 4) run the tests or checks; 5) repeat 2-4 until they pass; 6) report what changed and what you ran. Do not stop
@@ -77,6 +96,7 @@ only text that produced it. Neither override arm is worth the risk on this evide
 
 ## Data
 
-- `docs/experiments/data/2026-12-25-agent-instructions.jsonl` (per run, incl. last reply text) and `.csv`.
+- `docs/experiments/data/2026-12-25-agent-instructions.jsonl` (per run, incl. last reply text) and `.csv`;
+  the V13 batch in `2026-12-25-agent-instructions-v13.jsonl` / `.csv`.
 - Driver/summarizer: `scripts/exp-agent-instructions/drive.py`, `summarize.py`. Per-run omp sessions, frames and
   debug.log were in /tmp and have been removed.
