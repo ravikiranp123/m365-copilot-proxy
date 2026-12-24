@@ -42,7 +42,12 @@
    2013 pass. Live check on :4241: fix 9/9 pass, old wording 6/6 pass, so the dev setup does not
    reproduce the bug (briefs/2026-12-24-tool-loss-live.md). Dropped reply at 06:16:52Z: OMP manual
    continue left out 4 text-only assistant replies; not a proxy fault. Proposed: reproduce with a
-   real OMP session on :4241, merge instrumentation first. Awaiting approval. :4241 runs the fix build.
+   real OMP session on :4241, merge instrumentation first.
+   Real OMP sessions on :4241 (briefs/2026-12-24-tool-loss-omp-repro.md): old wording 5/5 cases kept
+   tools (fresh, 674-msg fork, restart+resume, 6-subagent burst); new wording refused by the jailbreak
+   classifier 3/3, so it is reverted on the branch (8f02ba3). Bug not reproduced on dev; production loss
+   3a5f55ff had no /mcp traffic at all. Next (approval): merge logging to staging + restart :4141, or
+   grant the dev agent on t10011. :4241 runs old wording + logging. OMP test profile: m365-dev4241.
 2. Debug lines in handler.ts: stay uncommitted until item 1 is resolved; never part of a
    coordinator commit.
 

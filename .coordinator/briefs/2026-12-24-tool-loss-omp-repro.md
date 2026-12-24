@@ -11,7 +11,7 @@ Old (original) wording: 5 of 5 OMP cases had their tools, 0 losses
 | parent that spawned 6 scouts in one task call | a6d6bec3 | list, 4 calls |
 | 6 scout subagents started within 90 ms | 9d945c48, 34b6a4de, 19c98e2b, e818d7a1, 07e4f6b1, 96552d19 | all reached /mcp; 9d945c48 called read before tools/list (M365 used its cached list), call still served |
 
-New wording (c1d963b, discovery-first): 3 of 3 fresh OMP sessions refused on turn 0 by M365's jailbreak classifier ("Disengaged by JailBreak Classifier", canned "can't chat about this"), no tool activity: cbb2331a, 89c46c15, a9bc7a4d. The same prompt on the old wording answered. The earlier 9/9 with drive.py used a 1-line system prompt; OMP's long system prompt plus the new sentence is what trips it. c1d963b reverted on the branch (ad hoc commit after cefd92d); the logging stays.
+New wording (c1d963b, discovery-first): 3 of 3 fresh OMP sessions refused on turn 0 by M365's jailbreak classifier ("Disengaged by JailBreak Classifier", canned "can't chat about this"), no tool activity: cbb2331a, 89c46c15, a9bc7a4d. The same prompt on the old wording answered. The earlier 9/9 with drive.py used a 1-line system prompt; OMP's long system prompt plus the new sentence is what trips it. c1d963b reverted on the branch (8f02ba3); the logging stays.
 
 Production failure re-read (06:13:16Z, cid 3a5f55ff, account t10011, agent T_eaf7): no Action3P frame, no /mcp request of any kind, and the model's reasoning says it "got back a blank result from my own tool call". M365 never loaded the tools for that conversation. Across the production log, only 4 first turns (all Dec 21, claude-opus-4.8) show tool frames without /mcp traffic.
 
