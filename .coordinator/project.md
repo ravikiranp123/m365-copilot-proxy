@@ -65,6 +65,12 @@
   worktree removed, branch kept. Prod agent T_eaf7f8e8 NOT updated: built by
   build-remote-mcp-probe.mjs, uploaded via admin center; next on approval = rebuild as 1.1.3 for owner
   upload. :4241 handed to the tool-awareness worker (run run_a8849295a281) until it releases.
+  Prod package 1.1.3 DONE (go-ahead msg_e6af09440e8c): integration builder ported to
+  scripts/da-app/build-remote-mcp-probe.mjs + harness-prod/ (0e3ce50), merged b20bfe6. Diff vs fresh
+  1.1.2: manifest version only, declarativeAgent instructions only (= d42e4b1), plugin + icons identical,
+  app id 83281b5e unchanged. Zip kept at ~/.config/opencode-m365/harness/pkg-1.1.3/copilot-harness-1.1.3.zip
+  (sha256 00896af8…). Awaiting owner admin-center upload. Follow-up: staging now has two prod builders
+  (build-copilot-harness.mjs vs build-remote-mcp-probe.mjs); reconcile separately.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
