@@ -1,0 +1,111 @@
+--- 2026-12-24T17:56:17.206484+00:00
+Chathub metering for testuser10005@secadvbot.onmicrosoft.com, read 2026-12-24T17:56:16.917Z
+from a Magic turn on OfficeWebPaidCopilot (service 1.0.03642.75780)
+
+Budget         Daily  Weekly  Keys (daily / weekly)
+Opus              40      61  ClaudeOpusQueryDaily / ClaudeOpusQuery75
+Sonnet 5.5        80     150  ClaudeSonnet55QueryDaily / ClaudeSonnet55QueryWeekly
+GPT-6.1 Sol       40      75  GPT61SolQueryDaily / GPT61SolQueryWeekly
+GPT-6.2 Sol       35      70  GPT62SolQueryDaily / GPT62SolQueryWeekly
+GPT-6.3 Astra      0       0  GPT63AstraQueryDaily / GPT63AstraQueryWeekly
+
+Other keys (no budget in METERED_BUDGETS)
+  ClaudeOpus55QueryDailyWord      40
+  ClaudeOpus55QueryWeeklyWord     75
+  ClaudeOpusQuery                100
+  ClaudeOpusQueryC1                0
+  ClaudeOpusQueryC2                0
+  ClaudeOpusQueryDailyC1           0
+  ClaudeOpusQueryDailyC2           0
+  ClaudeOpusQueryDailyWord        40
+  ClaudeOpusQueryDev               5
+  ClaudeOpusQueryHourlyDev         2
+  ClaudeOpusQueryWeeklyWord       75
+  ClaudeSonnet55DailyWord         80
+  ClaudeSonnet55WeeklyWord       150
+  DeepResearch                   100
+  GPT61SolQueryDailyWord          40
+  GPT61SolQueryWeeklyWord         75
+  GPT62AstraQueryDaily             0
+  GPT62AstraQueryDailyWord         0
+  GPT62AstraQueryWeekly            0
+  GPT62AstraQueryWeeklyWord        0
+  GPT62SolQueryDailyWord          40
+  GPT62SolQueryWeeklyWord         75
+  GPT63AstraQueryDailyWord         0
+  GPT63AstraQueryWeeklyWord        0
+
+--- 2026-12-24T18:25:17.840625+00:00
+Chathub metering for testuser10005@secadvbot.onmicrosoft.com, read 2026-12-24T18:25:17.548Z
+from a Magic turn on OfficeWebPaidCopilot (service 1.0.03642.75780)
+
+Budget         Daily  Weekly  Keys (daily / weekly)
+Opus              40      61  ClaudeOpusQueryDaily / ClaudeOpusQuery75
+Sonnet 5.5        80     150  ClaudeSonnet55QueryDaily / ClaudeSonnet55QueryWeekly
+GPT-6.1 Sol       40      75  GPT61SolQueryDaily / GPT61SolQueryWeekly
+GPT-6.2 Sol       35      70  GPT62SolQueryDaily / GPT62SolQueryWeekly
+GPT-6.3 Astra      0       0  GPT63AstraQueryDaily / GPT63AstraQueryWeekly
+
+Other keys (no budget in METERED_BUDGETS)
+  ClaudeOpus55QueryDailyWord      40
+  ClaudeOpus55QueryWeeklyWord     75
+  ClaudeOpusQuery                100
+  ClaudeOpusQueryC1                0
+  ClaudeOpusQueryC2                0
+  ClaudeOpusQueryDailyC1           0
+  ClaudeOpusQueryDailyC2           0
+  ClaudeOpusQueryDailyWord        40
+  ClaudeOpusQueryDev               5
+  ClaudeOpusQueryHourlyDev         2
+  ClaudeOpusQueryWeeklyWord       75
+  ClaudeSonnet55DailyWord         80
+  ClaudeSonnet55WeeklyWord       150
+  DeepResearch                   100
+  GPT61SolQueryDailyWord          40
+  GPT61SolQueryWeeklyWord         75
+  GPT62AstraQueryDaily             0
+  GPT62AstraQueryDailyWord         0
+  GPT62AstraQueryWeekly            0
+  GPT62AstraQueryWeeklyWord        0
+  GPT62SolQueryDailyWord          40
+  GPT62SolQueryWeeklyWord         75
+  GPT63AstraQueryDailyWord         0
+  GPT63AstraQueryWeeklyWord        0
+
+--- 2026-12-24T18:45:10.534964+00:00
+Chathub metering for testuser10005@secadvbot.onmicrosoft.com, read 2026-12-24T18:45:10.264Z
+from a Magic turn on OfficeWebPaidCopilot (service 1.0.03642.75780)
+
+Budget         Daily  Weekly  Keys (daily / weekly)
+Opus              40      61  ClaudeOpusQueryDaily / ClaudeOpusQuery75
+Sonnet 5.5        80     150  ClaudeSonnet55QueryDaily / ClaudeSonnet55QueryWeekly
+GPT-6.1 Sol       40      75  GPT61SolQueryDaily / GPT61SolQueryWeekly
+GPT-6.2 Sol       35      70  GPT62SolQueryDaily / GPT62SolQueryWeekly
+GPT-6.3 Astra      0       0  GPT63AstraQueryDaily / GPT63AstraQueryWeekly
+
+Other keys (no budget in METERED_BUDGETS)
+  ClaudeOpus55QueryDailyWord      40
+  ClaudeOpus55QueryWeeklyWord     75
+  ClaudeOpusQuery                100
+  ClaudeOpusQueryC1                0
+  ClaudeOpusQueryC2                0
+  ClaudeOpusQueryDailyC1           0
+  ClaudeOpusQueryDailyC2           0
+  ClaudeOpusQueryDailyWord        40
+  ClaudeOpusQueryDev               5
+  ClaudeOpusQueryHourlyDev         2
+  ClaudeOpusQueryWeeklyWord       75
+  ClaudeSonnet55DailyWord         80
+  ClaudeSonnet55WeeklyWord       150
+  DeepResearch                   100
+  GPT61SolQueryDailyWord          40
+  GPT61SolQueryWeeklyWord         75
+  GPT62AstraQueryDaily             0
+  GPT62AstraQueryDailyWord         0
+  GPT62AstraQueryWeekly            0
+  GPT62AstraQueryWeeklyWord        0
+  GPT62SolQueryDailyWord          40
+  GPT62SolQueryWeeklyWord         75
+  GPT63AstraQueryDailyWord         0
+  GPT63AstraQueryWeeklyWord        0
+
