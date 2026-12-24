@@ -117,6 +117,9 @@
   useless. Decision: prepare offline now; run on :4241 after the safeguards worker releases it (never
   concurrently: same agent/account = tool-list sharing). Slot = prompt prefix in nativeTurnPrompt
   (weaker evidence). I send 'go :4241' to ctx_6a9f8ea52d52 when free.
+  REDESIGN (owner, msg_337df5094d61): control + V1-V10 (texts /tmp/m365-dev-live/agent-instructions-arms.md),
+  fixed prompt "The tests in this repo are failing. Find out why and fix them.", 3 seeded bugs, 11 x 3 =
+  33 runs. Question: does any arm differ from control beyond noise.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
