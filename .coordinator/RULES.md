@@ -26,8 +26,9 @@ Shared rules: /Users/ravi/projects/.coordinator/RULES.md (read first; they win o
   stop and restart it at any time without approval.
 - Production on :4141 (and the New API route to it) stays untouched unless approved: no rebuild,
   restart or config change there.
-- The dev instance runs from a worktree's build with its own config dir copy (`M365_CONFIG_DIR`), never
-  the live `~/.config/opencode-m365` directory that :4141 uses.
+- The dev instance runs from a worktree's build with `HOME=/tmp/m365-dev-home` (copies of one account's
+  secrets/msal-cache under `.config/opencode-m365`), never the live `~/.config/opencode-m365` that :4141
+  uses. `M365_CONFIG_DIR` alone is not enough: log.ts, auth.ts and turn-budget.ts read the home directory.
 
 ## Live state
 - Never commit `config/profiles.json`, `secrets.json` or other live config/keys.

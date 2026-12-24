@@ -39,7 +39,10 @@
    Option A and option C (regenerate) dropped. Instrumentation added on the same branch
    (cefd92d): fresh reason per conversation, per-turn start/end lines with discovery sentence,
    /mcp transport lines per cid, rejected callbacks, tool frames vs tools/call. Full unit suite
-   2013 pass. Next: live check on :4241 from this branch.
+   2013 pass. Live check on :4241: fix 9/9 pass, old wording 6/6 pass, so the dev setup does not
+   reproduce the bug (briefs/2026-12-24-tool-loss-live.md). Dropped reply at 06:16:52Z: OMP manual
+   continue left out 4 text-only assistant replies; not a proxy fault. Proposed: reproduce with a
+   real OMP session on :4241, merge instrumentation first. Awaiting approval. :4241 runs the fix build.
 2. Debug lines in handler.ts: stay uncommitted until item 1 is resolved; never part of a
    coordinator commit.
 
