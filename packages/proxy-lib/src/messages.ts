@@ -1,6 +1,7 @@
 import { z } from "zod/v4";
 import { chatEvents, estimateTokens, gatewayModelId, randomId, sseFrame } from "./chat-events.js";
-import { handleChatCompletion, type SessionPool } from "./handler.js";
+import { classifySafeguards, handleChatCompletion, type SessionPool } from "./handler.js";
+import { evaluateSafeguards, safeguardsConfig, type SafeguardResult } from "./safeguards.js";
 import { ChatCompletionRequest } from "./schemas.js";
 import { reportsUsage } from "./usage.js";
 
@@ -23,6 +24,8 @@ export const MessagesRequest = z.object({
   max_tokens: z.number().optional(),
   metadata: z.object({ user_id: z.string().nullish() }).passthrough().nullish(),
   output_config: z.object({ effort: z.string().nullish() }).passthrough().nullish(),
+  // Claude Code's server-side auto mode (CLAUDE_CODE_AUTO_MODE_SERVER): answered in safeguards.ts.
+  safeguards: z.array(z.any()).nullish(),
 }).passthrough();
 export type MessagesRequest = z.infer<typeof MessagesRequest>;
 
@@ -135,7 +138,15 @@ export function messagesToChat(req: MessagesRequest): ChatBody {
 const STOP_REASON: Record<string, string> = { tool_calls: "tool_use", length: "max_tokens", stop: "end_turn" };
 
 /** The chat handler's reply as Messages events, as they arrive: thinking, text and tool_use blocks. */
-export async function* messagesEvents(chatRes: Response, opts: { model: string; inputTokens: number }): AsyncGenerator<{ event: string; data: Record<string, unknown> }> {
+export async function* messagesEvents(
+  chatRes: Response,
+  opts: {
+    model: string;
+    inputTokens: number;
+    /** Claude Code's auto-mode verdicts for the finished message's blocks, on message_delta and the message. */
+    safeguards?: (content: Record<string, unknown>[]) => Promise<SafeguardResult[] | undefined>;
+  },
+): AsyncGenerator<{ event: string; data: Record<string, unknown> }> {
   const id = randomId("msg");
   const content: Record<string, any>[] = [];
   // Set by start() and close(); the cast keeps TS from narrowing it to null in the loop below.
@@ -194,9 +205,11 @@ export async function* messagesEvents(chatRes: Response, opts: { model: string; 
       case "finish": {
         yield* close();
         const usage = { input_tokens: e.usage?.prompt_tokens ?? opts.inputTokens, output_tokens: e.usage?.completion_tokens ?? Math.ceil(outChars / 4) };
-        yield { event: "message_delta", data: { type: "message_delta", delta: { stop_reason: tools.size ? "tool_use" : STOP_REASON[e.reason] ?? "end_turn", stop_sequence: null }, usage: { output_tokens: usage.output_tokens } } };
+        const verdicts = opts.safeguards ? await opts.safeguards(content) : undefined;
+        const sg = verdicts ? { safeguard_results: verdicts } : {};
+        yield { event: "message_delta", data: { type: "message_delta", delta: { stop_reason: tools.size ? "tool_use" : STOP_REASON[e.reason] ?? "end_turn", stop_sequence: null, ...sg }, usage: { output_tokens: usage.output_tokens } } };
         // The whole message, for a client that doesn't stream (the stream's frame is only its type).
-        yield { event: "message_stop", data: { type: "message_stop", message: { id, type: "message", role: "assistant", model: opts.model, content, usage } } };
+        yield { event: "message_stop", data: { type: "message_stop", message: { id, type: "message", role: "assistant", model: opts.model, content, usage, ...sg } } };
         return;
       }
     }
@@ -238,7 +251,11 @@ export async function handleMessages(req: MessagesRequest, pool: SessionPool, op
   }
   const model = req.model ?? chat.model;
   // M365_REPORT_USAGE=0 reports zeros, as the handler does.
-  const events = messagesEvents(chatRes, { model, inputTokens: reportsUsage() ? countTokens(req) : 0 });
+  const sgCfg = safeguardsConfig();
+  const safeguards = req.safeguards && sgCfg.enabled
+    ? (content: Record<string, unknown>[]) => evaluateSafeguards(req, content, (prompt, cfg) => classifySafeguards(pool, prompt, cfg, opts.signal), sgCfg)
+    : undefined;
+  const events = messagesEvents(chatRes, { model, inputTokens: reportsUsage() ? countTokens(req) : 0, safeguards });
   if (!req.stream) {
     let message: Record<string, any> | null = null;
     let stopReason = "end_turn";
