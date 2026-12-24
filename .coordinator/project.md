@@ -136,6 +136,15 @@
    m365-wt-backstop removed by the top coordinator (branch fix/native-tool-backstop kept, c09abee).
    Rule 16: remove m365-wt-nonefree and m365-wt-replay-discovery as soon as each worker's report is
    committed and reported; branches stay.
+   Review done (m365-review-worker, gpt-6.2-sol, $5.05): docs/review-2026-12-24.md, c618cf5, merged
+   into staging 820389f. 3 blockers, 10 should-fix, 1 nit; static only. Worker cleaned up (tab,
+   worktree, registry; branch review/2026-12-24 kept). Coordinator triage (short reads):
+   - B1 aux/refusal-rewrite slots reuse ConversationState across accounts: CONFIRMED (aux-pool.ts
+     markBusy resets only sentMessageCount; pool is process-global).
+   - B2 Nitro adapters omit isNativeCallParked: CONFIRMED (only fetch adapters in index.ts pass it).
+   - B3 toolProfileOf hashes raw top-level tools: CONFIRMED (namespace children ignored; null entry
+     dereferenced).
+   Fix plan sent to top coordinator; awaiting approval. No fix work started.
 2. Debug lines in handler.ts: stashed (stash@{0}), superseded by cefd92d. Drop the stash once the
    restarted :4141 logs rejection reasons as expected.
 
