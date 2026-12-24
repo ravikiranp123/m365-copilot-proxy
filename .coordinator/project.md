@@ -27,6 +27,9 @@
    are out of scope. Next: restart proxy with the debug lines, capture which `resolve` state
    rejects the continuation, then a fix plus a regression test (text turn, aux request, next turn).
    ON HOLD: the restart reproduction is not approved (spends M365 turns).
+   2026-12-24: read-only root-cause report sent to the top coordinator
+   (briefs/2026-12-24-tool-loss-report.md). Proposed: turn-0 no-discovery detect+retry, identical
+   re-send kept in the same conversation, turn-0 wording A/B later. Awaiting approval.
 2. Debug lines in handler.ts: stay uncommitted until item 1 is resolved; never part of a
    coordinator commit.
 
