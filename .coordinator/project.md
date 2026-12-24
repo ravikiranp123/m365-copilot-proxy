@@ -20,7 +20,8 @@
 - No Orca orchestration messages pending for this thread.
 
 ## Workers
-- Workers in this repo use `--agent omp` (model claude-auto) unless the owner names another agent.
+- Workers in this repo use `--agent omp --model claude-opus-4.8` (owner, 2026-12-24 20:35 local: better,
+  no 20-call turn-0 stop) unless the owner names another agent/model. Running claude-auto workers finish as is.
   The claude (Claude Code) harness does not work with this proxy yet ("500 advanced custom converter
   routes cannot be used with pass-through request body"; 2026-12-24, ctx_168caa81f3c5).
 - Native CoT as reasoning_content: DONE, branch feat/native-cot-reasoning 34c4739 (renamed from
@@ -135,6 +136,15 @@
   1.0.0, owner's 4.2 KB instructions (/tmp/m365-dev-live/agentic-instructions.txt), dev tunnel endpoint,
   prod 1.1.3 output must stay identical; config for a :4241 profile prepared, not applied. I merge when
   green; owner uploads.
+  DONE: 07ae140 merged ccddebb. App d3f3f9b5-52f2-45d6-85c0-113399c5e209, agent copilotHarnessAgenticAgent,
+  action workspaceToolsAgentic; endpoint copilot-harness-dev/<key>/mcp (key read at build, not in git);
+  prod 1.1.3 + dev builds hash-identical. Zip ~/.config/opencode-m365/harness/pkg-agentic-1.0.0/
+  copilot-harness-agentic.zip sha256 472492e2…. Config after upload:
+  M365_NATIVE_MCP_AGENT_ID=T_<catalog id>.copilotHarnessAgenticAgent. Worker cleaned up.
+- Max tool calls per turn experiment (owner 20:35 local): worker m365-max-tools-worker (Opus 4.8), dispatch
+  ctx_c47af0e57e79, branch exp/max-tools-per-turn. Part 1 offline: prove no 20-limit text of ours (my
+  grep: none; only M365_NATIVE_TURN_CALL_LIMIT=99). Part 2 on :4241 after the instructions experiment:
+  5 unmetered models x 3 prompt variants x turn 0/1. Queue for :4241: instructions exp, then this.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
