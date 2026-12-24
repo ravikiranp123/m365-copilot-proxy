@@ -80,7 +80,7 @@
   4e4bdad, worktree removed. m365-wt-continuation-hint removed. Branches kept.
   Thoroughness study: m365-thoroughness-worker, dispatch ctx_29dce58a800d, task task_de2beacac304,
   worktree m365-wt-thoroughness, branch exp/thoroughness-study, :4241 only, ~60 turns.
-  Study DONE: F243 in docs/hypotheses-native.md on exp/thoroughness-study af519c7 (not merged). 20 sessions,
+  Study DONE: F243 in docs/hypotheses-native.md on exp/thoroughness-study af519c7 (merged 7122497). 20 sessions,
   60 turns, both levers confirmed on the wire. No effect: calls/turn 4.00/3.80/4.20/3.93, reads before
   first edit 1.13/0.93/1.27/0.93, checks after last edit 9/8/10/10 of 15, correct 15/15 in every arm;
   no give-ups, no 20-call cap, Opus allowance unchanged (40/61). Hint +3/30 checks (Fisher p=0.6). The
