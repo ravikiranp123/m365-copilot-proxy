@@ -6,7 +6,7 @@ M365_EXPERIMENT_AGENT_INSTRUCTIONS_FILE=<OUT>/arm.txt, rewrites arm.txt before e
 `omp -p --mode json` in a fresh copy of the fixture, then scores it with the hidden tests.
 Sequential; stops at the first throttle or the turn cap. Usage: drive.py OUT [REPEATS] [--only V3:0:0]
 """
-import json, os, re, shutil, subprocess, sys, time, urllib.request
+import atexit, json, os, re, shutil, signal, subprocess, sys, time, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,6 +16,32 @@ OUT = Path(sys.argv[1]).resolve()
 REPEATS = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else 3
 ONLY = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
 PORT = "4241"
+PROD_PORT = "4141"
+assert PORT != PROD_PORT, "rule 17: the experiment must never bind or manage the prod port"
+INSTANCE = f"exp-agent-instructions-{PORT}"  # env marker; distinguishes this instance from prod
+_OWN = []  # Popen handles this driver spawned; teardown touches only these PIDs
+
+
+def _teardown_own(*_):
+    # Rule 17: stop only proxies this driver started, by their own PID. Never pkill/port/name.
+    while _OWN:
+        p = _OWN.pop()
+        if p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(15)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+
+def _on_signal(signum, _frame):
+    _teardown_own()
+    raise SystemExit(128 + signum)
+
+
+atexit.register(_teardown_own)
+signal.signal(signal.SIGTERM, _on_signal)
+signal.signal(signal.SIGHUP, _on_signal)
 HOME = "/tmp/m365-dev-home-ai"
 FRAMES = Path(HOME) / ".config/opencode-m365/frames"
 DEV_ENV = os.path.expanduser("~/.config/opencode-m365/harness/dev.env")
@@ -90,12 +116,15 @@ def start_proxy(agent_id=None):
         "HOME": HOME, "M365_PROXY_KEY_FILE": KEYFILE, "M365_DEBUG": "1", "M365_DUMP_FRAMES": "1",
         "M365_BACKENDS": "chat", "PORT": PORT,
         "M365_EXPERIMENT_AGENT_INSTRUCTIONS_FILE": str(OUT / "arm.txt"),
+        "M365_INSTANCE": INSTANCE,
     })
     if agent_id:
         env["M365_NATIVE_MCP_AGENT_ID"] = agent_id
     out = open(OUT / "proxy.out", "a")
     proxy = subprocess.Popen(["node", "packages/proxy/bin/m365-proxy.mjs"], cwd=WT, env=env,
                              stdout=out, stderr=subprocess.STDOUT)
+    _OWN.append(proxy)
+    (OUT / "proxy.pid").write_text(f"{proxy.pid}\n")
     for _ in range(60):
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=2)
@@ -232,11 +261,15 @@ def run_one(arm, task, rep, idx):
 
 
 def stop_proxy(proxy):
+    # Only ever our own child PID (rule 17).
     proxy.terminate()
     try:
         proxy.wait(15)
     except subprocess.TimeoutExpired:
         proxy.kill()
+    if proxy in _OWN:
+        _OWN.remove(proxy)
+    (OUT / "proxy.pid").unlink(missing_ok=True)
     log("proxy stopped")
 
 
