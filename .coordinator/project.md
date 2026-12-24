@@ -105,6 +105,13 @@
    harness used the agent: M365 can keep a tool list past the 5-min idle window
    (M365_TOOL_PROFILE_IDLE_MS); the fix doesn't cover that (n=2). Worker cleaned up: worktree,
    tab, /tmp/m365-dev-home-nf and run files removed; branch kept.
+   Fix 1 done: fix/native-replay-discovery 9c7988b (fix) + 393d651 (report
+   docs/experiments/2026-12-24-replay-discovery-fix.md, driver), on merge e3caf42 of
+   fix/native-first-turn-discovery (brings freshReason logging). Flag M365_NATIVE_REPLAY_DISCOVERY.
+   Live on :4241: 3/3 replays loaded tools on the first call, 9/9 following tool turns worked;
+   ordinary turn had no sentence; 0 Disengaged in 15 live turns and the 6 matrix sentence runs.
+   Limit: live replays were 14-46 messages (85-89 kB), not the 713-message transcript (the matrix
+   covered 590 kB). Suite 2017 pass. Not merged. Worker cleaned up (worktree, tab; branch kept).
    Follow-up approved 10:44Z: worker m365-idle-window-worker (term_c45dc893…, dispatch
    ctx_48cef1fefb89), worktree m365-wt-nonefree re-created on fix/tool-profile-none-free: wait mode
    defaults the idle window to 10 min (explicit M365_TOOL_PROFILE_IDLE_MS wins, share unchanged),
