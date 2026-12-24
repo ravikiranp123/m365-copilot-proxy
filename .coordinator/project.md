@@ -75,6 +75,21 @@
    1999 pass. Not merged. Repro queued after the matrix: /tmp/m365-dev-live/nonefree_repro.py,
    home /tmp/m365-dev-home-nf (one profile), share mode then wait mode.
    Open proposal: native turns bypass awaitTurnBudget (separate issue, not built).
+   Handover 10:20Z (rules 14-16): coordinator runs no tests. Workers in run run_5808751726af:
+   - m365-matrix-worker (term_8e1630db…, dispatch ctx_9e9d1e0842d9, worktree m365-wt-replay-matrix,
+     exp/replay-shape-matrix 69b9e9d): trim50k r3, verdicts checked against frames, report +
+     driver committed on the branch. Brief /tmp/m365-dev-live/brief-worker-a.md.
+   - m365-nonefree-worker (term_f51f4ccd…, dispatch ctx_3673d7a05899, worktree m365-wt-nonefree):
+     share then wait repro on :4241, report + driver committed on fix/tool-profile-none-free.
+     Brief /tmp/m365-dev-live/brief-worker-b.md.
+   Matrix so far (computed-at-stop, the worker re-checks against frames): baseline first call loaded
+   0/3; full+disc 0/3 loaded, 3/3 recovered; elide 2/3; elide+disc 2/3 loaded, 3/3 recovered;
+   trim50k 2/2; attach dropped (no OneDrive on the dev account).
+   On resume: re-create a watcher on both dispatches (orca orchestration worker-show --dispatch).
+   Cleanup done: m365-wt-discovery removed (branch kept), load-test files removed, matrix/nonefree
+   watchers stopped. Pending: remove m365-wt-replay-matrix after the matrix report is committed;
+   remove /tmp/m365-dev-home-nf and the run files once the repro report is committed.
+   Keep m365-wt-backstop and m365-wt-nonefree until their branches are merged or dropped.
 2. Debug lines in handler.ts: stay uncommitted until item 1 is resolved; never part of a
    coordinator commit.
 
