@@ -1,7 +1,8 @@
 // Build the checked-in Copilot Harness definitions; reuse the native MCP icons.
 // Production: M365_PROXY_KEY_FILE=... node scripts/da-app/build-remote-mcp-probe.mjs
 // Development: same command with https://copilot-harness-dev.ravimakes.com
-// Optional positional arguments: HTTPS origin, version, ZIP filename.
+// Agentic (dev origin, own app and definitions): same command with `agentic`
+// Optional positional arguments: HTTPS origin or environment name, version, ZIP filename.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, chmodSync, mkdtempSync, renameSync, rmSync, lstatSync } from 'node:fs';
 import { dirname, join, resolve, basename } from 'node:path';
@@ -9,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Pinned production definitions and icons (ported from experiments/integration 535e369).
-const reference = join(here, 'harness-prod');
+const productionReference = join(here, 'harness-prod');
 const repository = resolve(here, '../..');
 const members = ['manifest.json', 'declarativeAgent.json', 'ai-plugin.json', 'color.png', 'outline.png'];
 const environments = {
@@ -25,6 +26,14 @@ const environments = {
     name: 'Copilot Harness Dev', agentId: 'copilotHarnessAgent', actionId: 'workspaceTools', namespace: 'workspace',
     directory: 'pkg-remote-mcp-dev', zipName: 'copilot-harness-dev.zip',
   },
+  // Shares the dev origin, so it is chosen by name, never by origin.
+  agentic: {
+    origin: 'https://copilot-harness-dev.ravimakes.com',
+    appId: 'd3f3f9b5-52f2-45d6-85c0-113399c5e209',
+    name: 'Copilot Harness Agentic', agentId: 'copilotHarnessAgenticAgent', actionId: 'workspaceToolsAgentic', namespace: 'workspace',
+    directory: 'pkg-remote-mcp-agentic', zipName: 'copilot-harness-agentic.zip',
+    reference: join(here, 'harness-agentic'), version: '1.0.0', byNameOnly: true,
+  },
 };
 
 function ignored(path) {
@@ -34,9 +43,14 @@ function ignored(path) {
   if (tracked) throw new Error('Refusing to overwrite a tracked package artifact.');
 }
 
-export function buildRemoteMcpPackage({ origin = environments.production.origin, version = '1.1.3', zipName, keyFile = process.env.M365_PROXY_KEY_FILE, outputDir = here } = {}) {
-  const config = Object.values(environments).find(value => value.origin === origin);
-  if (!config) throw new Error('Use the production or development Copilot Harness HTTPS origin.');
+export function buildRemoteMcpPackage({ environment, origin = environments.production.origin, version, zipName, keyFile = process.env.M365_PROXY_KEY_FILE, outputDir = here } = {}) {
+  const config = environment
+    ? Object.hasOwn(environments, environment) ? environments[environment] : undefined
+    : Object.values(environments).find(value => !value.byNameOnly && value.origin === origin);
+  if (!config) throw new Error(environment ? `Unknown environment; use one of: ${Object.keys(environments).join(', ')}.` : 'Use the production or development Copilot Harness HTTPS origin.');
+  origin = config.origin;
+  version ??= config.version ?? '1.1.3';
+  const reference = config.reference ?? productionReference;
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Use a three-part numeric package version.');
   if (!keyFile) throw new Error('Set M365_PROXY_KEY_FILE to the shared protected key file.');
   let key;
@@ -98,8 +112,10 @@ export function buildRemoteMcpPackage({ origin = environments.production.origin,
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    if (process.argv.length > 5) throw new Error('Usage: build-remote-mcp-probe.mjs [origin] [version] [zip-filename]');
-    const result = buildRemoteMcpPackage({ origin: process.argv[2], version: process.argv[3], zipName: process.argv[4], outputDir: process.env.M365_PACKAGE_OUTPUT_DIR });
+    if (process.argv.length > 5) throw new Error('Usage: build-remote-mcp-probe.mjs [origin|environment] [version] [zip-filename]');
+    const target = process.argv[2];
+    const named = target !== undefined && Object.hasOwn(environments, target);
+    const result = buildRemoteMcpPackage({ environment: named ? target : undefined, origin: named ? undefined : target, version: process.argv[3], zipName: process.argv[4], outputDir: process.env.M365_PACKAGE_OUTPUT_DIR });
     console.log(`ZIP=${result.zipPath}`);
     console.log(`Version=${result.version}; agent=${result.agentId}; namespace=${result.namespace}`);
     // Do not print the MCP URL: it contains the shared API key.
