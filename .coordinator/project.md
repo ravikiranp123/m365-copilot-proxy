@@ -95,7 +95,6 @@
    every fresh thread, "the first step is a tool discovery call"). Live evidence waits until the
    none-free worker frees :4241. Brief /tmp/m365-dev-live/brief-worker-c.md.
    Decision proposed: backstop (c09abee) stays a separate flag, off by default.
-   On resume: re-create a watcher on both dispatches (orca orchestration worker-show --dispatch).
    Cleanup done: m365-wt-discovery removed (branch kept), load-test files removed, matrix/nonefree
    watchers stopped.
    None-free repro done (report docs/experiments/2026-12-24-none-free-repro.md, 36bfdf2 on
@@ -117,6 +116,16 @@
    defaults the idle window to 10 min (explicit M365_TOOL_PROFILE_IDLE_MS wins, share unchanged),
    unit tests, then A/B rerun in wait mode on :4241 after fix 1 (pass = A 6/6, B 429 both rounds).
    A miss at 10 min: stop and report timings; no further raise without approval.
+   Idle-window follow-up done (pass): fix/tool-profile-none-free 7f89296 (wait mode defaults the idle
+   window to 10 min; share 5 min; explicit value wins), a3cf241 (driver stops at first throttle),
+   6e26e89 (report section). Rerun 11:09-11:19Z: A 6/6 with nonce, B 429 tool_profile_busy both
+   rounds (Retry-After ~547 s), 0 not-in-catalog, no throttle. Caveat: round 2 reused round 1's
+   binding across the 6-min cooldown, so a fresh claim after a gap was not retested. Suite 2001 pass.
+   Worker cleaned up (worktree, tab, /tmp home; branch kept).
+   All m365 workers done; no worktrees besides staging. Branches awaiting a merge decision:
+   fix/native-replay-discovery (fix 1), fix/tool-profile-none-free (none-free wait mode + 10-min
+   window), fix/native-tool-backstop (backstop, recommended stays separate and off).
+   Open proposal: native turns bypass awaitTurnBudget.
    m365-wt-backstop removed by the top coordinator (branch fix/native-tool-backstop kept, c09abee).
    Rule 16: remove m365-wt-nonefree and m365-wt-replay-discovery as soon as each worker's report is
    committed and reported; branches stay.
