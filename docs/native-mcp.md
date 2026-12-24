@@ -61,6 +61,10 @@ A header key never opens `/mcp`.
 | `M365_NATIVE_STEER_RESEND_GRACE_MS` | `10000` | Grace window after a client abort of a held turn before cancelling it, so an abort+resend (omp) keeps the parked call alive. `0` cancels immediately. |
 | `M365_PAID_TURN_PROMPT` | off | Set to `1` to append a turn-budget directive to a paid/metered model's native prompt (each metered turn spends priority-access budget, so the reply does as much as it can and batches tool calls). Off by default; only applies when `meteredBudgetOf(model)` is non-null. |
 | `M365_PAID_ASK_DIRECTIVE` | on | With the paid directive on, each reply is asked to end with an `ask` tool call (or a short open question when there is no `ask` tool). Set to `0` to keep only the turn-budget sentence and drop the closing-question part (headless runs). |
+| `M365_NATIVE_REPLAY_DISCOVERY` | off | `1` appends a second sentence to turn 0 of an M365 conversation that replays earlier history (fresh reason `history-without-pool` or `resolve-miss`): the workspace tools load through tool search (`api_tool_search_tools`) before the first workspace call. Brand-new conversations, later turns and rollovers are unchanged. See [When tools go missing](#when-tools-go-missing). |
+| `M365_TOOL_PROFILE_NONE_FREE` | `share` | With `M365_PROFILES=1`: what a native tool request does when every profile with the agent is bound to another tool list. `share` runs it there with a warning; `wait` never does (see [One tool list per profile](#one-tool-list-per-profile)). |
+| `M365_TOOL_PROFILE_WAIT_MS` | `60000` | In `wait` mode, how long the request waits for a profile to free before the 429 `tool_profile_busy`. |
+| `M365_TOOL_PROFILE_IDLE_MS` | `300000`; `600000` in `wait` mode | How long a profile stays bound to a tool list with no tool traffic and no call parked. An explicit value wins in both modes. |
 | `M365_TRANSPORT` | unset (upstream default) | The native turn's transport is this, globally (`chathub`/`streamhub`), the same as every other turn. |
 | `M365_NATIVE_MODELS_FILE` | `~/.config/opencode-m365/native-models.json` | Path to the per-transport native settings overlay file (see below). |
 
@@ -131,9 +135,19 @@ account profile to one tool profile at a time. A native tool request goes to:
 3. else a free profile (the pinned one first), which is then bound to it.
 
 The candidates are the enabled profiles with a native agent id and budget for
-the model. With none free, the request runs where it would have without tool
-profiles, and the proxy warns that this turn may see another harness's tools. An
-explicit `<profile>/<model>` prefix, or a request answering a parked call, keeps
+the model. With none free, `M365_TOOL_PROFILE_NONE_FREE` decides:
+
+- `share` (default): the request runs where it would have without tool profiles,
+  and the proxy warns that this turn may see another harness's tools.
+- `wait`: the request never runs on a profile bound to another tool list. It
+  waits up to `M365_TOOL_PROFILE_WAIT_MS` (60 s) for a binding to free, then gets
+  a 429 with `type`/`code` `tool_profile_busy` and a `Retry-After` header set to
+  when the next binding idles out. In the 2026-12-24 reproduction share mode put
+  the second harness on the first one's binding (4 calls to the other harness's
+  tool names); wait mode gave it the 429 after 60 s and left the first harness's
+  turns alone (docs/experiments/2026-12-24-none-free-repro.md).
+
+An explicit `<profile>/<model>` prefix, or a request answering a parked call, keeps
 its profile.
 
 Every routed request and every `/mcp` `tools/list` / `tools/call` for the tool
@@ -153,7 +167,58 @@ tool-profile tp_<hash> → <profile> (evicted, idle <n> s)
 ```
 
 (`reused` for another conversation on a bound profile, `none-free` when every
-profile serves another tool list.)
+profile serves another tool list; in wait mode `(none-free, waiting)`, then
+`freed after waiting` or `429 (none-free after <n> s, retry <n> s)`.)
+
+## When tools go missing
+
+A tool result of "NO CONTENT AVAILABLE" or "Could not find tool" means M365 had
+not loaded the agent's tools when the model called one: M365 answers the call
+itself and nothing reaches `/mcp`. A tool search (`api_tool_search_tools`) loads
+them, and the turn goes on from there. Two causes are known:
+
+- **A replayed turn 0.** When the proxy has no pooled conversation for a request
+  that carries earlier replies (a restart, an evicted pool: `history-without-pool`)
+  or passes over the pooled ones (`resolve-miss`), it opens a fresh M365
+  conversation and replays the history. The model then calls a workspace tool
+  directly, as the history shows it doing, before any tool search. In the
+  replay-shape matrix (a 713-message production transcript, 590/384 kB turn 0)
+  the first call loaded in 1 of 6 runs without the tool-search sentence and 6 of
+  6 with it; eliding tool results made no clear difference
+  (docs/experiments/2026-12-24-replay-shape-matrix.md on `exp/replay-shape-matrix`).
+  `M365_NATIVE_REPLAY_DISCOVERY=1` sends that sentence on such a turn 0 only
+  (docs/experiments/2026-12-24-replay-discovery-fix.md: 3/3 replays on `:4241`
+  loaded on the first call, 0 Disengaged).
+- **Another harness's tool list.** See [One tool list per profile](#one-tool-list-per-profile);
+  `M365_TOOL_PROFILE_NONE_FREE=wait` keeps it from happening between profiles.
+
+The log lines that tell them apart (`M365_DEBUG=1`; `M365_TRACE=1` adds every
+frame, prompt and reply untruncated; `M365_DUMP_FRAMES=1` writes the raw frames
+under the config dir; `M365_LOG_STDOUT=1` mirrors the lines to stdout):
+
+```
+New conversation <fp>, <n> active (<reason>, <m> messages)
+Conversation <fp>: rejected cid=<cid> reason=busy|not-longer|reply-mismatch … sentHistory=same|changed storedTail=[…] requestTail=[…]
+native turn start cid=<cid> turn=<n> isFirst=true fresh=<reason> discoverySentence=injected replayDiscovery=on|off tools=<n> sending=<a>/<b>
+/mcp cid=<cid> methods=server/discover,tools/list status=200 SSE open
+tools/list cid=<cid> tools=<n>
+tools/call cid=<cid> name=<tool> → not in catalog | unknown conversation
+/mcp callback rejected before the tools handler: <why> (path kind <kind>)
+native turn end cid=<cid> outcome=<…> tools/list=<n> tools/call=<n> m365ToolFrames=<n> completedCalls=<n> replyChars=<n> tools=<verdict>
+```
+
+- `<reason>` is `first-message`, `history-without-pool` or `resolve-miss`; a
+  `resolve-miss` is followed by one `rejected` line per pooled conversation
+  passed over, with the role and hash of the last messages on both sides.
+- `m365ToolFrames` counts M365's `Action3P` frames (one per tool call M365
+  made). More frames than `tools/call` means calls that never reached `/mcp`.
+- `tools=` is `tools-used`, `no-tool-activity`, `calls-never-reached-mcp` (frames
+  without `/mcp` calls) or `tools-missing-reply` (the reply carries M365's own
+  missing-tool text).
+- `tools/list=0` with `tools/call=0` on a turn whose reply needed tools: M365 never
+  loaded them for this cid. `not in catalog` with another harness's tool names: a
+  shared tool list. `unknown conversation`: M365 called under a cid the proxy
+  never opened (seen on dev and production; the call fails).
 
 ## Install flow
 
@@ -291,10 +356,11 @@ resend, the queue is dropped and the turn cancelled.
 
 ## Known limits
 
-- **20 tool calls per M365 turn.** The 21st call in a turn never reaches the
-  proxy (F71, 2026-12-20). The client's own turn structure (one call, result,
-  next request) is unaffected; this caps calls the model fires within one open
-  M365 turn.
+- **Native turns skip the turn-budget wait.** `runNative` never calls
+  `awaitTurnBudget`, so `M365_AVOID_THROTTLING` doesn't pace native turns (open
+  proposal, not built).
+- **No backstop for a lost call on staging.** `M365_NATIVE_TOOL_BACKSTOP` exists
+  only on the branch `fix/native-tool-backstop`, off by default and not merged.
 - **One tool list per account at a time.** Two harnesses on one account's agent
   within M365's tool-list cache see each other's tools; with profiles on, each
   profile serves one tool list ([One tool list per profile](#one-tool-list-per-profile)).
@@ -311,17 +377,35 @@ resend, the queue is dropped and the turn cancelled.
 
 ## Live verification (dev, `:4241`, sequential)
 
-Run one thread at a time (AGENTS.md rule 1), on the dev agent, against the dev
-origin. Native tool calling works on **Chathub** (the default — leave
-`M365_TRANSPORT` unset); StreamHub needs the per-model settings (Known limits
-above). The env and commands for the Chathub path:
+`:4141` is production; `:4241` is the dev instance, on the dev agent and the dev
+origin. Run the dev instance with its own `HOME` (a dev account's
+`.config/opencode-m365/` under it), so it doesn't share production's
+`debug.log`, token cache, conversation pool or tool bindings. Run one thread at a
+time (AGENTS.md rule 1). Native tool calling works on **Chathub** (the default —
+leave `M365_TRANSPORT` unset); StreamHub needs the per-model settings (Known
+limits above). The env and commands for the Chathub path:
 
 ```sh
-HOME=/tmp/m365-ato-home \
+HOME=<dev home> \
 M365_PROXY_KEY_FILE=<harness key file> \
 M365_NATIVE_MCP_AGENT_ID=<dev agent id> \
+M365_DEBUG=1 M365_LOG_STDOUT=1 \
 PORT=4241 pnpm proxy   # m365-proxy reads PORT (or argv[1]); binds 127.0.0.1 unless HOST is set
 ```
+
+Add the flag under test (`M365_NATIVE_REPLAY_DISCOVERY=1`,
+`M365_PROFILES=1 M365_TOOL_PROFILE_NONE_FREE=wait`); the log is
+`<dev home>/.config/opencode-m365/debug.log`. To reproduce a replayed turn 0,
+keep the client session open and restart only the `:4241` process: the next
+request logs `fresh=history-without-pool`. The drivers used on 2026-12-24 are
+`scripts/experiments/replay_discovery_live.py` and
+`scripts/experiments/nonefree_repro.py`.
+
+Both flags are set for the two instances in their env files,
+`~/.config/opencode-m365/prod.env` (production) and
+`~/.config/opencode-m365/harness/dev.env` (dev), next to the agent id; neither
+file is in the repo. `M365_TOOL_PROFILE_IDLE_MS` is left unset there, so wait
+mode's 10-minute default applies.
 
 For StreamHub instead, add `M365_TRANSPORT=streamhub` (global).
 
