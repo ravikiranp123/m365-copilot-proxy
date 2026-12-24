@@ -7,6 +7,7 @@ import {
   nativeCallLimit,
   nativeMcpAgentId,
   nativeTurnPrompt,
+  rolloverReplay,
   toNativeTools,
   trailingToolResults,
   type NativeConvState,
@@ -1053,6 +1054,41 @@ describe("nativeCallLimit — per model and transport", () => {
     expect(nativeCallLimit("claude-sonnet-5.5", "chathub", true, { M365_NATIVE_TURN_CALL_LIMIT: "0", M365_NATIVE_FIRST_TURN_CALL_LIMIT: "0" })).toBe(0);
     // An invalid value falls back to the config.
     expect(nativeCallLimit("claude-sonnet-5.5", "chathub", false, { M365_NATIVE_TURN_CALL_LIMIT: "lots" })).toBe(19);
+  });
+});
+
+describe("rolloverReplay", () => {
+  const call = (id: string, path: string): Message => ({ role: "assistant", content: "", tool_calls: [{ id, function: { name: "read", arguments: JSON.stringify({ path }) } }] });
+  const result = (id: string, content: string): Message => ({ role: "tool", tool_call_id: id, content });
+  const msgs: Message[] = [
+    { role: "user", content: "sum the files" },
+    call("c1", "data/n001.txt"), result("c1", "111"),
+    call("c2", "data/n002.txt"), result("c2", "222"),
+    call("c3", "data/n003.txt"), result("c3", "333"),
+  ];
+
+  it("returns the held turn's earlier results, named, and not the last one", () => {
+    const out = rolloverReplay(msgs, 1, 6, {});
+    expect(out.map((m) => m.content)).toEqual(["111", "222"]);
+    expect(out.every((m) => m.name === "workspace_read")).toBe(true);
+  });
+
+  it("keeps the newest results within the character budget, and 0 turns it off", () => {
+    expect(rolloverReplay(msgs, 1, 6, { M365_NATIVE_ROLLOVER_REPLAY_CHARS: "3" }).map((m) => m.content)).toEqual(["222"]);
+    expect(rolloverReplay(msgs, 1, 6, { M365_NATIVE_ROLLOVER_REPLAY_CHARS: "0" })).toEqual([]);
+  });
+
+  it("ignores results from before the held turn opened", () => {
+    expect(rolloverReplay(msgs, 3, 6, {}).map((m) => m.content)).toEqual(["222"]);
+  });
+
+  it("renders replayed results with their call's path in the rolled-over prompt", () => {
+    const toSend = [...rolloverReplay(msgs, 1, 6, {}), { ...msgs[6], name: "workspace_read" }];
+    const prompt = nativeTurnPrompt(toSend, [{ name: "read", inputSchema: { type: "object", properties: {} } }], false, "claude-auto", true, false, [...toSend, ...msgs]);
+    expect(prompt).toContain('path="data/n001.txt"');
+    expect(prompt).toContain("111");
+    expect(prompt).toContain('path="data/n003.txt"');
+    expect(prompt).not.toContain("```");
   });
 });
 

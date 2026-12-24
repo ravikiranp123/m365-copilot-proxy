@@ -348,6 +348,17 @@ to the row's `turnCallLimit`, and a rolled-over turn is not a first turn.
 model (an env turn limit also caps the first turn; both `0` turns rollover off).
 Each `native turn start` log line shows the `callLimit` in force.
 
+### Replaying the cut-short turn's results
+
+The M365 turn the proxy cancels at a rollover seems to keep its prompt but lose
+its tool results: on StreamHub, claude-auto re-read 18–19 of the 19 files the
+cut-short turn had read (Dec 25, n=3, with or without a sentence saying the
+results were still there). So the rollover turn sends the held turn's earlier
+tool results again, each named for its call (`<tool_response tool="workspace_read"
+path="…">`), before the last call's result. Newest results are kept first within
+`M365_NATIVE_ROLLOVER_REPLAY_CHARS` (default 60000; `0` off). With it, 0 of 19
+files were re-read after the first rollover (n=3).
+
 ### Backstop
 
 A model with no or a wrong limit still gets cut off. When a turn ends on its own

@@ -104,6 +104,10 @@ export function formatNativeMcpPrompt(
   alwaysHint = false,
   /** Turn 0 of a replayed thread: append the replay discovery sentence. */
   replayDiscovery = false,
+  /** Where a tool result looks up the call that produced it (name and
+   *  arguments); defaults to `messages`. A rollover replays results whose
+   *  calls are in the client's request, not in the messages sent. */
+  history: Message[] = messages,
 ): string {
   // Native formatting sends no fenced tool contract (the tools reach the model
   // through M365's own discovery), so the only thing the framing variant changes
@@ -152,7 +156,7 @@ export function formatNativeMcpPrompt(
 
   const parts: string[] = [];
   const render = (from: number, to: number) => {
-    if (to > from) parts.push(formatMessages(messages.slice(from, to), undefined, "none", undefined, framing, messages));
+    if (to > from) parts.push(formatMessages(messages.slice(from, to), undefined, "none", undefined, framing, history));
   };
   if (lastSystem < 0) {
     parts.push(sentence);

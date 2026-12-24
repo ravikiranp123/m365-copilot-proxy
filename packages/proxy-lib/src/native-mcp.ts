@@ -126,6 +126,9 @@ export class NativeTurn {
   /** Tool calls this turn runs before the proxy rolls it over (0 = never). Set
    *  from nativeCallLimit when the turn opens. */
   callLimit = DEFAULT_TURN_CALL_LIMIT;
+  /** The client's message count when this turn opened: its own tool calls and
+   *  results come after this index in later requests (rollover replay). */
+  firstMessageIndex = 0;
 
   constructor(
     private readonly stream: CopilotStream,
@@ -256,8 +259,8 @@ export function trailingToolResults(messages: Message[]): Message[] {
  *  (`getTransportForModel`, matching `nativeTurnRouting`) decides the
  *  continuation hint (per-transport config overlay); a paid/metered model gets
  *  the turn-budget directive when M365_PAID_TURN_PROMPT is on (off by default). */
-export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string, alwaysHint = false, replayDiscovery = false): string {
-  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransportForModel(model), alwaysHint, replayDiscovery);
+export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string, alwaysHint = false, replayDiscovery = false, history?: Message[]): string {
+  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransportForModel(model), alwaysHint, replayDiscovery, history ?? messages);
   const directive = paidTurnDirective(model, tools);
   return directive ? `${base}\n\n${directive}` : base;
 }
@@ -370,6 +373,47 @@ export function turnHitCallCutoff(completedCalls: number, env: Record<string, st
  *  soft (disengage guard): no imperatives, no upper case. */
 export function capContinuationMessage(completedCalls: number): string {
   return `The previous turn reached M365's limit of ${completedCalls} tool calls in one turn, so the tool calls after that returned no result. The tools work again in this turn, and the task can carry on from where it stopped.`;
+}
+
+/**
+ * The tool results a rolled-over turn sends again: every `role: tool` message the
+ * held turn produced before its last call, newest kept first within
+ * M365_NATIVE_ROLLOVER_REPLAY_CHARS (default 60000; 0 turns the replay off).
+ *
+ * Why: after a rollover on StreamHub, claude-auto re-read 18–19 of the 19 files
+ * the cut-short turn had already read (Dec 25, n=3), as if that turn's results
+ * were gone; the M365 turn the proxy cancels seems to keep its prompt but not
+ * its tool results. Sending them again lets the new turn carry on.
+ */
+export function rolloverReplay(
+  messages: Message[],
+  fromIndex: number,
+  lastIndex: number,
+  env: Record<string, string | undefined> = process.env,
+): Message[] {
+  const raw = env.M365_NATIVE_ROLLOVER_REPLAY_CHARS;
+  const n = raw === undefined || raw.trim() === "" ? NaN : Number(raw);
+  const budget = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 60_000;
+  if (budget === 0) return [];
+  const ns = nativeToolNamespace();
+  const nameOf = (id: string | undefined): string | undefined => {
+    for (const m of messages) {
+      const tc = m.role === "assistant" ? m.tool_calls?.find((c) => c.id === id) : undefined;
+      if (tc) return `${ns}_${tc.function.name}`;
+    }
+    return undefined;
+  };
+  const results = messages.slice(Math.max(0, fromIndex), lastIndex).filter((m) => m.role === "tool");
+  const kept: Message[] = [];
+  let used = 0;
+  for (let i = results.length - 1; i >= 0; i--) {
+    const m = results[i];
+    const size = typeof m.content === "string" ? m.content.length : JSON.stringify(m.content ?? "").length;
+    if (used + size > budget) break;
+    used += size;
+    kept.unshift({ ...m, name: m.name ?? nameOf(m.tool_call_id) });
+  }
+  return kept;
 }
 
 /** What a rolled-over turn's last call returns inside the old turn; the real
@@ -568,8 +612,9 @@ export async function handleNativeMcpCompletion(
     if (rollover && held && toolMatch && held.pendingCall) {
       const call = held.pendingCall;
       held.resolvePending([{ type: "text", text: ROLLOVER_PLACEHOLDER }]);
-      rolled = [{ ...toolMatch.message, name: `${nativeToolNamespace()}_${call.name}` }, ...trailingUserInterjections(body.messages, toolMatch.index)];
-      rolloverNotice = `Started a fresh M365 turn after ${held.toolCallsCompleted} tool calls in one turn (M365 stops tool calls at ${callLimit + 1} in this turn).`;
+      const earlier = rolloverReplay(body.messages, held.firstMessageIndex, toolMatch.index);
+      rolled = [...earlier, { ...toolMatch.message, name: `${nativeToolNamespace()}_${call.name}` }, ...trailingUserInterjections(body.messages, toolMatch.index)];
+      rolloverNotice = `Started a fresh M365 turn after ${held.toolCallsCompleted} tool calls in one turn (M365 stops tool calls at ${callLimit + 1} in this turn)${earlier.length ? `, replaying ${earlier.length} earlier results` : ""}.`;
     }
     // Fresh turn. Stop any turn still held for this conversation first, so its
     // next /mcp call can't reach the new turn's listener (F2).
@@ -600,7 +645,9 @@ export async function handleNativeMcpCompletion(
     const transport = getTransportForModel(model);
     const continuationHint = !firstTurn && (!!rolled || nativeSettings(model, transport).continuationHint);
     const replayDiscovery = replayDiscoveryApplies(firstTurn, conv.freshReason);
-    const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled, replayDiscovery);
+    // A rolled-over turn's replayed results name their calls from the client's
+    // request (path / command attributes), which holds the assistant tool calls.
+    const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled, replayDiscovery, rolled ? [...toSend, ...body.messages] : undefined);
     const turnCallLimit = nativeCallLimit(model, transport, firstTurn);
     log.info(`native turn start cid=${cid} turn=${conv.session.nativeTurnCount ?? 0} isFirst=${firstTurn} fresh=${firstTurn ? conv.freshReason ?? "unknown" : "no"} transport=${transport} callLimit=${turnCallLimit} discoverySentence=${firstTurn ? "injected" : "no"} continuationHint=${continuationHint ? "on" : "off"} replayDiscovery=${replayDiscovery ? "on" : "off"} tools=${tools.length} sending=${toSend.length}/${body.messages.length}${rolled ? " rollover" : ""}${carried.length ? ` carried=${carried.length}` : ""}`);
     const abort = new AbortController();
@@ -619,6 +666,7 @@ export async function handleNativeMcpCompletion(
     }
     turn = new NativeTurn(stream, bridge, cid, abort, reasoning);
     turn.callLimit = turnCallLimit;
+    turn.firstMessageIndex = body.messages.length;
     conv.nativeTurn = turn;
     conv.sentMessageCount = body.messages.length;
   }
