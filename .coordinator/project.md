@@ -108,6 +108,13 @@
   feat/claude-code-safeguards. Evaluator from copilot-agent-proxy on /v1/messages (stream + non-stream),
   model-judged calls via aux claude-auto; env switch to find; ACP try; :4241 only. Coordinator merges
   when tests + live check pass.
+  DONE: d3d3215 merged 2b73411 (build ok, test:unit 2040 pass 6 skipped); .proxyctl 103bf66 sets
+  CLAUDE_CODE_AUTO_MODE_SERVER=1 in claude-copilot (not pushed). Live :4241 (Claude Code 2.1.337 auto,
+  headless + ACP adapter @agentclientprotocol/claude-agent-acp 0.119.2): safeguards received each turn,
+  verdicts returned, no security-monitor request; allowed ls ran, .env Edit refused. Caveats: run with
+  native agent unset (native path gave 'not in catalog' for every call); Read on .env bypasses verdicts
+  (Claude Code side); :8321 gateway passthrough unverified. Worker cleaned up; :4241 handed to
+  instructions worker.
 - Agent instruction variants dry run (owner go-ahead msg_fa52a973a5ef, term_8047870f): worker
   m365-instructions-worker, dispatch ctx_6a9f8ea52d52, task task_83d4f29fe22e, worktree
   m365-wt-agent-instructions, branch exp/agent-instructions. Arms A-E x 3 tasks x 2 = 30 omp runs, dev
@@ -120,6 +127,8 @@
   REDESIGN (owner, msg_337df5094d61): control + V1-V10 (texts /tmp/m365-dev-live/agent-instructions-arms.md),
   fixed prompt "The tests in this repo are failing. Find out why and fix them.", 3 seeded bugs, 11 x 3 =
   33 runs. Question: does any arm differ from control beyond noise.
+  V11-V12 added (owner msg_acd7af365388): 39 runs; worker a04457f. 'go :4241' sent 20:29 local with a
+  native smoke check first.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
