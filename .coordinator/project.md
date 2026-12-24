@@ -103,6 +103,11 @@
   separate approval.
   OPEN (not now): tool-profile hash stability across Claude Code tool-list variants; option 2 (agent per
   tool profile); second dev account with the dev agent for binding repros.
+- Claude Code safeguards port (go-ahead msg_ef480736adbd): worker m365-safeguards-worker, dispatch
+  ctx_ac5960870c47, task task_b3ccc2087231, worktree m365-wt-safeguards, branch
+  feat/claude-code-safeguards. Evaluator from copilot-agent-proxy on /v1/messages (stream + non-stream),
+  model-judged calls via aux claude-auto; env switch to find; ACP try; :4241 only. Coordinator merges
+  when tests + live check pass.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
