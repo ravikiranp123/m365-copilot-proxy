@@ -53,6 +53,28 @@
    proxy never opened (dev run 1 08:20Z; production 05:53Z, 06:21Z); the proxy answers tools=0 /
    unknown conversation. Asked for approval to repeat on t10011 with the production agent.
    :4241 stopped; driver /tmp/m365-dev-live/restart_repro.py.
+   Prod repro eb929a29 (603 kB turn 0, history-without-pool): first direct call answered inside M365,
+   loaded only after api_tool_search_tools (briefs/2026-12-24-prod-repro-analysis.md).
+   Replay-shape matrix on :4241 (branch exp/replay-shape-matrix, env-flagged arms, driver
+   /tmp/m365-dev-live/replay_matrix.py, results runs/matrix-20261224/): running, 14/21 at 10:05Z.
+   Baseline reproduces 2/2. Attach arm blocked on the dev account: OneDrive createUploadSession 403
+   provisioningNotAllowed; substrate UploadFile takes images only (400 InvalidFileDataUri for text/md).
+   Second live instance 09:48-09:53Z (both coordinator threads, cids 9cdc1bf7 and 90c43f41):
+   mid-conversation delta turns, per-call loss (no Action3P, no /mcp), no fresh thread, no tools/list,
+   tool profile unchanged. Coincides with research load reaching :4141 through New API channel 8
+   (Responses/Messages routes opened 09:32Z, reverted 09:55Z). No M365 throttle recorded.
+   Native turns bypass the turn-budget guard: runNative never calls awaitTurnBudget.
+   Fix 2 (backstop) built: fix/native-tool-backstop c09abee (staging + discovery branch merge),
+   flag M365_NATIVE_TOOL_BACKSTOP, 2018 pass. Not merged.
+   Cause of the 09:40-09:56Z loss: tool-list sharing, not load. resolveNative logged
+   "(none-free)" 79 times 09:40-09:51Z; foreign harness tool profiles ran on t10011, so the
+   OMP threads ran against another harness's cached tool list (lost calls, foreign names
+   reaching /mcp as "not in catalog"). Load test put on hold (it cannot reproduce this).
+   Fix: fix/tool-profile-none-free 772f682 (off staging), M365_TOOL_PROFILE_NONE_FREE=wait:
+   never share a bound profile; wait up to M365_TOOL_PROFILE_WAIT_MS, then 429 tool_profile_busy.
+   1999 pass. Not merged. Repro queued after the matrix: /tmp/m365-dev-live/nonefree_repro.py,
+   home /tmp/m365-dev-home-nf (one profile), share mode then wait mode.
+   Open proposal: native turns bypass awaitTurnBudget (separate issue, not built).
 2. Debug lines in handler.ts: stay uncommitted until item 1 is resolved; never part of a
    coordinator commit.
 
