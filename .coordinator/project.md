@@ -170,7 +170,9 @@
   back to <system> tags for every model. Worker m365-native-framing-worker (Opus 4.8), dispatch
   ctx_f821c9eeb91e, task task_ccabb589b5e9, branch fix/native-mcp-framing: pass defaultFramingForModel
   behind M365_NATIVE_MODEL_FRAMING (default off), tests, then Disengaged A/B on :4241.
-  :4241 QUEUE: 1 instructions exp (running), 2 max-tools, 3 native framing A/B, then 1.0.1 agentic test.
+  :4241 QUEUE: 1 instructions exp (running), 2 max-tools, 3 native framing A/B, 4 1.0.1 agentic test,
+  5 Opus 5.5 tab (term_440c0c27) item #6 enableAgentAutoInvoke. That tab stays off :4241/dev agent until
+  then; its own turns are Opus 5.5 by owner request, its WS probes hit Claude_Auto (msg_4abf2dc39ce2).
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
