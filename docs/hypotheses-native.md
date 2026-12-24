@@ -167,3 +167,76 @@ StreamHub as unmetered for accounting: a profile used over StreamHub keeps its l
 - **`claude-fable-5.1`** (0/6 later turns, before the hint): no setting, too few turns.
 - **`claude-auto`**: a first turn calls tools on StreamHub (1/1 with `read`, hypotheses §80 F234), and its native
   turns lowered no Opus allowance. Later turns: untested. No setting.
+
+## 82. Dec 24 2026 — `Claude_Auto` thinking/effort RE and live tool-loss root cause
+
+**Question.** Can `Claude_Auto`'s reasoning effort on StreamHub (`OfficeWebPaidCopilot`) be raised through any
+wire knob? And why do native tool calls still fail with `"NO CONTENT AVAILABLE"` after `M365_TOOL_PROFILE_NONE_FREE=wait`?
+
+### Web client JS inspection (`midgard/versionless-v2`, 0 turns)
+`scripts/webclient-js-grep.mjs` against `copilot.cloud.microsoft` (`scripts/webclient-js-out/2026-12-24T13-00-17-541Z`,
+`2026-12-24T13-01-46-077Z`) confirmed:
+- The `effortLevels` validator accepts `["low", "medium", "high", "xhigh", "max"]` (plus UI label `adaptive`).
+- The request builder sends `tone`, `thinkingLevel`, `fastModeLevel`, `optionsSets` (`sydneyOptionsSets`),
+  `variants`, `options`, `extraExtensionParameters`, and `streamingMode` (`ConciseV2` / `ConciseWithPadding`).
+- An unmapped tone `Claude_Container` exists in `main.c4ddf74d.js`; a UI helper maps `Claude_Container` → `Claude_Opus`.
+
+### F239 — `Claude_Container` is a metered `Claude_Opus` alias on StreamHub 🟢 (n=1)
+On `testuser1` (Opus `40/65` before), one StreamHub `OfficeWebPaidCopilot` self-ID turn on `Claude_Container`
+answered `"I'm Microsoft Copilot, built on Claude Opus 5.5, and my knowledge is reliable up to June 2026."`
+(7.1 s, 0 CoT). A subsequent `scripts/metering.mjs` read on `service 1.0.03642.75780` showed Opus `39/64`
+(`−1 / −1`). Do not map it as an unmetered route.
+
+### F240 — `thinkingLevel` (`low`/`max`/`adaptive`) and `fastModeLevel` (`fast`/`standard`) are ignored on `Claude_Auto` 🟢
+- `269` 5-digit counting puzzle (`testuser10000`, StreamHub, `OfficeWebPaidCopilot`, 20 s gap):
+  - `default` (n=1): 25.8 s / 2,170 CoT ch (`269` ✓)
+  - `thinkingLevel=low` (n=2): 25.6 s / 2,288 ch (`269` ✓), 27.1 s / 2,453 ch (`269` ✓)
+  - `thinkingLevel=max` (n=2): 38.4 s / 2,689 ch (`269` ✓), 24.6 s / 1,952 ch (`269` ✓)
+  - `fastModeLevel=fast` (n=2): 25.3 s / 2,259 ch (`265` ✗), 27.4 s / 2,436 ch (`269` ✓)
+  - `fastModeLevel=standard` (n=2): 38.8 s / 3,156 ch (`269` ✓), 25.4 s / 1,951 ch (`269` ✓)
+  - weak `"think deeply"` cue (n=1): 27.9 s / 2,267 ch (`269` ✓)
+- `1802` 6-digit puzzle (`testuser1`, 240 s timeout): `baseline` timed out at 11,133 CoT ch / 85 updates;
+  `thinkingLevel=adaptive` timed out at 11,332 CoT ch / 82 updates.
+- Other wire arms on the non-ceiling `173` puzzle (`testuser10`, n=1 each, all wrong):
+  `officeweb+agent=web` (29.7 s / 2,331 ch, `174`), `feature.enableFluxV4` + `enterprise_flux_work`
+  (37.0 s / 2,971 ch, `172`), `nosearchall` + `enterprise_flux_web` (32.6 s / 3,325 ch, `174`),
+  `gpts: []` (34.7 s / 2,934 ch, `175`).
+
+### F241 — `ConciseWithPadding` and structured verification demand raise `Claude_Auto` thinking 🟡 (n=3 paired)
+Non-ceiling 5-digit puzzle (`173`): `r0` on `testuser10`, interleaved reversed-order `r1`/`r2` on idle
+`testuser10002` (15 s gap). `testuser10002` Opus stayed `40/56` after all 6 turns; `testuser10000` stayed
+`40/66` after 10 turns (`service 1.0.03642.75780`).
+
+| Arm | `firstTextMs` (r0 / r1 / r2) | Mean | CoT chars (r0 / r1 / r2) | Mean | Updates | Accuracy |
+|---|---|---:|---|---:|---:|---:|
+| `baseline` (`ConciseV2`) | 35.0 / 33.3 / 27.7 s | 32.0 s | 2,845 / 2,540 / 2,228 | 2,538 ch | 20.7 | 2/3 |
+| `ConciseWithPadding` | 39.4 / 36.6 / 32.2 s | 36.1 s (+13%) | 3,624 / 3,092 / 2,497 | 3,071 ch (+21%) | 23.7 | 2/3 |
+| `scratchpad+doublecheck` | 46.8 / 40.8 / 41.3 s | 43.0 s (+34%) | 4,087 / 3,426 / 3,050 | 3,521 ch (+39%) | 30.0 | 3/3 |
+
+- **`ConciseWithPadding`** beat `ConciseV2` in 3/3 paired rounds on both pre-text latency and CoT chars
+  (sign test p = 0.25; accuracy tied 2/3). Exposed via `M365_STREAMHUB_STREAMING_MODE` (default `ConciseV2`),
+  enabled in `prod.env` and `dev.env`.
+- **`scratchpad+doublecheck`** (explicit structured table + independent cross-check) beat `baseline` in 3/3
+  paired rounds (+34% pre-text time, +39% CoT chars) and scored 3/3 vs 4/10 across all `"only the final integer"`
+  arms. Consistent with server-side adaptive thinking scaling with visible verification demand.
+
+### F242 — Live tool loss is the 20-call turn-0 cap vs `M365_NATIVE_TURN_CALL_LIMIT` defaulting to `99` 🟢
+Live `~/.config/opencode-m365/debug.log` (87 `native turn end` lines on Dec 24, with `M365_TOOL_PROFILE_NONE_FREE=wait` active)
+and frame dumps (`50655492`, `cb47a91f`, `8c93ccf0`) showed:
+- **Every `claude-auto` turn 0 (`tools/list=1`) that ran long hit a hard cap at exactly 20 tool calls:**
+  `042d4387`, `a5d88ad4` (turn 0), `7b8f089b`, `17b9e2dc`, `3adcc4b6`. Call #21 returned `"NO CONTENT AVAILABLE"`
+  inside M365 without an `Action3P` frame or `/mcp` request (seen verbatim in `ChainOfThoughtSummary` right after
+  the 20th `Action3P` in `50655492`, `cb47a91f`, `8c93ccf0`).
+- **Turn ≥ 1 (`tools/list=0`) did NOT hit the 20-call cap:** `a5d88ad4` turn 1 completed 48 calls, and
+  `3adcc4b6` turn 1 immediately executed 21 more `Action3P` calls after turn 0 ended (`50655492`).
+- `gpt-6.2-sol` turn 0 (`e00f7412`) completed 26 calls with no 20-call cap.
+- `nativeTurnCallLimit()` in `packages/proxy-lib/src/native-mcp.ts` defaults to **`99`** (assuming the Chathub/Dec 23
+  100-call cap), so rollover never fires before `claude-auto` turn 0 hits call #21. (`docs/native-mcp.md` documents
+  both 100 and 20.)
+- **Secondary log/diagnostic noise in `debug.log`:**
+  1. `a5d88ad4` turn 1 logged `outcome=cancel tools/call=0 m365ToolFrames=48 completedCalls=48 verdict=calls-never-reached-mcp`
+     because `makeOnAbort` calls `bridge.forget(cid)` (deleting `traffic`) before `nativeSseResponse` calls `logEnd()`.
+  2. `MISSING_TOOL_TEXT` in `resolve-trace.ts` false-positived on replies quoting `"NO CONTENT AVAILABLE"` while
+     debugging tool loss (`c3260033`, `f628570f`, `1629d6df`).
+  3. Unowned `/mcp` callbacks (`5ac1dcb1`, `1554444b` at 13:14Z; stale `get_weather`/`submit_and_exit` at 11:44Z)
+     hit the bridge with no matching `New session` in this process, returning `tools=0` / `unknown conversation`.

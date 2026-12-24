@@ -1263,7 +1263,7 @@ export class CopilotSession {
         const chatStreamRequest = {
           source: "officeweb",
           optionsSets: args.optionsSets,
-          streamingMode: "ConciseV2",
+          streamingMode: process.env.M365_STREAMHUB_STREAMING_MODE?.trim() || "ConciseV2",
           options: {},
           extraExtensionParameters: {},
           allowedMessageTypes: args.allowedMessageTypes,

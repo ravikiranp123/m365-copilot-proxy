@@ -528,4 +528,17 @@ describe("native MCP StreamHub variants (F71.24/F71.25)", () => {
     expect(req).not.toHaveProperty("plugins");
     expect(req.gpts).toEqual([{ id: "T_x.agent", source: "MOS3", version: "1.0.0", clientOverrides: { capabilities: [] } }]);
   });
+
+  it("honours M365_STREAMHUB_STREAMING_MODE and defaults to ConciseV2", async () => {
+    const prev = process.env.M365_STREAMHUB_STREAMING_MODE;
+    try {
+      delete process.env.M365_STREAMHUB_STREAMING_MODE;
+      expect((await nativeTurn(new CopilotSession(), "gpt-6.1-sol")).req.streamingMode).toBe("ConciseV2");
+      process.env.M365_STREAMHUB_STREAMING_MODE = "ConciseWithPadding";
+      expect((await nativeTurn(new CopilotSession(), "gpt-6.1-sol")).req.streamingMode).toBe("ConciseWithPadding");
+    } finally {
+      if (prev === undefined) delete process.env.M365_STREAMHUB_STREAMING_MODE;
+      else process.env.M365_STREAMHUB_STREAMING_MODE = prev;
+    }
+  });
 });
