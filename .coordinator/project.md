@@ -157,6 +157,11 @@
   --mode package` reproduce RAI verdicts (R1 fail, R0 pass)? Else 13 packages R0-R12 (new app/agent id
   each) in ~/.config/opencode-m365/harness/rai-ab/ for owner uploads; report after verdicts, with the list
   of passing test apps to delete.
+  BUILT: 94ee5c3 merged 341adf1 (builder additive; prod/dev/agentic unchanged by hash; no key in git).
+  13 zips ~/.config/opencode-m365/harness/rai-ab/rai-test-R<n>.zip; table scripts/da-app/rai-ab/MANIFEST.md;
+  char counts all match (R1 4246 ... R12 414). Step 0 not possible: wiqd not installed; PnP m365 CLI needs
+  owner sign-in and runs no RAI without publishing. Waiting on owner uploads (R1, R0 first); report
+  skeleton docs/experiments/2026-12-25-rai-upload-ab.md. Worker cleaned up.
 - Max tool calls per turn experiment (owner 20:35 local): worker m365-max-tools-worker (Opus 4.8), dispatch
   ctx_c47af0e57e79, branch exp/max-tools-per-turn. Part 1 offline: prove no 20-limit text of ours (my
   grep: none; only M365_NATIVE_TURN_CALL_LIMIT=99). Part 2 on :4241 after the instructions experiment:
