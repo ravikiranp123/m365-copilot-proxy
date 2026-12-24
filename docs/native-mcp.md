@@ -64,7 +64,7 @@ A header key never opens `/mcp`.
 | `M365_NATIVE_REPLAY_DISCOVERY` | off | `1` appends a second sentence to turn 0 of an M365 conversation that replays earlier history (fresh reason `history-without-pool` or `resolve-miss`): the workspace tools load through tool search (`api_tool_search_tools`) before the first workspace call. Brand-new conversations, later turns and rollovers are unchanged. See [When tools go missing](#when-tools-go-missing). |
 | `M365_TOOL_PROFILE_NONE_FREE` | `share` | With `M365_PROFILES=1`: what a native tool request does when every profile with the agent is bound to another tool list. `share` runs it there with a warning; `wait` never does (see [One tool list per profile](#one-tool-list-per-profile)). |
 | `M365_TOOL_PROFILE_WAIT_MS` | `60000` | In `wait` mode, how long the request waits for a profile to free before the 429 `tool_profile_busy`. |
-| `M365_TOOL_PROFILE_IDLE_MS` | `300000`; `600000` in `wait` mode | How long a profile stays bound to a tool list with no tool traffic and no call parked. An explicit value wins in both modes. |
+| `M365_TOOL_PROFILE_IDLE_MS` | `300000`; `3600000` in `wait` mode | How long a profile stays bound to a tool list with no tool traffic and no call parked. An explicit value wins in both modes. |
 | `M365_TRANSPORT` | unset (upstream default) | Default native turn transport (`chathub`/`streamhub`); models in `STREAMHUB_MODELS` (e.g. `claude-auto`) always use `streamhub`. |
 | `M365_NATIVE_MODELS_FILE` | `~/.config/opencode-m365/native-models.json` | Path to the per-transport native settings overlay file (see below). |
 
@@ -121,9 +121,10 @@ error naming the file and the offending field. It is never silently ignored.
 
 ## One tool list per profile
 
-M365 caches a native agent's tool list per account for 3–5 minutes after its
-last use. Two harnesses with different tools (omp and Hermes, say) on one
-account's agent inside that window see each other's tools: the model calls the
+M365 caches a native agent's tool list per account for some time after its
+last use, more than 10 minutes in one case (below). Two harnesses with different
+tools (omp and Hermes, say) on one account's agent inside that window see each
+other's tools: the model calls the
 other harness's tool or reports a configuration conflict.
 
 With `M365_PROFILES=1` the proxy hashes a native tool request's tool list into a
@@ -152,11 +153,12 @@ its profile.
 
 Every routed request and every `/mcp` `tools/list` / `tools/call` for the tool
 profile keeps its binding alive. A binding idle for `M365_TOOL_PROFILE_IDLE_MS`
-(default `300000`, 5 min; `600000`, 10 min, with `M365_TOOL_PROFILE_NONE_FREE=wait`)
-with no `tools/call` parked is freed on the next native tool request, by which
-time M365 has dropped its cached list. In wait mode a harness still missed its
-tools 6.6 min after another harness's last turn on the agent, hence the longer
-default (docs/experiments/2026-12-24-none-free-repro.md). Bindings live in
+(default `300000`, 5 min; `3600000`, 60 min, with `M365_TOOL_PROFILE_NONE_FREE=wait`)
+with no `tools/call` parked is freed on the next native tool request. A harness
+missed its tools 6.6 min after another harness's last turn on the agent
+(docs/experiments/2026-12-24-none-free-repro.md), and on 2026-12-24 Claude Code
+took an account 604 s after omp's last turn and still got omp's tool list, hence
+wait mode's 60-minute default. Bindings live in
 `tool-bindings.json` beside `conversations.json`, so a restart keeps them, and
 the dashboard shows each profile's binding. Each decision is a log line:
 
@@ -404,8 +406,7 @@ request logs `fresh=history-without-pool`. The drivers used on 2026-12-24 are
 Both flags are set for the two instances in their env files,
 `~/.config/opencode-m365/prod.env` (production) and
 `~/.config/opencode-m365/harness/dev.env` (dev), next to the agent id; neither
-file is in the repo. `M365_TOOL_PROFILE_IDLE_MS` is left unset there, so wait
-mode's 10-minute default applies.
+file is in the repo. Both set `M365_TOOL_PROFILE_IDLE_MS=3600000` (60 min).
 
 For StreamHub instead, add `M365_TRANSPORT=streamhub` (global).
 

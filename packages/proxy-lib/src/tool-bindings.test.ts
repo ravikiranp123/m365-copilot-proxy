@@ -125,10 +125,10 @@ describe("ToolBindings eviction", () => {
     expect(toolProfileIdleMs({ M365_TOOL_PROFILE_IDLE_MS: "soon" })).toBe(300_000);
   });
 
-  it("defaults to 10 minutes in wait mode; an explicit value still wins", () => {
+  it("defaults to 60 minutes in wait mode; an explicit value still wins", () => {
     const wait = { M365_TOOL_PROFILE_NONE_FREE: "wait" };
-    expect(toolProfileIdleMs(wait)).toBe(600_000);
-    expect(toolProfileIdleMs({ ...wait, M365_TOOL_PROFILE_IDLE_MS: "soon" })).toBe(600_000);
+    expect(toolProfileIdleMs(wait)).toBe(3_600_000);
+    expect(toolProfileIdleMs({ ...wait, M365_TOOL_PROFILE_IDLE_MS: "soon" })).toBe(3_600_000);
     expect(toolProfileIdleMs({ ...wait, M365_TOOL_PROFILE_IDLE_MS: "60000" })).toBe(60_000);
     expect(toolProfileIdleMs({ ...wait, M365_TOOL_PROFILE_IDLE_MS: "0" })).toBe(0);
   });

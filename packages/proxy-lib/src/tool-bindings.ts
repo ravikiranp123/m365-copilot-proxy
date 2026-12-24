@@ -1,16 +1,17 @@
 // Which tool profile each account profile serves (native tool requests only).
 //
-// M365 caches a native agent's tool list for 3–5 minutes after its last use, so
-// two harnesses with different tool lists on one profile's agent inside that
-// window see each other's tools. Each profile is therefore free or bound to one
+// M365 caches a native agent's tool list for an unknown time after its last use
+// (more than 10 minutes: a harness that took an account 604 s after another's
+// last turn still got the old list, 2026-12-24), so two harnesses with different
+// tool lists on one profile's agent inside that window see each other's tools.
+// Each profile is therefore free or bound to one
 // tool profile (core `toolProfileOf`), with the time of its last tool traffic: a
 // request routed to it, or a `/mcp` `tools/list` / `tools/call` for that tool
-// profile. A binding idle for M365_TOOL_PROFILE_IDLE_MS (5 min; 10 min in
+// profile. A binding idle for M365_TOOL_PROFILE_IDLE_MS (5 min; 60 min in
 // M365_TOOL_PROFILE_NONE_FREE=wait mode) with no `tools/call` in flight is
-// freed, after which M365 has dropped the cached list and the profile can take
-// any tool profile. Wait mode's longer default: a harness missed its tools 6.6
-// min after another harness used the same agent
-// (docs/experiments/2026-12-24-none-free-repro.md).
+// freed, and the profile can take any tool profile. Wait mode's default: a
+// harness missed its tools 6.6 min (docs/experiments/2026-12-24-none-free-repro.md)
+// and 10.1 min after another harness used the same agent.
 //
 // Kept in tool-bindings.json beside conversations.json, so a restart keeps them
 // ({ <profile>: { toolProfile, userAgent?, at, calls } }). A call in flight
@@ -73,7 +74,7 @@ export function currentToolRoute(): ToolRoute | undefined {
 }
 
 const SHARE_IDLE_MS = 5 * 60_000;
-const WAIT_IDLE_MS = 10 * 60_000;
+const WAIT_IDLE_MS = 60 * 60_000;
 
 /** M365_TOOL_PROFILE_NONE_FREE: "share" (default, today's routing: a turn with no
  *  free profile runs on a profile bound to another tool list, with a notice) or
@@ -82,7 +83,7 @@ export function noneFreeMode(env: EnvLike = process.env): "share" | "wait" {
   return env.M365_TOOL_PROFILE_NONE_FREE?.trim().toLowerCase() === "wait" ? "wait" : "share";
 }
 
-/** M365_TOOL_PROFILE_IDLE_MS; default 5 min, 10 min in "wait" mode; an
+/** M365_TOOL_PROFILE_IDLE_MS; default 5 min, 60 min in "wait" mode; an
  *  unreadable value is the default. */
 export function toolProfileIdleMs(env: EnvLike = process.env): number {
   const n = Number(env.M365_TOOL_PROFILE_IDLE_MS?.trim() || NaN);
