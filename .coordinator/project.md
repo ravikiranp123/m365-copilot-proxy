@@ -29,6 +29,9 @@
   New API passthrough NOT proven live: temp channel 22 turns carried no CoT; source read says it
   passes when force_format/thinking_to_content are off (as channel 8). Channel 22 deleted. Worker
   cleaned up (worktree, tab, registry). Requester term_8047870f, msg_c2d7c58ed094.
+- Experiment thinking depth (claude-auto): worker m365-thinking-worker, dispatch ctx_175830f9d836,
+  task task_9283183be9d1, worktree m365-wt-thinking-depth off feat/native-cot-reasoning, branch
+  exp/thinking-depth, :4241 only, <=60 live turns. Requester term_8047870f, msg_019cd2ed68ab.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
