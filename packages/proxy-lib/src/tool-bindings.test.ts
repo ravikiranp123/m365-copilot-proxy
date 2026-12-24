@@ -118,9 +118,30 @@ describe("ToolBindings eviction", () => {
     expect(restarted.choose(req("tp_hermes", { candidates: ["a", "b"] }))).toEqual({ profile: "b", reason: "claimed" });
   });
 
-  it("reads M365_TOOL_PROFILE_IDLE_MS, defaulting to 5 minutes", () => {
+  it("reads M365_TOOL_PROFILE_IDLE_MS, defaulting to 5 minutes in share mode", () => {
     expect(toolProfileIdleMs({})).toBe(300_000);
+    expect(toolProfileIdleMs({ M365_TOOL_PROFILE_NONE_FREE: "share" })).toBe(300_000);
     expect(toolProfileIdleMs({ M365_TOOL_PROFILE_IDLE_MS: "60000" })).toBe(60_000);
     expect(toolProfileIdleMs({ M365_TOOL_PROFILE_IDLE_MS: "soon" })).toBe(300_000);
+  });
+
+  it("defaults to 10 minutes in wait mode; an explicit value still wins", () => {
+    const wait = { M365_TOOL_PROFILE_NONE_FREE: "wait" };
+    expect(toolProfileIdleMs(wait)).toBe(600_000);
+    expect(toolProfileIdleMs({ ...wait, M365_TOOL_PROFILE_IDLE_MS: "soon" })).toBe(600_000);
+    expect(toolProfileIdleMs({ ...wait, M365_TOOL_PROFILE_IDLE_MS: "60000" })).toBe(60_000);
+    expect(toolProfileIdleMs({ ...wait, M365_TOOL_PROFILE_IDLE_MS: "0" })).toBe(0);
+  });
+
+  it("keeps a binding idle for 6 minutes in wait mode and frees it in share mode", () => {
+    const after6Min = (env: Record<string, string>) => {
+      const tb = new ToolBindings({ file, idleMs: toolProfileIdleMs(env), now: () => clock });
+      tb.choose(req("tp_omp", { candidates: ["a"] }));
+      clock += 6 * 60_000;
+      return tb.evictIdle();
+    };
+    expect(after6Min({ M365_TOOL_PROFILE_NONE_FREE: "wait" })).toEqual([]);
+    rmSync(file, { force: true });
+    expect(after6Min({})).toEqual(["a"]);
   });
 });

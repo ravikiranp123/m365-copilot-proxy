@@ -47,7 +47,7 @@ import { auxConfig } from "./aux-pool.js";
 import { matchAuxRequest } from "./aux-rules.js";
 import { conversationTtlMs } from "./conversation-ttl.js";
 import { nativeMcpAgentId } from "./native-mcp.js";
-import { ToolBindings, runWithToolRoute, toolBindingsFile, type ToolRoute } from "./tool-bindings.js";
+import { ToolBindings, noneFreeMode, runWithToolRoute, toolBindingsFile, type ToolRoute } from "./tool-bindings.js";
 
 const log = createLogger("profiles");
 
@@ -566,13 +566,6 @@ export function withProfile<T>(
   // (test) fn is returned unchanged.
   if (!(first instanceof Promise)) return first;
   return replayRefusedTurn(registry, route, fn, routed, originalModel, isNativeCallParked, first) as unknown as T;
-}
-
-/** M365_TOOL_PROFILE_NONE_FREE: "share" (default, today's routing: a turn with no
- *  free profile runs on a profile bound to another tool list, with a notice) or
- *  "wait" (it never does: it waits for a profile to free, then answers 429). */
-export function noneFreeMode(env: EnvLike = process.env): "share" | "wait" {
-  return env.M365_TOOL_PROFILE_NONE_FREE?.trim().toLowerCase() === "wait" ? "wait" : "share";
 }
 
 /** M365_TOOL_PROFILE_WAIT_MS: how long a native tool request waits for a free

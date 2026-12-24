@@ -15,13 +15,12 @@ import {
   PRIORITY_ACCESS_EXHAUSTED_HEADER,
   ProfileRegistry,
   TOOL_PROFILE_BUSY_TYPE,
-  noneFreeMode,
   loadProfilesConfig,
   saveProfilesConfig,
   withProfile,
   type ProfilesConfig,
 } from "./profile-registry.js";
-import { ToolBindings, currentToolRoute, toolBindingsFile } from "./tool-bindings.js";
+import { ToolBindings, currentToolRoute, noneFreeMode, toolBindingsFile } from "./tool-bindings.js";
 
 let dir: string;
 let profilesPath: string;
