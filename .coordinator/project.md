@@ -48,6 +48,13 @@
   never fires for claude-auto: native-only and metered-only).
   Lesson: a single empty tool result is transient here (coordinator hit 3 in a row, then recovered on
   a direct call); a worker should retry a call once before treating tools as dead.
+  v2 DONE: report docs/experiments/2026-12-24-thinking-depth-v2.md, exp/thinking-depth-v2 9e6fc59
+  (not merged), 142/144 turns. Correctness 100% on easy and hard sets (Claude_Auto brute-forces in
+  its own sandbox; M365_NO_CODE_INTERPRETER doesn't stop it) -> no correctness effect measurable.
+  thinkingLevel sent, never echoed/rejected; max vs none 6/6 hard pairs slower TTFC +0.64 s, total
+  +1.7 s, CoT +151 chars (p=0.03), no unset/invalid control. "careful" +1.1 s TTFC (n=20, p=0.01);
+  plan+verify ~2x longer answers, TTFC unchanged. Cut: Q3, full hard Q2. Q2 kill failed: 10 turns
+  overlapped 7 calibration turns (no throttle). Cleaned up (worktree, tab, registry; branch kept).
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
