@@ -47,7 +47,12 @@
    tools (fresh, 674-msg fork, restart+resume, 6-subagent burst); new wording refused by the jailbreak
    classifier 3/3, so it is reverted on the branch (8f02ba3). Bug not reproduced on dev; production loss
    3a5f55ff had no /mcp traffic at all. Next (approval): merge logging to staging + restart :4141, or
-   grant the dev agent on t10011. :4241 runs old wording + logging. OMP test profile: m365-dev4241.
+   grant the dev agent on t10011. OMP test profile: m365-dev4241.
+   Restart scenario (open OMP session, restart :4241, next typed message): not reproduced 3/3
+   (briefs/2026-12-24-restart-repro.md). New finding: M365 sometimes sends tool calls under cids the
+   proxy never opened (dev run 1 08:20Z; production 05:53Z, 06:21Z); the proxy answers tools=0 /
+   unknown conversation. Asked for approval to repeat on t10011 with the production agent.
+   :4241 stopped; driver /tmp/m365-dev-live/restart_repro.py.
 2. Debug lines in handler.ts: stay uncommitted until item 1 is resolved; never part of a
    coordinator commit.
 
