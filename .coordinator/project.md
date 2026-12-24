@@ -166,6 +166,11 @@
   ctx_c47af0e57e79, branch exp/max-tools-per-turn. Part 1 offline: prove no 20-limit text of ours (my
   grep: none; only M365_NATIVE_TURN_CALL_LIMIT=99). Part 2 on :4241 after the instructions experiment:
   5 unmetered models x 3 prompt variants x turn 0/1. Queue for :4241: instructions exp, then this.
+- Native MCP framing (audit #3, handoff msg_55415acf4734 from term_2a32a5d5): formatNativeMcpPrompt falls
+  back to <system> tags for every model. Worker m365-native-framing-worker (Opus 4.8), dispatch
+  ctx_f821c9eeb91e, task task_ccabb589b5e9, branch fix/native-mcp-framing: pass defaultFramingForModel
+  behind M365_NATIVE_MODEL_FRAMING (default off), tests, then Disengaged A/B on :4241.
+  :4241 QUEUE: 1 instructions exp (running), 2 max-tools, 3 native framing A/B, then 1.0.1 agentic test.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
