@@ -97,9 +97,17 @@
    Decision proposed: backstop (c09abee) stays a separate flag, off by default.
    On resume: re-create a watcher on both dispatches (orca orchestration worker-show --dispatch).
    Cleanup done: m365-wt-discovery removed (branch kept), load-test files removed, matrix/nonefree
-   watchers stopped. Pending: remove /tmp/m365-dev-home-nf and the run files once the repro
-   report is committed.
-   Keep m365-wt-backstop and m365-wt-nonefree until their branches are merged or dropped.
+   watchers stopped.
+   None-free repro done (report docs/experiments/2026-12-24-none-free-repro.md, 36bfdf2 on
+   fix/tool-profile-none-free; 1999 pass): share mode put B on A's binding, 4 not-in-catalog calls
+   (foreign names both ways); wait mode gave B 429 tool_profile_busy (Retry-After 248 s) after 60 s
+   in both rounds. A's nonce 5/6 in both modes. Both A misses came 1.6 and 6.6 min after the other
+   harness used the agent: M365 can keep a tool list past the 5-min idle window
+   (M365_TOOL_PROFILE_IDLE_MS); the fix doesn't cover that (n=2). Worker cleaned up: worktree,
+   tab, /tmp/m365-dev-home-nf and run files removed; branch kept.
+   m365-wt-backstop removed by the top coordinator (branch fix/native-tool-backstop kept, c09abee).
+   Rule 16: remove m365-wt-nonefree and m365-wt-replay-discovery as soon as each worker's report is
+   committed and reported; branches stay.
 2. Debug lines in handler.ts: stay uncommitted until item 1 is resolved; never part of a
    coordinator commit.
 
