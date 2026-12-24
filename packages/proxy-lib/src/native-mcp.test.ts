@@ -10,6 +10,7 @@ import {
   trailingToolResults,
   type NativeConvState,
 } from "./native-mcp.js";
+import { NATIVE_MCP_CONTINUATION_SENTENCE } from "./mcp-prompt.js";
 import { ChainOfThoughtComposer, type CopilotStream } from "@m365-copilot/core";
 import type { Message } from "@m365-copilot/core";
 
@@ -972,5 +973,46 @@ describe("disengage gate: steering wording stays soft", () => {
     expect(prompt).not.toMatch(/\bMANDATORY\b/);
     expect(prompt).not.toMatch(/\bNEVER\b/);
     expect(prompt).not.toMatch(/\bMUST\b/);
+  });
+});
+
+describe("nativeTurnPrompt continuation hint transport routing", () => {
+  const msgs: Message[] = [
+    { role: "system", content: "s" },
+    { role: "user", content: "next step" },
+  ];
+  const tools = [{ name: "read", inputSchema: { type: "object", properties: {} } }];
+
+  function withTransport(value: string | undefined, fn: () => void): void {
+    const prev = process.env.M365_TRANSPORT;
+    if (value === undefined) delete process.env.M365_TRANSPORT;
+    else process.env.M365_TRANSPORT = value;
+    try {
+      fn();
+    } finally {
+      if (prev === undefined) delete process.env.M365_TRANSPORT;
+      else process.env.M365_TRANSPORT = prev;
+    }
+  }
+
+  it("uses StreamHub hint settings for claude-auto even when M365_TRANSPORT is unset", () => {
+    withTransport(undefined, () => {
+      expect(nativeTurnPrompt(msgs, tools, false, "claude-auto")).toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
+      expect(nativeTurnPrompt(msgs, tools, false, "claude-opus-4.8")).not.toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
+    });
+  });
+
+  it("uses StreamHub hint settings for both when M365_TRANSPORT=streamhub", () => {
+    withTransport("streamhub", () => {
+      expect(nativeTurnPrompt(msgs, tools, false, "claude-auto")).toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
+      expect(nativeTurnPrompt(msgs, tools, false, "claude-opus-4.8")).toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
+    });
+  });
+
+  it("uses StreamHub hint settings for claude-auto on an explicit chathub default", () => {
+    withTransport("chathub", () => {
+      expect(nativeTurnPrompt(msgs, tools, false, "claude-auto")).toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
+      expect(nativeTurnPrompt(msgs, tools, false, "claude-opus-4.8")).not.toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
+    });
   });
 });

@@ -16,7 +16,7 @@
  * events into one queue a response pump drains.
  */
 
-import { type CopilotStream, type Message, getTransport, ModelSession, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
+import { type CopilotStream, type Message, getTransportForModel, nativeSettings, ModelSession, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
 import { nativeToolOutcome } from "./resolve-trace.js";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
 import { formatNativeMcpPrompt, replayDiscoveryApplies } from "./mcp-prompt.js";
@@ -249,11 +249,12 @@ export function trailingToolResults(messages: Message[]): Message[] {
   return results;
 }
 
-/** Build the prompt text for a fresh native turn. The transport decides the
+/** Build the prompt text for a fresh native turn. The model's transport
+ *  (`getTransportForModel`, matching `nativeTurnRouting`) decides the
  *  continuation hint (per-transport config overlay); a paid/metered model gets
  *  the turn-budget directive when M365_PAID_TURN_PROMPT is on (off by default). */
 export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string, alwaysHint = false, replayDiscovery = false): string {
-  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransport(), alwaysHint, replayDiscovery);
+  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransportForModel(model), alwaysHint, replayDiscovery);
   const directive = paidTurnDirective(model, tools);
   return directive ? `${base}\n\n${directive}` : base;
 }
@@ -547,9 +548,11 @@ export async function handleNativeMcpCompletion(
     // interjections are prepended so the model reads them this turn. A rolled-over
     // turn sends the held call's result, with the continuation sentence always.
     const toSend = [...carried, ...(rolled ?? (firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount)))];
+    const transport = getTransportForModel(model);
+    const continuationHint = !firstTurn && (!!rolled || nativeSettings(model, transport).continuationHint);
     const replayDiscovery = replayDiscoveryApplies(firstTurn, conv.freshReason);
     const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled, replayDiscovery);
-    log.info(`native turn start cid=${cid} turn=${conv.session.nativeTurnCount ?? 0} isFirst=${firstTurn} fresh=${firstTurn ? conv.freshReason ?? "unknown" : "no"} discoverySentence=${firstTurn ? "injected" : "no"} replayDiscovery=${replayDiscovery ? "on" : "off"} tools=${tools.length} sending=${toSend.length}/${body.messages.length}${rolled ? " rollover" : ""}${carried.length ? ` carried=${carried.length}` : ""}`);
+    log.info(`native turn start cid=${cid} turn=${conv.session.nativeTurnCount ?? 0} isFirst=${firstTurn} fresh=${firstTurn ? conv.freshReason ?? "unknown" : "no"} transport=${transport} discoverySentence=${firstTurn ? "injected" : "no"} continuationHint=${continuationHint ? "on" : "off"} replayDiscovery=${replayDiscovery ? "on" : "off"} tools=${tools.length} sending=${toSend.length}/${body.messages.length}${rolled ? " rollover" : ""}${carried.length ? ` carried=${carried.length}` : ""}`);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
     // The chain of thought: streamed as reasoning_content and counted for the
