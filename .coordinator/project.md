@@ -147,6 +147,11 @@
   m365-agentic-101-worker (Opus 4.8), dispatch ctx_428b390631dc, branch build/harness-agentic-pkg-1.0.1.
   Instructions experiment: V13 = 1.0.1 text (42 runs); V2, V6, V8, V11, V12, B marked not publishable;
   winner must be publishable.
+  1.0.1 DONE: 54a120a merged ec9a968. Zip ~/.config/opencode-m365/harness/pkg-agentic-1.0.1/
+  copilot-harness-agentic.zip sha256 53f7d48a…; diff vs 1.0.0 = version + instructions only (4247 -> 2654
+  chars; 2654 = owner's 2653 + trailing newline from the text file); name/descriptions had no override
+  wording; prod/dev builds byte-identical. Worker cleaned up (Orca branch
+  ravikiranp123/m365-wt-agentic-pkg-101 left, deletion not approved).
 - RAI upload A/B (owner go-ahead msg_5f844fce8a15): worker m365-rai-ab-worker (Opus 4.8), dispatch
   ctx_05810c326fe3, task task_0e4c6beda194, branch exp/rai-upload-ab. Step 0: can `wiqd agent validate
   --mode package` reproduce RAI verdicts (R1 fail, R0 pass)? Else 13 packages R0-R12 (new app/agent id
