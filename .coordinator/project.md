@@ -82,13 +82,16 @@
    - m365-nonefree-worker (term_f51f4ccd…, dispatch ctx_3673d7a05899, worktree m365-wt-nonefree):
      share then wait repro on :4241, report + driver committed on fix/tool-profile-none-free.
      Brief /tmp/m365-dev-live/brief-worker-b.md.
-   Matrix so far (computed-at-stop, the worker re-checks against frames): baseline first call loaded
-   0/3; full+disc 0/3 loaded, 3/3 recovered; elide 2/3; elide+disc 2/3 loaded, 3/3 recovered;
-   trim50k 2/2; attach dropped (no OneDrive on the dev account).
+   Matrix done (report docs/experiments/2026-12-24-replay-shape-matrix.md on exp/replay-shape-matrix
+   2e8abe4, scored from frames): the discovery sentence fixes first-call loading, 6/6 with it vs 1/6
+   without at 590/384 kB (Fisher p≈0.008); elision no clear effect; trim50k 3/3 but confounded
+   (drops the direct-call history); attach dropped (no OneDrive). Decision input: fix 1 = discovery
+   instruction on turn 0 of rotated/fresh threads; replay shrinking is a separate size question.
+   Matrix worker cleaned up: worktree removed (branch kept), tab closed, tmp files removed.
    On resume: re-create a watcher on both dispatches (orca orchestration worker-show --dispatch).
    Cleanup done: m365-wt-discovery removed (branch kept), load-test files removed, matrix/nonefree
-   watchers stopped. Pending: remove m365-wt-replay-matrix after the matrix report is committed;
-   remove /tmp/m365-dev-home-nf and the run files once the repro report is committed.
+   watchers stopped. Pending: remove /tmp/m365-dev-home-nf and the run files once the repro
+   report is committed.
    Keep m365-wt-backstop and m365-wt-nonefree until their branches are merged or dropped.
 2. Debug lines in handler.ts: stay uncommitted until item 1 is resolved; never part of a
    coordinator commit.
