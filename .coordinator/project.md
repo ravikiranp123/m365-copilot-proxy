@@ -108,6 +108,11 @@
   feat/claude-code-safeguards. Evaluator from copilot-agent-proxy on /v1/messages (stream + non-stream),
   model-judged calls via aux claude-auto; env switch to find; ACP try; :4241 only. Coordinator merges
   when tests + live check pass.
+- Agent instruction variants dry run (owner go-ahead msg_fa52a973a5ef, term_8047870f): worker
+  m365-instructions-worker, dispatch ctx_6a9f8ea52d52, task task_83d4f29fe22e, worktree
+  m365-wt-agent-instructions, branch exp/agent-instructions. Arms A-E x 3 tasks x 2 = 30 omp runs, dev
+  port :4341 (:4241 is the safeguards worker's), cap 900 turns. Publishes nothing; dev agent change needs
+  my OK.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
