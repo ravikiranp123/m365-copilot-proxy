@@ -60,6 +60,11 @@
   m365-wt-agentic-aux off staging, branch feat/agentic-instructions-aux-no-cot. Republish to the live
   T_eaf7f8e8 agent approved. Coordinator merges into local staging when green; no push; owner
   restarts :4141 (needed for the aux change).
+  MERGED f006a4d (93dcacc aux no reasoning_content, d42e4b1 instructions in copilot-harness.agent.json);
+  build ok, test:unit 2031 pass. Worker stopped (tools lost again; my reply msg_63f214662af8 unread),
+  worktree removed, branch kept. Prod agent T_eaf7f8e8 NOT updated: built by
+  build-remote-mcp-probe.mjs, uploaded via admin center; next on approval = rebuild as 1.1.3 for owner
+  upload. :4241 handed to the tool-awareness worker (run run_a8849295a281) until it releases.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
