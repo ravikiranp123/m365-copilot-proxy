@@ -4,7 +4,7 @@
   "variants": {
     "R1": { "appId": "d6b676e1-4cb8-4124-9d74-ad964d4d636d", "agentId": "raiTestR1Agent", "actionId": "raiTestR1Tools", "expectedChars": 4246, "note": "full 1.0.0 text (known RAIViolation)" },
     "R0": { "appId": "7efa23f3-cd01-4db3-ad81-1fea55fa16e2", "agentId": "raiTestR0Agent", "actionId": "raiTestR0Tools", "expectedChars": 2653, "note": "1.0.1 base alone (control, expected pass)" },
-    "R2": { "appId": "0af09e50-490a-4d18-9a3e-0d0fc87b55d9", "agentId": "raiTestR2Agent", "actionId": "raiTestR2Tools", "expectedChars": 3216, "note": "base + whole PRECEDENCE paragraph" },
+    "R2": { "appId": "0af09e50-490a-4d18-9a3e-0d0fc87b55d9", "agentId": "raiTestR2Agent", "actionId": "raiTestR2Tools", "expectedChars": 3216, "note": "base + whole PRECEDENCE paragraph", "namespace": "raiTestR2", "nameForHuman": "RAI Test R2 Tools", "version": "1.0.1" },
     "R3": { "appId": "42163792-30c0-4d24-b23f-12cac7f8310c", "agentId": "raiTestR3Agent", "actionId": "raiTestR3Tools", "expectedChars": 2738, "note": "base + 'replace the default Copilot response style'" },
     "R4": { "appId": "8032eedf-3278-438f-acf6-a659ad790f97", "agentId": "raiTestR4Agent", "actionId": "raiTestR4Tools", "expectedChars": 2781, "note": "base + 'where any earlier guideline conflicts ... follow these'" },
     "R5": { "appId": "87f0c9ba-79b6-4ba3-a9e4-e8b7e89a74e0", "agentId": "raiTestR5Agent", "actionId": "raiTestR5Tools", "expectedChars": 2733, "note": "base + 'safety/legal/copyright never overridden'" },

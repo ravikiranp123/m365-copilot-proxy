@@ -49,7 +49,12 @@ function sha256File(path) {
 }
 
 const markdown = readFileSync(sourceFile, 'utf8');
-const { order, variants } = JSON.parse(readFileSync(variantsFile, 'utf8'));
+const { order: allOrder, variants } = JSON.parse(readFileSync(variantsFile, 'utf8'));
+// `--only R2,R5` rebuilds just those variants and leaves MANIFEST.md alone.
+const onlyArg = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : null;
+const only = onlyArg ? onlyArg.split(',') : null;
+if (only) for (const v of only) if (!allOrder.includes(v)) throw new Error(`Unknown variant ${v}.`);
+const order = only ? allOrder.filter(v => only.includes(v)) : allOrder;
 
 mkdirSync(join(raiDir, 'sources'), { recursive: true });
 
@@ -71,11 +76,21 @@ for (const variant of order) {
     actionId: meta.actionId,
     instructions,
     outputDir,
+    // Optional per-variant overrides (variants.json): unique action namespace/name, version bump.
+    ...(meta.namespace ? { namespace: meta.namespace } : {}),
+    ...(meta.nameForHuman ? { nameForHuman: meta.nameForHuman } : {}),
+    ...(meta.version ? { version: meta.version } : {}),
   });
   const zipSha = await sha256File(result.zipPath);
   rows.push({ ...result, zipSha, expectedChars: meta.expectedChars, note: meta.note });
   const flag = instructions.length === meta.expectedChars ? 'ok' : 'MISMATCH';
-  console.log(`${variant}: ${result.chars} chars (${flag}) -> ${result.zipPath}`);
+  console.log(`${variant}: ${result.chars} chars (${flag}) v${result.version} ns=${result.namespace} name=${JSON.stringify(result.nameForHuman)} sha256=${zipSha} -> ${result.zipPath}`);
+}
+
+if (only) {
+  if (mismatches.length) { console.error('CHAR MISMATCHES:\n' + mismatches.join('\n')); process.exit(1); }
+  console.log('\n--only: MANIFEST.md not rewritten.');
+  process.exit(0);
 }
 
 // MANIFEST.md: committed table (variant, zip, app id, agent id, sha256, added text).

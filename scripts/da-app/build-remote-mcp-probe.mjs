@@ -130,7 +130,9 @@ const RAI_TEST_METADATA = {
   namespace: 'workspace',
 };
 
-export function buildRaiTestPackage({ variant, appId, agentId, actionId, instructions, origin = environments.agentic.origin, version = '1.0.0', keyFile = process.env.M365_PROXY_KEY_FILE, outputDir } = {}) {
+// `namespace` / `nameForHuman` default to the shared harness values; a variant can
+// override them so its action doesn't clash with another agent's "workspace" plugin.
+export function buildRaiTestPackage({ variant, appId, agentId, actionId, instructions, origin = environments.agentic.origin, version = '1.0.0', keyFile = process.env.M365_PROXY_KEY_FILE, outputDir, namespace = RAI_TEST_METADATA.namespace, nameForHuman = 'Workspace Tools' } = {}) {
   if (!variant || !/^R\d+$/.test(variant)) throw new Error('Pass a variant label like "R0".');
   if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Pass the variant instructions text.');
   if (instructions.length > 8000) throw new Error(`Instructions for ${variant} exceed 8000 characters (${instructions.length}).`);
@@ -139,6 +141,8 @@ export function buildRaiTestPackage({ variant, appId, agentId, actionId, instruc
   if (!/^[A-Za-z][A-Za-z0-9]{2,63}$/.test(actionId ?? '')) throw new Error('Pass an alphanumeric action id.');
   if (!outputDir) throw new Error('Pass an outputDir for the RAI test packages.');
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Use a three-part numeric package version.');
+  if (!/^[A-Za-z][A-Za-z0-9]{2,63}$/.test(namespace ?? '')) throw new Error('Pass an alphanumeric plugin namespace.');
+  if (typeof nameForHuman !== 'string' || !nameForHuman.trim() || nameForHuman.length > 20) throw new Error('Pass a name_for_human of 1-20 characters.');
   if (!keyFile) throw new Error('Set M365_PROXY_KEY_FILE to the shared protected key file.');
   let key;
   try { key = readFileSync(keyFile, 'utf8').trim(); }
@@ -171,10 +175,10 @@ export function buildRaiTestPackage({ variant, appId, agentId, actionId, instruc
   agent.instructions = instructions;
   agent.actions = [{ id: actionId, file: 'ai-plugin.json' }];
   const plugin = JSON.parse(readFileSync(join(raiTestReference, 'plugin.json'), 'utf8'));
-  plugin.name_for_human = 'Workspace Tools';
+  plugin.name_for_human = nameForHuman;
   plugin.description_for_human = RAI_TEST_METADATA.descriptionForHuman;
   plugin.description_for_model = RAI_TEST_METADATA.descriptionForModel;
-  plugin.namespace = RAI_TEST_METADATA.namespace;
+  plugin.namespace = namespace;
   plugin.runtimes[0].spec.url = `${origin}/${key}/mcp`;
 
   mkdirSync(output, { recursive: true });
@@ -195,7 +199,7 @@ export function buildRaiTestPackage({ variant, appId, agentId, actionId, instruc
     renameSync(stagedZip, zipPath);
     chmodSync(zipPath, 0o600);
   } finally { rmSync(staging, { recursive: true, force: true }); }
-  return { variant, name, appId, agentId, actionId, version, packageDir, zipPath, chars: instructions.length };
+  return { variant, name, appId, agentId, actionId, version, namespace, nameForHuman, packageDir, zipPath, chars: instructions.length };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
