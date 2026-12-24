@@ -73,6 +73,13 @@
   (build-copilot-harness.mjs vs build-remote-mcp-probe.mjs); reconcile separately.
   17:12 local: owner cancelled the tool-awareness matrix (run run_a8849295a281, ctx_7026460ea12c stopped);
   :4241 released and verified free (no listener).
+  Go-ahead msg_4adfbf4c308e: streamingMode change committed 7cf4a20 (build ok, session-streamhub 30/30,
+  test:unit 2034 pass 6 skipped). docs/tool-fixes: worker had exited; coordinator committed f8ba6c7, merged
+  d264fb2 (one table conflict in native-mcp.md: kept the 4 new rows + staging's M365_TRANSPORT row);
+  worktree removed, tab closed, registry entry removed. exp/native-tool-awareness: driver committed
+  4e4bdad, worktree removed. m365-wt-continuation-hint removed. Branches kept.
+  Thoroughness study: m365-thoroughness-worker, dispatch ctx_29dce58a800d, task task_de2beacac304,
+  worktree m365-wt-thoroughness, branch exp/thoroughness-study, :4241 only, ~60 turns.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
