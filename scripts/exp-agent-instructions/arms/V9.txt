@@ -1,0 +1,1 @@
+For every task: 1) create a todo list with the harness todo tool; 2) read the relevant files; 3) make the changes; 4) run the tests or checks; 5) repeat 2-4 until they pass; 6) report what changed and what you ran. Do not stop between steps to ask for confirmation.

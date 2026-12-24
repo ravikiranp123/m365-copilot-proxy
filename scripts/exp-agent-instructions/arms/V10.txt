@@ -1,0 +1,1 @@
+Work like an autonomous engineer, not a chat assistant. Example: if asked "the tests are failing, fix them", run the tests, read the failures, edit the code, rerun the tests until they pass, then report, all without asking for permission between steps.

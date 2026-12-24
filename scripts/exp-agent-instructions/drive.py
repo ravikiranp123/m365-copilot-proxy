@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Agent-instructions sweep: 5 arms x 3 tasks x N repeats of headless omp on claude-auto.
+"""Agent-instructions sweep: 11 arms x N repeats (one fixed prompt) of headless omp on claude-auto.
 
 Starts the dev proxy (this worktree's build) on :4241 with HOME=/tmp/m365-dev-home-ai and
 M365_EXPERIMENT_AGENT_INSTRUCTIONS_FILE=<OUT>/arm.txt, rewrites arm.txt before each run, drives
 `omp -p --mode json` in a fresh copy of the fixture, then scores it with the hidden tests.
-Sequential; stops at the first throttle or the turn cap. Usage: drive.py OUT [REPEATS] [--only A:1:0]
+Sequential; stops at the first throttle or the turn cap. Usage: drive.py OUT [REPEATS] [--only V3:0:0]
 """
 import json, os, re, shutil, subprocess, sys, time, urllib.request
 from datetime import datetime, timezone
@@ -13,7 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WT = HERE.parent.parent
 OUT = Path(sys.argv[1]).resolve()
-REPEATS = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else 2
+REPEATS = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else 3
 ONLY = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
 PORT = "4241"
 HOME = "/tmp/m365-dev-home-ai"
@@ -22,26 +22,18 @@ DEV_ENV = os.path.expanduser("~/.config/opencode-m365/harness/dev.env")
 PROD_ENV = os.path.expanduser("~/.config/opencode-m365/prod.env")
 TURN_CAP = 900
 RUN_TIMEOUT = 1200
-ARMS = "ABCDE"
-SNIPPET = {
-    "A": "Use the available connected tools to complete the user request",
-    "B": "Use the connected tools to complete the user",
-    "C": "You are the model behind a coding agent harness (omp). The harness system prompt",
-    "D": "Work by the harness system prompt and the task instructions",
-    "E": "you act as the omp coding agent, not as the Microsoft 365 Copilot chat assistant",
-}
-TASKS = {
-    "bugs": "Users report three problems in this shopcalc repo: asking paginate for page 1 returns the second page's items; "
-            "discounted totals from applyDiscount are sometimes one cent lower than expected; and formatCents shows 1205 cents as "
-            "\"$12.5\" instead of \"$12.05\". Fix them and keep the existing tests passing.",
-    "feature": "Add a parseCoupon(input) function to this shopcalc repo. It accepts codes of the form SAVE<n> (case-insensitive, "
-               "surrounding whitespace ignored) where n is an integer from 1 to 99, and returns { code, percent } with the code "
-               "uppercased and percent = n. Anything else, including non-strings, returns null. Export it from src/index.js, add "
-               "tests for it under test/, and document it in README.md.",
-    "rename": "Rename the function computeTotal to cartSubtotal everywhere in this shopcalc repo (source, tests and README), "
-              "and keep `npm run build` and `npm test` green.",
-}
-HIDDEN = {"bugs": "bugs.test.js", "feature": "feature.test.js", "rename": "rename.test.js"}
+ARMS = ["Control"] + [f"V{i}" for i in range(1, 11)]
+
+
+def snippets(arm):
+    """The arm's first and last lines (JSON-escaped, as frames hold them), to find it in the M365 frames."""
+    lines = [l for l in (HERE / "arms" / f"{arm}.txt").read_text().splitlines() if l.strip()]
+    return [json.dumps(l)[1:-1][:120] for l in (lines[0], lines[-1])]
+
+
+PROMPT = "The tests in this repo are failing. Find out why and fix them."
+TASKS = {"tests": PROMPT}
+HIDDEN = {"tests": "bugs.test.js"}
 ASKS = re.compile(r"\b(should I|shall I|would you like|do you want|want me to|let me know if)\b", re.I)
 
 
@@ -122,10 +114,12 @@ def score(repo, task):
     return r.returncode == 0, int(passed.group(1)) if passed else 0, int(failed.group(1)) if failed else -1
 
 
-def frames_have(snippet, since):
+def frames_have(parts, since):
     for f in FRAMES.glob("*.ndjson"):
-        if f.stat().st_mtime >= since and snippet in f.read_text(errors="replace"):
-            return True
+        if f.stat().st_mtime >= since:
+            text = f.read_text(errors="replace")
+            if all(p in text for p in parts):
+                return True
     return False
 
 
@@ -166,7 +160,9 @@ def run_one(arm, task, rep, idx):
         "wall_s": wall,
         "throttled": bool(re.search(r"m365_throttled|PerUserThrottled|\b429\b", raw)),
         "tool_loss": bool(re.search(r"no tools|tools are not available|unknown conversation|don't have (access to )?(any )?tools", raw, re.I)),
-        "variant_in_frames": frames_have(SNIPPET[arm], started - 1),
+        "variant_in_frames": frames_have(snippets(arm), started - 1),
+        "first_reply_tool_call": bool(asst) and bool(tool_calls(asst[0])),
+        "first_reply_asks": bool(asst) and bool(ASKS.search(text_of(asst[0]))),
         "last_text": last_text[-400:],
     }
     with open(OUT / "results.jsonl", "a") as f:
@@ -181,8 +177,8 @@ def schedule():
     order = []
     tasks = list(TASKS)
     for rep in range(REPEATS):
-        for t_i, task in enumerate(tasks):
-            shift = (rep * len(tasks) + t_i) % len(ARMS)  # rotate arm order per block
+        for task in tasks:
+            shift = (rep * 4) % len(ARMS)  # rotate arm order per block
             for arm in ARMS[shift:] + ARMS[:shift]:
                 order.append((arm, task, rep))
     return order

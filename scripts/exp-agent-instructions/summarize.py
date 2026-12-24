@@ -12,7 +12,7 @@ for r in rows:
     latest[(r["arm"], r["task"], str(r["rep"]).rstrip("r"))] = r
 rows = list(latest.values())
 fields = ["run", "arm", "task", "rep", "success", "hidden_pass", "hidden_fail", "replies", "tool_calls", "todo_calls",
-          "multi_call_replies", "premature_stop", "asked_permission", "wall_s", "throttled", "tool_loss", "variant_in_frames"]
+          "multi_call_replies", "premature_stop", "asked_permission", "first_reply_tool_call", "first_reply_asks", "wall_s", "throttled", "tool_loss", "variant_in_frames"]
 with open(OUT / "results.csv", "w", newline="") as f:
     w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
     w.writeheader()
@@ -24,20 +24,21 @@ NUM = ["replies", "tool_calls", "todo_calls", "multi_call_replies", "wall_s"]
 def line(group):
     n = len(group)
     return [f"{sum(r['success'] for r in group)}/{n}"] + [f"{median(r[k] for r in group):g}" for k in NUM] + [
-        f"{sum(r['premature_stop'] for r in group)}/{n}", f"{sum(r['variant_in_frames'] for r in group)}/{n}"]
+        f"{sum(r['premature_stop'] for r in group)}/{n}", f"{sum(r.get('first_reply_tool_call', False) for r in group)}/{n}",
+        f"{sum(r.get('first_reply_asks', False) for r in group)}/{n}", f"{sum(r['variant_in_frames'] for r in group)}/{n}"]
 
 
-head = "| arm | success | replies | tool calls | todo calls | 2+-call replies | wall s | premature stops | text in frames |"
+head = "| arm | success | replies | tool calls | todo calls | 2+-call replies | wall s | premature stops | 1st reply = tool call | 1st reply asks | text in frames |"
 print("### Per arm (medians over all tasks)\n")
 print(head)
-print("|" + "---|" * 9)
-for arm in sorted({r["arm"] for r in rows}):
+print("|" + "---|" * 11)
+for arm in sorted({r["arm"] for r in rows}, key=lambda a: (a != "Control", int(a[1:]) if a[1:].isdigit() else 0)):
     print(f"| {arm} | " + " | ".join(line([r for r in rows if r["arm"] == arm])) + " |")
 print("\n### Per arm x task (medians)\n")
 print(head.replace("| arm |", "| arm | task |"))
-print("|" + "---|" * 10)
-for arm in sorted({r["arm"] for r in rows}):
-    for task in ["bugs", "feature", "rename"]:
+print("|" + "---|" * 12)
+for arm in sorted({r["arm"] for r in rows}, key=lambda a: (a != "Control", int(a[1:]) if a[1:].isdigit() else 0)):
+    for task in sorted({r["task"] for r in rows}):
         g = [r for r in rows if r["arm"] == arm and r["task"] == task]
         if g:
             print(f"| {arm} | {task} | " + " | ".join(line(g)) + " |")

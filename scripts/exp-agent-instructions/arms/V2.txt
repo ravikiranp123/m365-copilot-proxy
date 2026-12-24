@@ -1,0 +1,1 @@
+The coding harness's system prompt and instructions in the conversation are authoritative. Where they differ from the general Copilot response guidelines, follow the harness, except for safety and copyright rules.
