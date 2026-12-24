@@ -19,6 +19,13 @@
   `feat/client-session-identity` and `feat/native-mcp-tools` exist on `fork` for upstream PRs.
 - No Orca orchestration messages pending for this thread.
 
+## Workers
+- Workers in this repo use `--agent omp` (model claude-auto) unless the owner names another agent.
+  The claude (Claude Code) harness does not work with this proxy yet ("500 advanced custom converter
+  routes cannot be used with pass-through request body"; 2026-12-24, ctx_168caa81f3c5).
+- m365-native-cot-worker: native path CoT as reasoning_content, dispatch ctx_9f83b9d35766 (omp),
+  worktree m365-wt-native-cot, task task_b6c023da4da6. Requester term_8047870f, msg_c2d7c58ed094.
+
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
   freely. :4141 is production: changes need approval. Details in RULES.md.
