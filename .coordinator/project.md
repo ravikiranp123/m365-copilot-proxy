@@ -105,6 +105,11 @@
    harness used the agent: M365 can keep a tool list past the 5-min idle window
    (M365_TOOL_PROFILE_IDLE_MS); the fix doesn't cover that (n=2). Worker cleaned up: worktree,
    tab, /tmp/m365-dev-home-nf and run files removed; branch kept.
+   Follow-up approved 10:44Z: worker m365-idle-window-worker (term_c45dc893…, dispatch
+   ctx_48cef1fefb89), worktree m365-wt-nonefree re-created on fix/tool-profile-none-free: wait mode
+   defaults the idle window to 10 min (explicit M365_TOOL_PROFILE_IDLE_MS wins, share unchanged),
+   unit tests, then A/B rerun in wait mode on :4241 after fix 1 (pass = A 6/6, B 429 both rounds).
+   A miss at 10 min: stop and report timings; no further raise without approval.
    m365-wt-backstop removed by the top coordinator (branch fix/native-tool-backstop kept, c09abee).
    Rule 16: remove m365-wt-nonefree and m365-wt-replay-discovery as soon as each worker's report is
    committed and reported; branches stay.
