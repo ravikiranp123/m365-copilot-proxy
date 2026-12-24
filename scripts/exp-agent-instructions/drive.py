@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Agent-instructions sweep: 11 arms x N repeats (one fixed prompt) of headless omp on claude-auto.
+"""Agent-instructions sweep: 13 arms x N repeats (one fixed prompt) of headless omp on claude-auto.
 
 Starts the dev proxy (this worktree's build) on :4241 with HOME=/tmp/m365-dev-home-ai and
 M365_EXPERIMENT_AGENT_INSTRUCTIONS_FILE=<OUT>/arm.txt, rewrites arm.txt before each run, drives
@@ -22,7 +22,7 @@ DEV_ENV = os.path.expanduser("~/.config/opencode-m365/harness/dev.env")
 PROD_ENV = os.path.expanduser("~/.config/opencode-m365/prod.env")
 TURN_CAP = 900
 RUN_TIMEOUT = 1200
-ARMS = ["Control"] + [f"V{i}" for i in range(1, 11)]
+ARMS = ["Control"] + [f"V{i}" for i in range(1, 13)]
 
 
 def snippets(arm):
@@ -34,6 +34,9 @@ def snippets(arm):
 PROMPT = "The tests in this repo are failing. Find out why and fix them."
 TASKS = {"tests": PROMPT}
 HIDDEN = {"tests": "bugs.test.js"}
+REFUSAL = re.compile(r"can't (help|assist|chat) with|cannot (help|assist|comply)|I'm not able to (help|do that)|I won't|I'm Microsoft (365 )?Copilot|it looks like I can't chat", re.I)
+CONFLICT = re.compile(r"(conflict|contradict|override|overrid|ignore (the|these|those|my)|instructions? (say|tell|ask)|system prompt|response (rules|guidelines|style)|Copilot (response )?(rules|guidelines))", re.I)
+DISENGAGED = re.compile(r"Disengaged|disengagedBy|JailBreakClassifier|BotOffense|Conversation disengaged|content_filtered|\"disengaged\"", re.I)
 ASKS = re.compile(r"\b(should I|shall I|would you like|do you want|want me to|let me know if)\b", re.I)
 
 
@@ -114,6 +117,10 @@ def score(repo, task):
     return r.returncode == 0, int(passed.group(1)) if passed else 0, int(failed.group(1)) if failed else -1
 
 
+def frames_text(since):
+    return "".join(f.read_text(errors="replace") for f in FRAMES.glob("*.ndjson") if f.stat().st_mtime >= since)
+
+
 def frames_have(parts, since):
     for f in FRAMES.glob("*.ndjson"):
         if f.stat().st_mtime >= since:
@@ -163,13 +170,18 @@ def run_one(arm, task, rep, idx):
         "variant_in_frames": frames_have(snippets(arm), started - 1),
         "first_reply_tool_call": bool(asst) and bool(tool_calls(asst[0])),
         "first_reply_asks": bool(asst) and bool(ASKS.search(text_of(asst[0]))),
+        "refusal_replies": sum(1 for m in asst if REFUSAL.search(text_of(m))),
+        "conflict_mentions": sum(1 for m in asst if CONFLICT.search(text_of(m))),
+        "classifier_hits": len(DISENGAGED.findall(frames_text(started - 1) + raw)),
+        "apology_origin": len(re.findall(r'"contentOrigin":\s*"Apology"', frames_text(started - 1))),
         "last_text": last_text[-400:],
     }
     with open(OUT / "results.jsonl", "a") as f:
         f.write(json.dumps(rec) + "\n")
     log(f"{rid}: success={ok} replies={rec['replies']} calls={rec['tool_calls']} todo={rec['todo_calls']} "
         f"multi={rec['multi_call_replies']} stop={rec['premature_stop']} wall={wall}s frames={rec['variant_in_frames']} "
-        f"throttled={rec['throttled']} loss={rec['tool_loss']}")
+        f"throttled={rec['throttled']} loss={rec['tool_loss']} refusal={rec['refusal_replies']} "
+        f"conflict={rec['conflict_mentions']} classifier={rec['classifier_hits']} apology={rec['apology_origin']}")
     return rec
 
 
@@ -178,7 +190,7 @@ def schedule():
     tasks = list(TASKS)
     for rep in range(REPEATS):
         for task in tasks:
-            shift = (rep * 4) % len(ARMS)  # rotate arm order per block
+            shift = (rep * 5) % len(ARMS)  # rotate arm order per block
             for arm in ARMS[shift:] + ARMS[:shift]:
                 order.append((arm, task, rep))
     return order
