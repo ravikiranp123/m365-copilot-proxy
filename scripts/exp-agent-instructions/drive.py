@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Agent-instructions sweep: 13 arms x N repeats (one fixed prompt) of headless omp on claude-auto.
+"""Agent-instructions sweep: 14 arms x N repeats (one fixed prompt) of headless omp on claude-auto.
 
 Starts the dev proxy (this worktree's build) on :4241 with HOME=/tmp/m365-dev-home-ai and
 M365_EXPERIMENT_AGENT_INSTRUCTIONS_FILE=<OUT>/arm.txt, rewrites arm.txt before each run, drives
@@ -22,7 +22,9 @@ DEV_ENV = os.path.expanduser("~/.config/opencode-m365/harness/dev.env")
 PROD_ENV = os.path.expanduser("~/.config/opencode-m365/prod.env")
 TURN_CAP = 900
 RUN_TIMEOUT = 1200
-ARMS = ["Control"] + [f"V{i}" for i in range(1, 13)]
+ARMS = ["Control"] + [f"V{i}" for i in range(1, 14)]
+if "--arms" in sys.argv:
+    ARMS = sys.argv[sys.argv.index("--arms") + 1].split(",")
 
 
 def snippets(arm):
