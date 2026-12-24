@@ -97,6 +97,12 @@
   minted 4 profiles in 20 min on one version -> accounts exhausted in ~1 day; prod tool-bindings.json
   (6 entries) would become permanent. Option 2 (agent per tool profile) unproven. Asked top coordinator.
   Worker cleaned up (worktree, tab, registry; branch kept).
+  DECISION (msg_8d047300e25e): (c) do not merge permanent binding; branch frozen. Instead wait-mode idle
+  window 60 min: aedb380 on staging (code default, comment, docs, README, AGENTS.md; touched tests
+  51/51); M365_TOOL_PROFILE_IDLE_MS=3600000 added to prod.env and harness/dev.env. :4141 restart pending
+  separate approval.
+  OPEN (not now): tool-profile hash stability across Claude Code tool-list variants; option 2 (agent per
+  tool profile); second dev account with the dev agent for binding repros.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
