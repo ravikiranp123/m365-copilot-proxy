@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   NATIVE_MCP_CONTINUATION_SENTENCE,
   NATIVE_MCP_PROMPT_STRINGS,
+  NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE,
   formatNativeMcpPrompt,
   nativeMcpToolNames,
+  replayDiscoveryApplies,
 } from "./mcp-prompt.js";
 import type { NativeTool } from "./mcp-bridge.js";
 import type { Message } from "@m365-copilot/core";
@@ -65,6 +67,48 @@ describe("formatNativeMcpPrompt turn 0", () => {
     const history: Message[] = [sys("s"), user("a"), { role: "assistant", content: "b" }, user("c")];
     const out = formatNativeMcpPrompt(history, tools, false, "claude-auto", "streamhub");
     expect(out).not.toContain("workspace_read");
+  });
+});
+
+describe("replay discovery sentence (M365_NATIVE_REPLAY_DISCOVERY)", () => {
+  const on = { M365_NATIVE_REPLAY_DISCOVERY: "1" };
+  const replayed: Message[] = [
+    sys("s"),
+    user("first task"),
+    { role: "assistant", content: "done" },
+    user("latest task"),
+  ];
+  const render = (isFirst: boolean, reason: string | undefined, env: Record<string, string | undefined>) =>
+    formatNativeMcpPrompt(replayed, tools, isFirst, "claude-auto", "streamhub", false, replayDiscoveryApplies(isFirst, reason, env));
+  const count = (s: string) => s.split(NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE).length - 1;
+
+  it("changes nothing with the flag off", () => {
+    for (const env of [{}, { M365_NATIVE_REPLAY_DISCOVERY: "0" }]) {
+      expect(replayDiscoveryApplies(true, "history-without-pool", env)).toBe(false);
+      expect(render(true, "history-without-pool", env)).toBe(formatNativeMcpPrompt(replayed, tools, true, "claude-auto", "streamhub"));
+    }
+  });
+
+  it.each(["history-without-pool", "resolve-miss"])("appends it after the first-turn sentence in both places on a %s replay", (reason) => {
+    const out = render(true, reason, on);
+    expect(count(out)).toBe(2);
+    const first = out.indexOf(NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE);
+    const second = out.indexOf(NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE, first + 1);
+    // Directly after the first-turn sentence, which ends with "real result.".
+    expect(out.slice(0, first).endsWith("real result. ")).toBe(true);
+    expect(first).toBeLessThan(out.indexOf("first task"));
+    expect(second).toBeGreaterThan(out.indexOf("done"));
+    expect(second).toBeLessThan(out.indexOf("latest task"));
+  });
+
+  it("leaves a brand-new conversation (first-message) unchanged", () => {
+    expect(replayDiscoveryApplies(true, "first-message", on)).toBe(false);
+    expect(count(render(true, "first-message", on))).toBe(0);
+  });
+
+  it("leaves a later turn unchanged", () => {
+    expect(replayDiscoveryApplies(false, "history-without-pool", on)).toBe(false);
+    expect(count(render(false, "history-without-pool", on))).toBe(0);
   });
 });
 
