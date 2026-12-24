@@ -5283,4 +5283,43 @@ describe("aux requests routed to the shared aux pool", () => {
     expect(auxPool.size).toBe(0); // the shared pool was never touched
     delete process.env.M365_AUX_POOL;
   });
+
+  /** Every SSE chunk's delta, in order. */
+  async function auxDeltas(res: Response): Promise<Array<{ reasoning_content?: string; content?: string }>> {
+    const out = [];
+    for (const line of (await res.text()).split("\n")) {
+      if (!line.startsWith("data: ") || line === "data: [DONE]") continue;
+      const delta = JSON.parse(line.slice(6)).choices?.[0]?.delta;
+      if (delta) out.push(delta);
+    }
+    return out;
+  }
+  const auxStreamed = (content: string) => ChatCompletionRequest.parse({ ...auxBody(content), stream: true });
+
+  it("an aux reply carries no chain of thought, streamed or not; its answer is unchanged", async () => {
+    const pool = new SessionPool();
+    scripted.queue = [{ fullText: "predicted", reasoning: ["Thinking about", " the prediction."] }];
+    const message = (await (await handleChatCompletion(auxBody("<composer-prediction>a</composer-prediction>"), pool)).json()).choices[0].message;
+    expect(message.content).toBe("predicted");
+    expect(message).not.toHaveProperty("reasoning_content");
+    scripted.queue = [{ fullText: "predicted", reasoning: ["Thinking about", " the prediction."] }];
+    const deltas = await auxDeltas(await handleChatCompletion(auxStreamed("<composer-prediction>b</composer-prediction>"), pool));
+    expect(deltas.some((d) => "reasoning_content" in d)).toBe(false);
+    expect(deltas.filter((d) => d.content).map((d) => d.content).join("")).toBe("predicted");
+  });
+
+  it("an aux reply carries no [m365-proxy] status line", async () => {
+    const pool = new SessionPool();
+    scripted.queue = [{ fullText: "Sorry, it looks like I can't respond to this. Let's try a different topic.", contentOrigin: "Apology", apology: true, scores: { content_filter: 1 }, reasoning: ["Refusing."] }];
+    const body = await (await handleChatCompletion(auxStreamed("<composer-prediction>c</composer-prediction>"), pool)).text();
+    expect(body).not.toContain("reasoning_content");
+    expect(body).not.toContain("[m365-proxy]");
+  });
+
+  it("a non-aux request on the same path still streams its chain of thought", async () => {
+    const pool = new SessionPool();
+    scripted.queue = [{ fullText: "I'll list the files.\n\n```bash\nls\n```", reasoning: ["Listing the files first."] }];
+    const deltas = await auxDeltas(await handleChatCompletion(auxStreamed("please run the task"), pool));
+    expect(deltas.filter((d) => d.reasoning_content).map((d) => d.reasoning_content)).toEqual(["Listing the files first."]);
+  });
 });
