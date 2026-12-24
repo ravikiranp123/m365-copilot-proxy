@@ -9,8 +9,9 @@
  * is deep-merged per transport/model over them.
  *
  * Only `streamHubVariants` and `continuationHint` live here. A native turn's
- * **transport** comes from `M365_TRANSPORT`, and its **scenario/licenseType**
- * from the upstream per-model routing (`getScenarioForModel`, which honours
+ * **transport** comes from `getTransportForModel(model)` (`STREAMHUB_MODELS`
+ * on StreamHub, else `M365_TRANSPORT`), and its **scenario/licenseType** from
+ * the upstream per-model routing (`getScenarioForModel`, which honours
  * `M365_SCENARIO` / `M365_LICENSE_TYPE`) — the config never carries routing.
  *
  * Precedence per field: code default < shipped overlay[transport] < user overlay

@@ -61,14 +61,14 @@ A header key never opens `/mcp`.
 | `M365_NATIVE_STEER_RESEND_GRACE_MS` | `10000` | Grace window after a client abort of a held turn before cancelling it, so an abort+resend (omp) keeps the parked call alive. `0` cancels immediately. |
 | `M365_PAID_TURN_PROMPT` | off | Set to `1` to append a turn-budget directive to a paid/metered model's native prompt (each metered turn spends priority-access budget, so the reply does as much as it can and batches tool calls). Off by default; only applies when `meteredBudgetOf(model)` is non-null. |
 | `M365_PAID_ASK_DIRECTIVE` | on | With the paid directive on, each reply is asked to end with an `ask` tool call (or a short open question when there is no `ask` tool). Set to `0` to keep only the turn-budget sentence and drop the closing-question part (headless runs). |
-| `M365_TRANSPORT` | unset (upstream default) | The native turn's transport is this, globally (`chathub`/`streamhub`), the same as every other turn. |
+| `M365_TRANSPORT` | unset (upstream default) | Default native turn transport (`chathub`/`streamhub`); models in `STREAMHUB_MODELS` (e.g. `claude-auto`) always use `streamhub`. |
 | `M365_NATIVE_MODELS_FILE` | `~/.config/opencode-m365/native-models.json` | Path to the per-transport native settings overlay file (see below). |
 
 ## Per-model settings (`config/native-models.json`)
 
 Native MCP's **routing** does not live in this file:
 
-- **transport** comes from `M365_TRANSPORT` (globally, like every turn);
+- **transport** comes from `getTransportForModel(model)` (`STREAMHUB_MODELS` on `streamhub`, else `M365_TRANSPORT`);
 - **scenario / licenseType** come from the upstream per-model routing
   (`getScenarioForModel`, which honours `M365_SCENARIO` / `M365_LICENSE_TYPE`),
   the same pair an agent-less turn of that model uses.
@@ -97,7 +97,7 @@ default < shipped overlay[transport] < user overlay[transport]. Only the native
 MCP path reads this; agent-less routing is unchanged.
 
 Shipped overlays: `streamhub` gives the GPT models (6 Sol, 6.1 Sol, 6.2 Sol)
-`feature.enableFluxV4` and the Opus models (4.8, 5.5)
+`feature.enableFluxV4` and the Opus models (4.8, 5.5) plus `claude-auto`
 `continuationHint: true`; the Sonnets get neither, and `chathub` is empty (every
 model gets the code default). A model with no overlay row gets the code default.
 Why, per model: docs/hypotheses-native.md §79.
