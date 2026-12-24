@@ -41,7 +41,7 @@ LONG_PROMPT = (
     "2) orderTotal(items, percent = 0, region) applies the discount first (applyDiscount), then adds taxFor(region, discounted); "
     "without a region it behaves as today. "
     "3) formatReceipt(items, { percent = 0, region } = {}) in src/format.js returns four lines joined by newlines: "
-    "\"Subtotal: $X\", \"Discount: -$Y\", \"Tax: $Z\", \"Total: $T\" (amounts via formatCents; Y = subtotal minus discounted total; "
+    'Subtotal: $X, Discount: -$Y, Tax: $Z, Total: $T, each as label, colon, space, amount (amounts via formatCents; Y = subtotal minus discounted total; '
     "Z is 0 without a region). "
     "4) Export taxFor, formatReceipt and the helper below from src/index.js. "
     "5) Add tests for the new behaviour under test/. "
