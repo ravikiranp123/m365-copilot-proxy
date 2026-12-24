@@ -1,7 +1,7 @@
 {
   "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.19/MicrosoftTeams.schema.json",
   "manifestVersion": "1.19",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "id": "d3f3f9b5-52f2-45d6-85c0-113399c5e209",
   "developer": {
     "name": "Copilot Harness",
