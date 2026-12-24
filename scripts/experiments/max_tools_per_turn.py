@@ -19,10 +19,13 @@ Sequential, GAP between sessions, stop at first throttle/refusal, resumable
 (skips (model,variant,turn,repeat) cells already in results.json). Metering read
 before the run and after each model; stop if any allowance drops.
 
+After the coordinator's cut (msg_34cc259acbc4) the plan is per-model (PLAN):
+full coverage (2 repeats, variants a/b/c) for claude-auto and claude-opus-4.8,
+a reduced pass (1 repeat, variants a/b) for claude-sonnet, gpt-5.5, gpt-6.1-sol
+— 36 sessions (= fresh threads) at turn 0 and turn 1.
+
 Usage (inside nix develop, from the worktree root):
-  node -v >/dev/null  # sanity
-  python3 scripts/experiments/max_tools_per_turn.py <OUT_DIR> <WORKTREE> \
-      [repeats=2] [models=claude-auto,claude-opus-4.8,claude-sonnet,gpt-5.5,gpt-6.1-sol]
+  python3 scripts/experiments/max_tools_per_turn.py <OUT_DIR> <WORKTREE>
 """
 import glob as _glob
 import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
@@ -33,11 +36,18 @@ import max_tools_fixture as F
 
 OUT = sys.argv[1]
 WT = sys.argv[2]
-REPEATS = int(sys.argv[3]) if len(sys.argv) > 3 else 2
-MODELS = (sys.argv[4].split(",") if len(sys.argv) > 4
-          else ["claude-auto", "claude-opus-4.8", "claude-sonnet", "gpt-5.5", "gpt-6.1-sol"])
-VARIANTS = ["a", "b", "c"]
 TURNS = [0, 1]
+# Per-model plan after the coordinator's cut (msg_34cc259acbc4): to keep the
+# thread budget on one account in check, run full coverage (2 repeats, all three
+# variants) only for the two headline models, and a reduced pass (1 repeat,
+# variants a & b only) for the other three. (model, variants, repeats).
+PLAN = [
+    ("claude-auto", ["a", "b", "c"], 2),
+    ("claude-opus-4.8", ["a", "b", "c"], 2),
+    ("claude-sonnet", ["a", "b"], 1),
+    ("gpt-5.5", ["a", "b"], 1),
+    ("gpt-6.1-sol", ["a", "b"], 1),
+]
 os.makedirs(OUT, exist_ok=True)
 
 HOME = "/tmp/m365-maxtools-home"
@@ -283,11 +293,11 @@ def main():
     try:
         base = metering("before-run")
         log(f"metering before run: {base}")
-        for model in MODELS:
+        for model, variants, repeats in PLAN:
             before = metering(f"before-{model}")
-            for variant in VARIANTS:
+            for variant in variants:
                 for turn in TURNS:
-                    for rep in range(REPEATS):
+                    for rep in range(repeats):
                         key = (model, variant, turn, rep)
                         if key in done:
                             continue
