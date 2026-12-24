@@ -129,6 +129,12 @@
   33 runs. Question: does any arm differ from control beyond noise.
   V11-V12 added (owner msg_acd7af365388): 39 runs; worker a04457f. 'go :4241' sent 20:29 local with a
   native smoke check first.
+- New agentic declarative agent package (owner go-ahead msg_ce28cd40341c): worker
+  m365-agentic-pkg-worker, dispatch ctx_0942f471a3c1, task task_0de68f62e1be, worktree
+  m365-wt-agentic-pkg, branch build/harness-agentic-pkg. New app/agent ids, "Copilot Harness Agentic"
+  1.0.0, owner's 4.2 KB instructions (/tmp/m365-dev-live/agentic-instructions.txt), dev tunnel endpoint,
+  prod 1.1.3 output must stay identical; config for a :4241 profile prepared, not applied. I merge when
+  green; owner uploads.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
