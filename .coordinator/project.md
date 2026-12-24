@@ -91,6 +91,12 @@
   m365-pinning-worker, dispatch ctx_d532c610b5b4, task task_d533d9282574, worktree
   m365-wt-profile-pinning, branch fix/tool-profile-permanent-binding, :4241 only. Option 2 (agent ID
   per tool profile) report-only. Coordinator merges when green; :4141 restart needs separate approval.
+  Worker done: 8d7c3b9, 2fae7d7, 0854886 (F244); build ok, touched 47/47, test:unit 2030 pass. NOT
+  MERGED: live repro not run (dev has 1 account; all 14 prod accounts carry prod agent T_eaf7f8e8, so a
+  :4241 binding would affect :4141). Risk: 10 tool profiles live today vs 14 accounts; Claude Code
+  minted 4 profiles in 20 min on one version -> accounts exhausted in ~1 day; prod tool-bindings.json
+  (6 entries) would become permanent. Option 2 (agent per tool profile) unproven. Asked top coordinator.
+  Worker cleaned up (worktree, tab, registry; branch kept).
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
