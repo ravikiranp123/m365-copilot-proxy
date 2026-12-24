@@ -32,7 +32,7 @@ const environments = {
     appId: 'd3f3f9b5-52f2-45d6-85c0-113399c5e209',
     name: 'Copilot Harness Agentic', agentId: 'copilotHarnessAgenticAgent', actionId: 'workspaceToolsAgentic', namespace: 'workspace',
     directory: 'pkg-remote-mcp-agentic', zipName: 'copilot-harness-agentic.zip',
-    reference: join(here, 'harness-agentic'), version: '1.0.0', byNameOnly: true,
+    reference: join(here, 'harness-agentic'), version: '1.0.1', byNameOnly: true,
   },
 };
 
