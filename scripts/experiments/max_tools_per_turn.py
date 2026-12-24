@@ -129,9 +129,11 @@ def start_proxy():
     os.makedirs(FRAME_DIR, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("M365_")}
     env.update(envfile(DEV_ENV))
+    # PORT is hardcoded 4241; this instance NEVER binds :4141. The M365_INSTANCE
+    # marker identifies our own test proxy (RULE 17, coordinator msg_32a1fb7c14e2).
     env.update({"HOME": HOME, "M365_PROXY_KEY_FILE": KEYFILE, "M365_TRACE": "1",
                 "M365_LOG_STDOUT": "1", "M365_DEBUG": "1", "M365_DUMP_FRAMES": "1",
-                "M365_BACKENDS": "chat", "PORT": "4241",
+                "M365_BACKENDS": "chat", "PORT": "4241", "M365_INSTANCE": "maxtools-4241",
                 "M365_NATIVE_TURN_CALL_LIMIT": "0"})  # rollover OFF: see M365's own cap
     proxy_out = f"{OUT}/proxy.out"
     proxy = subprocess.Popen(["node", "packages/proxy/bin/m365-proxy.mjs"], cwd=WT, env=env,
@@ -147,6 +149,11 @@ def start_proxy():
 
 
 def stop_proxy():
+    # RULE 17 (coordinator msg_32a1fb7c14e2): stop ONLY the instance we own, by its
+    # own PID. Signal the Popen child directly -- never pkill/killall, never by port
+    # or process name, never `proxyctl stop`. poll() guarantees we never signal a
+    # recycled PID after our child has already exited (which is how prod :4141 was
+    # hit). PORT is 4241, so this child never bound :4141.
     if proxy and proxy.poll() is None:
         proxy.terminate()
         try:
