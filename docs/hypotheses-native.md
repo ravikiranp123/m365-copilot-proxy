@@ -240,3 +240,39 @@ and frame dumps (`50655492`, `cb47a91f`, `8c93ccf0`) showed:
      debugging tool loss (`c3260033`, `f628570f`, `1629d6df`).
   3. Unowned `/mcp` callbacks (`5ac1dcb1`, `1554444b` at 13:14Z; stale `get_weather`/`submit_and_exit` at 11:44Z)
      hit the bridge with no matching `New session` in this process, returning `tools=0` / `unknown conversation`.
+
+## 83. Dec 24 2026 — does `ConciseWithPadding` or the continuation hint make `claude-auto` more thorough? (native MCP, dev :4241)
+
+**Question.** F241 found `ConciseWithPadding` raises `Claude_Auto`'s thinking on a puzzle. Do it and the
+later-turn continuation hint (aa83c07) make it more thorough on multi-turn tool work?
+
+**Design.** 2×2: `continuationHint` on/off (`M365_NATIVE_MODELS_FILE` overlay for `claude-auto`) ×
+`M365_STREAMHUB_STREAMING_MODE` `ConciseV2` / `ConciseWithPadding`. 5 rounds, arm order rotated (reversed on odd
+rounds), 20 OMP RPC sessions (`m365-dev4241`, `testuser10005`), each a fresh :4241, a fresh fixture repo and three
+prompts in one thread: fix a failing test (hidden check on more prices), add `--min-qty N`, rename `total_value`
+everywhere. No prompt asks for tests to be run. 60 native turns, 150 s between sessions. The proxy logs confirm
+`streamingMode` per arm on every `chat_request` and `continuationHint=on|off` on every later turn.
+Driver `scripts/experiments/thoroughness_study.py`, fixture `thoroughness_fixture.py`, table
+`thoroughness_analyze.py`, data `scripts/experiments/out/thoroughness/`.
+
+### F243 — Neither lever moves `claude-auto`'s thoroughness on this task 🟡 (n=15 turns per arm)
+
+| Hint | streamingMode | Turns | Calls/turn (all / T1 / later) | Reads before 1st edit | Checked after last edit | Correct | Give-ups | Cap-20 turns |
+|---|---|---:|---|---:|---:|---:|---:|---:|
+| off | ConciseV2 | 15 | 4.00 / 5.80 / 3.10 | 1.13 | 9/15 | 15/15 | 0 | 0 |
+| off | ConciseWithPadding | 15 | 3.80 / 5.80 / 2.80 | 0.93 | 8/15 | 15/15 | 0 | 0 |
+| on | ConciseV2 | 15 | 4.20 / 6.20 / 3.20 | 1.27 | 10/15 | 15/15 | 0 | 0 |
+| on | ConciseWithPadding | 15 | 3.93 / 5.80 / 3.00 | 0.93 | 10/15 | 15/15 | 0 | 0 |
+
+- **Correctness is at the ceiling:** 60/60 turns pass every check, including the hidden prices, so this task can't
+  separate the arms on correctness. No give-ups, no lost tools, no 20-call cap (the most calls in a turn was 7).
+- **Continuation hint:** checks after the last edit 20/30 on vs 17/30 off; later-turn calls 3.10 vs 2.95. Small,
+  same direction in both modes, within noise (Fisher p ≈ 0.6).
+- **`ConciseWithPadding`:** no gain, if anything slightly fewer calls (3.87 vs 4.10 per turn) and reads before the
+  first edit (0.93 vs 1.20); checks 18/30 vs 19/30. F241's extra thinking doesn't turn into more tool work here.
+- **What drives checking is the prompt, not the lever:** a test run after the edit on 20/20 failing-test turns, 13/20
+  CLI turns, 4/20 rename turns, in every arm alike.
+- Opus allowance 40/61 before, after round 3 and after: `claude-auto` StreamHub turns again lowered nothing (F232).
+
+**Verdict.** Keep both as they are (they don't hurt), but don't expect thoroughness from them. A harder task with
+room to fail (or one that leaves verification optional on every turn) is needed to show an effect, if there is one.
