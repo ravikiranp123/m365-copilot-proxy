@@ -26,6 +26,8 @@
 - Native CoT as reasoning_content: DONE, branch feat/native-cot-reasoning 34c4739 (renamed from
   ravikiranp123/m365-wt-native-cot), not merged/pushed. native-mcp.ts +81/-32, tests +98; reuses
   ChainOfThoughtComposer; M365_NO_REASONING honoured. 2027 pass. Live :4241 OK (CoT matched frames).
+  MERGED into staging 57435cf (owner go-ahead msg_5825a11d5112); built; 584/584 targeted, 2027 pass.
+  Not pushed. Owner restarts :4141. Thinking experiment redesigned; waits for restart + new brief.
   New API passthrough NOT proven live: temp channel 22 turns carried no CoT; source read says it
   passes when force_format/thinking_to_content are off (as channel 8). Channel 22 deleted. Worker
   cleaned up (worktree, tab, registry). Requester term_8047870f, msg_c2d7c58ed094.
