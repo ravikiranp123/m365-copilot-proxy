@@ -106,9 +106,21 @@ for (const r of rows) {
 lines.push('');
 lines.push(mismatches.length ? `**Char-count mismatches:** ${mismatches.join('; ')}` : '**Char counts:** all match the recipe.');
 lines.push('');
+lines.push('## Required after upload: grant tool permissions (step 7b)');
+lines.push('');
+lines.push('These packages skip `harness:install` (its agent-id check only accepts `*.copilotHarnessAgent`),');
+lines.push('so nothing grants their tools automatically. After deploying a variant, run the grant with the');
+lines.push('SAME HOME as the proxy that will serve it, and require `scope` != none before any test run:');
+lines.push('');
+lines.push('```sh');
+for (const r of rows) lines.push(`HOME=<proxy home> pnpm harness:grant dev --name ${JSON.stringify(r.name)}`);
+lines.push('```');
+lines.push('');
 writeFileSync(join(raiDir, 'MANIFEST.md'), lines.join('\n') + '\n');
 
 console.log('\nMANIFEST.md written.');
+console.log('\nNEXT (required before testing a deployed variant): grant its tools "Always allow", using the proxy\'s HOME:');
+for (const r of rows) console.log(`  HOME=<proxy home> pnpm harness:grant dev --name ${JSON.stringify(r.name)}`);
 if (mismatches.length) {
   console.error('CHAR MISMATCHES:\n' + mismatches.join('\n'));
   process.exitCode = 1;
