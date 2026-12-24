@@ -36,6 +36,13 @@
   exp/thinking-depth, :4241 only, <=60 live turns. Requester term_8047870f, msg_019cd2ed68ab.
   BLOCKED: both dispatches (ctx_175830f9d836, ctx_3199e14cafac) lost their tools mid-setup; no turns,
   no commits; workers stopped. Options sent to requester (rec.: worker model not served by this proxy).
+  SUPERSEDED by v2 (owner go-ahead msg_67048045dc91, :4141 restarted on 6833744 by owner): old
+  worktree m365-wt-thinking-depth removed (clean; branch exp/thinking-depth kept). v2 worker
+  m365-thinking-v2-worker, dispatch ctx_04149156508d, task task_17f2b57b2df9, worktree
+  m365-wt-thinking-v2 off staging 6833744, branch exp/thinking-depth-v2. Script-driven (worker
+  session sends no test turns), :4241 only, <=144 turns, Q1 thinkingLevel for Claude_Auto first.
+  If tools die: stop, no retry, collect debug.log tool-profile lines for its cid.
+  Also owed (read-only): did reasoning_content reach omp via new-api :8321 on post-restart :4141 turns.
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
