@@ -141,6 +141,12 @@
   prod 1.1.3 + dev builds hash-identical. Zip ~/.config/opencode-m365/harness/pkg-agentic-1.0.0/
   copilot-harness-agentic.zip sha256 472492e2…. Config after upload:
   M365_NATIVE_MCP_AGENT_ID=T_<catalog id>.copilotHarnessAgenticAgent. Worker cleaned up.
+  1.0.0 upload REJECTED: RAIViolation (correlation f8158584c0d1f077074958bd09b6bc03); RAI validation
+  rejects instructions that ignore/supersede guidelines. Rebuild 1.0.1 (go-ahead msg_26344f5ce1b7): same
+  ids, owner's positive-only text (/tmp/m365-dev-live/agentic-instructions-1.0.1.txt); worker
+  m365-agentic-101-worker (Opus 4.8), dispatch ctx_428b390631dc, branch build/harness-agentic-pkg-1.0.1.
+  Instructions experiment: V13 = 1.0.1 text (42 runs); V2, V6, V8, V11, V12, B marked not publishable;
+  winner must be publishable.
 - Max tool calls per turn experiment (owner 20:35 local): worker m365-max-tools-worker (Opus 4.8), dispatch
   ctx_c47af0e57e79, branch exp/max-tools-per-turn. Part 1 offline: prove no 20-limit text of ours (my
   grep: none; only M365_NATIVE_TURN_CALL_LIMIT=99). Part 2 on :4241 after the instructions experiment:
