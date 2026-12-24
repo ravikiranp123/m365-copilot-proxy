@@ -331,6 +331,33 @@ the "tools stay available" sentence, whatever the model's continuation-hint
 setting. A placeholder rather than an error, so the model doesn't run the call
 again. The harness sees one continuous reply, plus a `[m365-proxy]` reasoning line.
 
+### Per model and transport
+
+Some models are cut off at 20 calls instead (Dec 24, 250-file read runs):
+
+| Transport | Model | Cut-off | Shipped setting |
+|---|---|---|---|
+| Chathub | Opus 5.5, Sonnet 5.5, GPT-6.1 Sol, GPT-6 Think Deeper | 20, every turn | `turnCallLimit: 19` |
+| StreamHub | claude-auto, Sonnet 5.5 | 20, first turn of a conversation | `firstTurnCallLimit: 19` |
+| either | everything else (GPT-6.2 Sol, StreamHub Opus 5.5 / GPT-6.1 Sol) | 100 | default 99 |
+
+The limits live in `config/native-models.json` next to `continuationHint`, per
+transport and model; a user file can override them. `firstTurnCallLimit` defaults
+to the row's `turnCallLimit`, and a rolled-over turn is not a first turn.
+`M365_NATIVE_TURN_CALL_LIMIT` / `M365_NATIVE_FIRST_TURN_CALL_LIMIT` override every
+model (an env turn limit also caps the first turn; both `0` turns rollover off).
+Each `native turn start` log line shows the `callLimit` in force.
+
+### Backstop
+
+A model with no or a wrong limit still gets cut off. When a turn ends on its own
+after exactly 20 or 100 completed calls, the proxy opens one continuation turn on
+the same response: the previous answer, a sentence saying the calls after the
+limit returned nothing and the tools work again, and the "tools stay available"
+sentence. This runs before the empty-reply check, since a cut-off turn often ends
+with no text. A turn that legitimately ends at exactly 20 or 100 calls costs one
+extra turn. `M365_NATIVE_CAP_BACKSTOP=0` turns it off.
+
 ## Queued-message steering
 
 While a `tools/call` is parked (the client is running the tool), a harness like

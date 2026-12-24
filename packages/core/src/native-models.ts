@@ -3,12 +3,13 @@
  *
  * The file is a pair of **per-transport overlays** — `streamhub` and `chathub` —
  * each a map of base model id → the fields that differ from the code default:
- * `streamHubVariants` and `continuationHint`. The shipped defaults live in the
+ * `streamHubVariants`, `continuationHint`, `turnCallLimit` and
+ * `firstTurnCallLimit`. The shipped defaults live in the
  * tracked `config/native-models.json`; an optional user file
  * (`M365_NATIVE_MODELS_FILE`, else `~/.config/opencode-m365/native-models.json`)
  * is deep-merged per transport/model over them.
  *
- * Only `streamHubVariants` and `continuationHint` live here. A native turn's
+ * Only these four fields live here. A native turn's
  * **transport** comes from `getTransportForModel(model)` (`STREAMHUB_MODELS`
  * on StreamHub, else `M365_TRANSPORT`), and its **scenario/licenseType** from
  * the upstream per-model routing (`getScenarioForModel`, which honours
@@ -33,16 +34,35 @@ export type NativeTransport = "chathub" | "streamhub";
 export interface NativeSettings {
   streamHubVariants: string[];
   continuationHint: boolean;
+  /** Tool calls a native turn runs before the proxy rolls it over to a fresh
+   *  turn on the same thread, one under M365's cut-off for this model and
+   *  transport (0 = never roll over). */
+  turnCallLimit: number;
+  /** The same for a conversation's first native turn; defaults to the row's
+   *  `turnCallLimit` when unset. */
+  firstTurnCallLimit: number;
 }
 
-/** The code default for a model with no overlay row. */
-const CODE_DEFAULT: NativeSettings = { streamHubVariants: [], continuationHint: false };
+/** M365 serves 100 tool calls in one turn by default; roll over at the 99th. */
+export const DEFAULT_TURN_CALL_LIMIT = 99;
 
-// A per-model overlay row: only the two fields, both optional. `strict` so a
-// typo'd field name is a clear error rather than a silent no-op.
+/** The code default for a model with no overlay row. */
+const CODE_DEFAULT: NativeSettings = {
+  streamHubVariants: [],
+  continuationHint: false,
+  turnCallLimit: DEFAULT_TURN_CALL_LIMIT,
+  firstTurnCallLimit: DEFAULT_TURN_CALL_LIMIT,
+};
+
+const CallLimitSchema = z.number().int().min(0);
+
+// A per-model overlay row: every field optional. `strict` so a typo'd field
+// name is a clear error rather than a silent no-op.
 const OverlayRowSchema = z.strictObject({
   streamHubVariants: z.array(z.string()).optional(),
   continuationHint: z.boolean().optional(),
+  turnCallLimit: CallLimitSchema.optional(),
+  firstTurnCallLimit: CallLimitSchema.optional(),
 });
 
 const OverlaySchema = z.record(z.string(), OverlayRowSchema);
@@ -69,9 +89,20 @@ export const SHIPPED_NATIVE_MODELS: ConfigFile = {
     "gpt-6.2-sol": { streamHubVariants: ["feature.enableFluxV4"] },
     "claude-opus-4.8": { continuationHint: true },
     "claude-opus-5.5": { continuationHint: true },
-    "claude-auto": { continuationHint: true },
+    // claude-auto and Sonnet 5.5 stopped at 20 calls on a conversation's first
+    // StreamHub turn and ran 80–230 on the next (Dec 24). Opus 5.5's 20 there was
+    // the model pausing, and GPT-6.1 Sol hit the usual 100.
+    "claude-auto": { continuationHint: true, firstTurnCallLimit: 19 },
+    "claude-sonnet-5.5": { firstTurnCallLimit: 19 },
   },
-  chathub: {},
+  // Chathub cut these models off at 20 tool calls on every turn (Dec 24, 4 of 4
+  // runs each; later calls came back empty). GPT-6.2 Sol reached 99–100.
+  chathub: {
+    "claude-opus-5.5": { turnCallLimit: 19 },
+    "claude-sonnet-5.5": { turnCallLimit: 19 },
+    "gpt-6.1-sol": { turnCallLimit: 19 },
+    "gpt-6-think-deeper": { turnCallLimit: 19 },
+  },
 };
 
 /** The two transports, loaded: for each, model base id → resolved settings. */
@@ -168,9 +199,12 @@ function mergeOverlay(shipped: z.infer<typeof OverlaySchema> = {}, user: z.infer
   }
   const out = new Map<string, NativeSettings>();
   for (const [key, row] of rows) {
+    const turnCallLimit = row.turnCallLimit ?? CODE_DEFAULT.turnCallLimit;
     out.set(key, {
       streamHubVariants: row.streamHubVariants ?? CODE_DEFAULT.streamHubVariants,
       continuationHint: row.continuationHint ?? CODE_DEFAULT.continuationHint,
+      turnCallLimit,
+      firstTurnCallLimit: row.firstTurnCallLimit ?? turnCallLimit,
     });
   }
   return out;

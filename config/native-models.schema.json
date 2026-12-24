@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/m365-copilot-proxy/config/native-models.schema.json",
   "title": "Native MCP per-model settings",
-  "description": "Per-transport overlays for the native MCP tool-calling path (M365_NATIVE_MCP_AGENT_ID). The shipped config/native-models.json holds the defaults; an optional user file (M365_NATIVE_MODELS_FILE, else ~/.config/opencode-m365/native-models.json) is deep-merged per transport/model over them. These overlays set only streamHubVariants and continuationHint — transport comes from M365_TRANSPORT and scenario/licenseType from the upstream per-model routing (M365_SCENARIO / M365_LICENSE_TYPE still override). Only the native path reads this; agent-less routing is unchanged.",
+  "description": "Per-transport overlays for the native MCP tool-calling path (M365_NATIVE_MCP_AGENT_ID). The shipped config/native-models.json holds the defaults; an optional user file (M365_NATIVE_MODELS_FILE, else ~/.config/opencode-m365/native-models.json) is deep-merged per transport/model over them. These overlays set only streamHubVariants, continuationHint, turnCallLimit and firstTurnCallLimit — transport comes from M365_TRANSPORT and scenario/licenseType from the upstream per-model routing (M365_SCENARIO / M365_LICENSE_TYPE still override). Only the native path reads this; agent-less routing is unchanged.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -26,6 +26,16 @@
           "continuationHint": {
             "type": "boolean",
             "description": "Whether a turn >= 1 gets a one-sentence hint that the conversation's tools can be called again directly."
+          },
+          "turnCallLimit": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tool calls a native turn runs before the proxy rolls it over to a fresh turn on the same M365 thread: one under M365's per-turn cut-off for this model and transport. 0 never rolls over. Default 99. M365_NATIVE_TURN_CALL_LIMIT overrides it for every model."
+          },
+          "firstTurnCallLimit": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The same limit for a conversation's first native turn. Defaults to this row's turnCallLimit. M365_NATIVE_FIRST_TURN_CALL_LIMIT overrides it for every model."
           }
         }
       }

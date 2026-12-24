@@ -6,7 +6,13 @@
     "gpt-6.2-sol": { "streamHubVariants": ["feature.enableFluxV4"] },
     "claude-opus-4.8": { "continuationHint": true },
     "claude-opus-5.5": { "continuationHint": true },
-    "claude-auto": { "continuationHint": true }
+    "claude-auto": { "continuationHint": true, "firstTurnCallLimit": 19 },
+    "claude-sonnet-5.5": { "firstTurnCallLimit": 19 }
   },
-  "chathub": {}
+  "chathub": {
+    "claude-opus-5.5": { "turnCallLimit": 19 },
+    "claude-sonnet-5.5": { "turnCallLimit": 19 },
+    "gpt-6.1-sol": { "turnCallLimit": 19 },
+    "gpt-6-think-deeper": { "turnCallLimit": 19 }
+  }
 }

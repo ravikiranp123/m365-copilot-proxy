@@ -44,6 +44,12 @@ export const NATIVE_MCP_FIRST_TURN_TEMPLATE =
 export const NATIVE_MCP_CONTINUATION_SENTENCE =
   "The tools from earlier in this conversation stay available directly as workspace tools, with no need to list them again.";
 
+/** Appended to the continuation sentence on a turn the proxy opened itself
+ *  (rollover / cap backstop) when M365_NATIVE_ROLLOVER_RECAP=1: models re-read
+ *  4–7 files after each rollover (Dec 24, 250-file runs). Under test. */
+export const NATIVE_MCP_ROLLOVER_SENTENCE =
+  "This turn carries on the same task from the previous turn, and the results of the tool calls made earlier in this conversation are still above, so the work picks up with the next step rather than repeating calls that already returned.";
+
 /** Turn-0 sentence appended on a thread that replays earlier history, where the
  *  model otherwise calls a workspace tool before M365 has loaded it. Descriptive,
  *  appended to the first-turn sentence rather than replacing it. */
@@ -55,6 +61,7 @@ export const NATIVE_MCP_PROMPT_STRINGS = [
   NATIVE_MCP_FIRST_TURN_TEMPLATE,
   NATIVE_MCP_CONTINUATION_SENTENCE,
   NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE,
+  NATIVE_MCP_ROLLOVER_SENTENCE,
 ];
 
 /** Whether turn 0 gets the replay discovery sentence: the flag is on, the turn
@@ -68,9 +75,17 @@ export function replayDiscoveryApplies(
   return isFirstTurn && replays && envFlag("M365_NATIVE_REPLAY_DISCOVERY", false, env);
 }
 
-/** The `workspace_<name>` identifier for each tool, as the model sees it. */
+/** The agent's plugin namespace, which M365 puts before each tool name. It is
+ *  `workspace` in the harness packages; M365_NATIVE_TOOL_NAMESPACE matches an
+ *  agent published under another one. */
+export function nativeToolNamespace(env: Record<string, string | undefined> = process.env): string {
+  return env.M365_NATIVE_TOOL_NAMESPACE?.trim() || "workspace";
+}
+
+/** The `<namespace>_<name>` identifier for each tool, as the model sees it. */
 export function nativeMcpToolNames(tools: NativeTool[]): string[] {
-  return tools.map((t) => `workspace_${t.name}`);
+  const ns = nativeToolNamespace();
+  return tools.map((t) => `${ns}_${t.name}`);
 }
 
 function firstTurnSentence(tools: NativeTool[]): string {
@@ -112,9 +127,13 @@ export function formatNativeMcpPrompt(
     ? replayDiscovery
       ? `${firstTurnSentence(tools)} ${NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE}`
       : firstTurnSentence(tools)
-    : alwaysHint || nativeSettings(model, transport).continuationHint
-      ? NATIVE_MCP_CONTINUATION_SENTENCE
-      : null;
+    : alwaysHint
+      ? envFlag("M365_NATIVE_ROLLOVER_RECAP", false)
+        ? `${NATIVE_MCP_CONTINUATION_SENTENCE} ${NATIVE_MCP_ROLLOVER_SENTENCE}`
+        : NATIVE_MCP_CONTINUATION_SENTENCE
+      : nativeSettings(model, transport).continuationHint
+        ? NATIVE_MCP_CONTINUATION_SENTENCE
+        : null;
 
   if (!sentence) return formatMessages(messages, undefined, "none", undefined, framing);
 

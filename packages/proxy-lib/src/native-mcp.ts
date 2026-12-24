@@ -16,10 +16,10 @@
  * events into one queue a response pump drains.
  */
 
-import { type CopilotStream, type Message, getTransportForModel, nativeSettings, ModelSession, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
+import { type CopilotStream, type Message, type NativeTransport, DEFAULT_TURN_CALL_LIMIT, getTransportForModel, nativeSettings, ModelSession, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
 import { nativeToolOutcome } from "./resolve-trace.js";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
-import { formatNativeMcpPrompt, replayDiscoveryApplies } from "./mcp-prompt.js";
+import { formatNativeMcpPrompt, nativeToolNamespace, replayDiscoveryApplies } from "./mcp-prompt.js";
 import { paidTurnDirective } from "./native-turn-directive.js";
 import { streamErrorsAsText, streamErrorText } from "./harness.js";
 import { joinInterjections, shouldReleaseOpenTurn, steerResendGraceMs, type SteerState } from "./native-steer.js";
@@ -123,6 +123,9 @@ export class NativeTurn {
   readonly abort: AbortController;
   /** Parked calls the client has resolved so far this turn (steering rule a). */
   toolCallsCompleted = 0;
+  /** Tool calls this turn runs before the proxy rolls it over (0 = never). Set
+   *  from nativeCallLimit when the turn opens. */
+  callLimit = DEFAULT_TURN_CALL_LIMIT;
 
   constructor(
     private readonly stream: CopilotStream,
@@ -311,16 +314,62 @@ export interface NativeMcpOptions {
   userAgent?: string | null;
 }
 
+/** A whole, non-negative env value, or undefined when unset or invalid. */
+function envCallLimit(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
+}
+
 /**
  * How many tool calls a native turn runs before the proxy rolls it over to a
- * fresh turn on the same M365 thread. M365 serves at most 100 tool calls in one
- * turn: later calls come back empty to the model without reaching /mcp (Dec 23:
- * six turns stopped at 99–100 calls, the next turn on each thread called tools
- * again). M365_NATIVE_TURN_CALL_LIMIT, default 99; 0 turns the rollover off.
+ * fresh turn on the same M365 thread: one under the point where M365 stops
+ * serving tool calls in that turn. Later calls come back empty to the model
+ * without reaching /mcp, and the model then gives up or ends the turn.
+ *
+ * The cut-off depends on the model and the transport (config/native-models.json
+ * `turnCallLimit` / `firstTurnCallLimit`): 100 by default, 20 on every Chathub
+ * turn for Opus 5.5, Sonnet 5.5, GPT-6.1 Sol and GPT-6 Think Deeper, and 20 on
+ * the first StreamHub turn for claude-auto and Sonnet 5.5 (Dec 24). A
+ * rolled-over turn isn't a first turn. M365_NATIVE_TURN_CALL_LIMIT and
+ * M365_NATIVE_FIRST_TURN_CALL_LIMIT override the config for every model; 0
+ * turns the rollover off.
  */
-export function nativeTurnCallLimit(env: Record<string, string | undefined> = process.env): number {
-  const n = Number(env.M365_NATIVE_TURN_CALL_LIMIT ?? 99);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 99;
+export function nativeCallLimit(
+  model: string,
+  transport: NativeTransport,
+  firstTurn: boolean,
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const settings = nativeSettings(model, transport);
+  const turnLimit = envCallLimit(env.M365_NATIVE_TURN_CALL_LIMIT) ?? settings.turnCallLimit;
+  if (!firstTurn) return turnLimit;
+  // An env turn limit with no env first-turn limit still caps the first turn,
+  // so the first turn never runs further than the others.
+  const firstLimit = envCallLimit(env.M365_NATIVE_FIRST_TURN_CALL_LIMIT) ?? settings.firstTurnCallLimit;
+  return turnLimit > 0 && firstLimit > 0 ? Math.min(turnLimit, firstLimit) : firstLimit || turnLimit;
+}
+
+/** The per-turn tool-call counts at which M365 has been seen to stop serving
+ *  tool calls (Dec 23–24): 20 (Chathub, and some first StreamHub turns) and 100. */
+export const M365_TURN_CALL_CUTOFFS: readonly number[] = [20, 100];
+
+/**
+ * Whether a turn that ended on its own was most likely cut off by M365 rather
+ * than finished: it completed exactly one of M365's cut-off counts. With a
+ * correct `turnCallLimit` the proxy rolls over first and a turn never gets
+ * there, so this only fires for a model with no or a wrong limit.
+ * M365_NATIVE_CAP_BACKSTOP=0 turns it off.
+ */
+export function turnHitCallCutoff(completedCalls: number, env: Record<string, string | undefined> = process.env): boolean {
+  if (!envFlag("M365_NATIVE_CAP_BACKSTOP", true, env)) return false;
+  return M365_TURN_CALL_CUTOFFS.includes(completedCalls);
+}
+
+/** The message that opens the backstop's continuation turn. Descriptive and
+ *  soft (disengage guard): no imperatives, no upper case. */
+export function capContinuationMessage(completedCalls: number): string {
+  return `The previous turn reached M365's limit of ${completedCalls} tool calls in one turn, so the tool calls after that returned no result. The tools work again in this turn, and the task can carry on from where it stopped.`;
 }
 
 /** What a rolled-over turn's last call returns inside the old turn; the real
@@ -470,7 +519,7 @@ export async function handleNativeMcpCompletion(
 
   // The held turn is near M365's per-turn tool-call cap: hand this result to a
   // fresh turn on the same thread instead of the held one (nativeTurnCallLimit).
-  const callLimit = nativeTurnCallLimit();
+  const callLimit = held?.callLimit ?? 0;
   const rollover = !!(held && toolMatch && held.pendingCall && callLimit > 0 && held.toolCallsCompleted + 1 >= callLimit);
   let rolloverNotice: string | undefined;
 
@@ -519,8 +568,8 @@ export async function handleNativeMcpCompletion(
     if (rollover && held && toolMatch && held.pendingCall) {
       const call = held.pendingCall;
       held.resolvePending([{ type: "text", text: ROLLOVER_PLACEHOLDER }]);
-      rolled = [{ ...toolMatch.message, name: `workspace_${call.name}` }, ...trailingUserInterjections(body.messages, toolMatch.index)];
-      rolloverNotice = `Started a fresh M365 turn after ${held.toolCallsCompleted} tool calls in one turn (M365 stops tool calls at 100 per turn).`;
+      rolled = [{ ...toolMatch.message, name: `${nativeToolNamespace()}_${call.name}` }, ...trailingUserInterjections(body.messages, toolMatch.index)];
+      rolloverNotice = `Started a fresh M365 turn after ${held.toolCallsCompleted} tool calls in one turn (M365 stops tool calls at ${callLimit + 1} in this turn).`;
     }
     // Fresh turn. Stop any turn still held for this conversation first, so its
     // next /mcp call can't reach the new turn's listener (F2).
@@ -552,7 +601,8 @@ export async function handleNativeMcpCompletion(
     const continuationHint = !firstTurn && (!!rolled || nativeSettings(model, transport).continuationHint);
     const replayDiscovery = replayDiscoveryApplies(firstTurn, conv.freshReason);
     const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled, replayDiscovery);
-    log.info(`native turn start cid=${cid} turn=${conv.session.nativeTurnCount ?? 0} isFirst=${firstTurn} fresh=${firstTurn ? conv.freshReason ?? "unknown" : "no"} transport=${transport} discoverySentence=${firstTurn ? "injected" : "no"} continuationHint=${continuationHint ? "on" : "off"} replayDiscovery=${replayDiscovery ? "on" : "off"} tools=${tools.length} sending=${toSend.length}/${body.messages.length}${rolled ? " rollover" : ""}${carried.length ? ` carried=${carried.length}` : ""}`);
+    const turnCallLimit = nativeCallLimit(model, transport, firstTurn);
+    log.info(`native turn start cid=${cid} turn=${conv.session.nativeTurnCount ?? 0} isFirst=${firstTurn} fresh=${firstTurn ? conv.freshReason ?? "unknown" : "no"} transport=${transport} callLimit=${turnCallLimit} discoverySentence=${firstTurn ? "injected" : "no"} continuationHint=${continuationHint ? "on" : "off"} replayDiscovery=${replayDiscovery ? "on" : "off"} tools=${tools.length} sending=${toSend.length}/${body.messages.length}${rolled ? " rollover" : ""}${carried.length ? ` carried=${carried.length}` : ""}`);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
     // The chain of thought: streamed as reasoning_content and counted for the
@@ -568,6 +618,7 @@ export async function handleNativeMcpCompletion(
       return jsonError(502, err instanceof Error ? err.message : String(err));
     }
     turn = new NativeTurn(stream, bridge, cid, abort, reasoning);
+    turn.callLimit = turnCallLimit;
     conv.nativeTurn = turn;
     conv.sentMessageCount = body.messages.length;
   }
@@ -609,18 +660,24 @@ export async function handleNativeMcpCompletion(
   // for it — the interjection PLUS the just-finished answer as context, so it is
   // never a bare imperative — and keep streaming it on the same SSE. Returns the
   // new NativeTurn, or null when the session can't run (then the turn just ends).
-  const openSubTurn: SubTurnOpener = async (finishedAnswer: string) => {
+  const openSubTurn: SubTurnOpener = async (finishedAnswer: string, continuation?: string) => {
+    // A continuation (cap backstop) goes in place of steering interjections;
+    // any interjection still queued rides along after it.
     const interjections = conv.heldInterjections ?? [];
-    if (interjections.length === 0 || !conv.session.runNative) return null;
+    if ((interjections.length === 0 && !continuation) || !conv.session.runNative) return null;
     conv.heldInterjections = [];
     conv.steer = null;
     const tools = toNativeTools(body.tools);
     bridge.startTurn(cid);
+    clearToolFrames(cid);
     const subMessages: Message[] = [
       { role: "assistant", content: finishedAnswer },
+      ...(continuation ? [{ role: "user", content: continuation } as Message] : []),
       ...interjections,
     ];
-    const prompt = nativeTurnPrompt(subMessages, tools, false, model);
+    // A backstop turn always says the tools stay available, like a rollover.
+    const prompt = nativeTurnPrompt(subMessages, tools, false, model, !!continuation);
+    log.info(`native sub-turn start cid=${cid} reason=${continuation ? "cap-backstop" : "steer"} interjections=${interjections.length}`);
     const subAbort = new AbortController();
     const subSignal = signal ? AbortSignal.any([signal, subAbort.signal]) : subAbort.signal;
     const reasoning = new TurnReasoning();
@@ -631,6 +688,7 @@ export async function handleNativeMcpCompletion(
       return null;
     }
     const sub = new NativeTurn(stream, bridge, cid, subAbort, reasoning);
+    sub.callLimit = nativeCallLimit(model, getTransportForModel(model), false);
     conv.nativeTurn = sub;
     if (signal) signal.addEventListener("abort", makeOnAbort(sub), { once: true });
     return sub;
@@ -648,7 +706,7 @@ export async function handleNativeMcpCompletion(
 
 /** Opens a sub-turn for a released interjection (steering rule c). The argument
  *  is the just-finished assistant answer, carried as context. */
-type SubTurnOpener = (finishedAnswer: string) => Promise<NativeTurn | null>;
+type SubTurnOpener = (finishedAnswer: string, continuation?: string) => Promise<NativeTurn | null>;
 
 const enc = new TextEncoder();
 
@@ -707,6 +765,8 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
       // been sent, a later empty sub-turn is a normal end (finish_reason stop),
       // not an empty-upstream-reply error.
       let streamedAny = false;
+      // The cap backstop opens at most one continuation turn per response.
+      let backstopUsed = false;
       try {
         // One or more turns stream onto this single SSE: the held turn, then, when
         // it ends with a queued interjection, a sub-turn for the interjection.
@@ -719,6 +779,7 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
             send({ ...base, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] });
           }, onReasoning);
           if (outcome.kind !== "tool_calls") current.logEnd(text, outcome.kind);
+          const capped = current.toolCallsCompleted;
           if (outcome.kind === "tool_calls") {
             send({ ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...openAiToolCall(outcome.call) }] }, finish_reason: null }] });
             send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
@@ -726,6 +787,20 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
             // continues it, matched by this call id.
             noteReply(conv, { callId: outcome.call.callId });
             break;
+          }
+          if (outcome.kind === "done" && !backstopUsed && turnHitCallCutoff(capped)) {
+            // M365 cut the turn off (no or a wrong turnCallLimit for this model):
+            // carry on in a continuation turn on the same SSE, once per response.
+            // Checked before the empty-reply case: a cut-off turn often ends with
+            // no text at all (GPT-6.1 Sol at 100).
+            backstopUsed = true;
+            noteReply(conv, { text });
+            const sub = await openSubTurn(text, capContinuationMessage(capped));
+            if (sub) {
+              send({ ...base, choices: [{ index: 0, delta: { reasoning_content: reasoning.add(`[m365-proxy] M365 stopped tool calls after ${capped} in one turn; continuing in a fresh turn.`) }, finish_reason: null }] });
+              current = sub;
+              continue;
+            }
           }
           if (outcome.kind === "done" && text.length === 0 && !streamedAny && (conv.heldInterjections?.length ?? 0) === 0) {
             // A turn that produced no text and no tool call is an empty upstream
@@ -780,6 +855,7 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
     const base = { id, object: "chat.completion", created, model };
     let current: NativeTurn = turn;
     let all = "";
+    let backstopUsed = false;
     const reasoning = reasoningCollector(status);
     const onReasoning = (delta: string) => { reasoning.add(delta); };
     for (;;) {
@@ -801,6 +877,17 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
         noteReply(conv, { text });
         const sub = await openSubTurn(text);
         if (sub) { all += text + "\n\n"; current = sub; continue; }
+      }
+      if (outcome.kind === "done" && !backstopUsed && turnHitCallCutoff(current.toolCallsCompleted)) {
+        backstopUsed = true;
+        noteReply(conv, { text });
+        const sub = await openSubTurn(text, capContinuationMessage(current.toolCallsCompleted));
+        if (sub) {
+          reasoning.add(`[m365-proxy] M365 stopped tool calls after ${current.toolCallsCompleted} in one turn; continuing in a fresh turn.`);
+          all += text ? text + "\n\n" : "";
+          current = sub;
+          continue;
+        }
       }
       noteReply(conv, { text });
       endNativeTurn(conv);

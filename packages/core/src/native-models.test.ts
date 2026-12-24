@@ -27,27 +27,40 @@ describe("nativeSettings — shipped defaults, per transport", () => {
   const opts = { env: {}, overridePath: "/nonexistent/override.json" } as const;
 
   it("adds the FluxV4 variant to the GPT-6 Sol family only on streamhub", () => {
-    expect(nativeSettings("gpt-6-sol", "streamhub", opts)).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: false });
+    expect(nativeSettings("gpt-6-sol", "streamhub", opts)).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99 });
     expect(nativeSettings("gpt-6.2-sol-substrate", "streamhub", opts).streamHubVariants).toEqual(["feature.enableFluxV4"]);
     // chathub overlay is empty — the model gets the code default.
-    expect(nativeSettings("gpt-6-sol", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false });
+    expect(nativeSettings("gpt-6-sol", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99 });
   });
 
   it("gives the Opus rows the continuation hint on streamhub, nothing on chathub", () => {
-    expect(nativeSettings("claude-opus-4.8", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: true });
+    expect(nativeSettings("claude-opus-4.8", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 99 });
     expect(nativeSettings("claude-opus-5.5", "streamhub", opts).continuationHint).toBe(true);
-    expect(nativeSettings("claude-opus-4.8", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false });
+    expect(nativeSettings("claude-opus-4.8", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99 });
   });
 
   it("gives an unlisted model the code default on both transports", () => {
-    expect(nativeSettings("some-model", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: false });
-    expect(nativeSettings("some-model", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false });
+    expect(nativeSettings("some-model", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99 });
+    expect(nativeSettings("some-model", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99 });
   });
 
-  it("the chathub overlay adds nothing for every shipped model", () => {
+  it("the chathub overlay sets only call limits, no variants or hint", () => {
     for (const m of ["gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "claude-opus-4.8", "claude-opus-5.5"]) {
-      expect(nativeSettings(m, "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false });
+      expect(nativeSettings(m, "chathub", opts)).toMatchObject({ streamHubVariants: [], continuationHint: false });
     }
+  });
+
+  it("rolls Chathub's 20-call models over at 19 on every turn", () => {
+    for (const m of ["claude-opus-5.5", "claude-sonnet-5.5", "gpt-6.1-sol", "gpt-6-think-deeper"]) {
+      expect(nativeSettings(m, "chathub", opts)).toMatchObject({ turnCallLimit: 19, firstTurnCallLimit: 19 });
+    }
+    expect(nativeSettings("gpt-6.2-sol", "chathub", opts)).toMatchObject({ turnCallLimit: 99, firstTurnCallLimit: 99 });
+  });
+
+  it("rolls claude-auto and Sonnet 5.5 over at 19 on their first StreamHub turn only", () => {
+    expect(nativeSettings("claude-auto", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 19 });
+    expect(nativeSettings("claude-sonnet-5.5", "streamhub", opts)).toMatchObject({ turnCallLimit: 99, firstTurnCallLimit: 19 });
+    expect(nativeSettings("claude-opus-5.5", "streamhub", opts)).toMatchObject({ turnCallLimit: 99, firstTurnCallLimit: 99 });
   });
 });
 
@@ -62,7 +75,7 @@ describe("nativeSettings — precedence (code default < shipped < user), per tra
   it("merges user overlay field-by-field over the shipped overlay", () => {
     const user = tmpFile(JSON.stringify({ streamhub: { "gpt-6-sol": { continuationHint: true } } }));
     // continuationHint from user, streamHubVariants from shipped.
-    expect(nativeSettings("gpt-6-sol", "streamhub", { env: {}, overridePath: user })).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: true });
+    expect(nativeSettings("gpt-6-sol", "streamhub", { env: {}, overridePath: user })).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 99 });
   });
 
   it("applies a user overlay only to the transport it names", () => {
@@ -75,6 +88,27 @@ describe("nativeSettings — precedence (code default < shipped < user), per tra
   it("reads the override path from M365_NATIVE_MODELS_FILE", () => {
     const user = tmpFile(JSON.stringify({ streamhub: { "claude-opus-4.8": { continuationHint: false } } }));
     expect(nativeSettings("claude-opus-4.8", "streamhub", { env: { M365_NATIVE_MODELS_FILE: user } }).continuationHint).toBe(false);
+  });
+});
+
+describe("call limits in a user overlay", () => {
+  it("defaults firstTurnCallLimit to the row's turnCallLimit, and keeps an explicit one", () => {
+    const user = tmpFile(JSON.stringify({ chathub: { "m-a": { turnCallLimit: 30 }, "m-b": { turnCallLimit: 30, firstTurnCallLimit: 10 } } }));
+    const o = { env: {}, overridePath: user };
+    expect(nativeSettings("m-a", "chathub", o)).toMatchObject({ turnCallLimit: 30, firstTurnCallLimit: 30 });
+    expect(nativeSettings("m-b", "chathub", o)).toMatchObject({ turnCallLimit: 30, firstTurnCallLimit: 10 });
+  });
+
+  it("merges a user limit over a shipped row field by field", () => {
+    const user = tmpFile(JSON.stringify({ streamhub: { "claude-auto": { turnCallLimit: 50 } } }));
+    expect(nativeSettings("claude-auto", "streamhub", { env: {}, overridePath: user })).toMatchObject({ continuationHint: true, turnCallLimit: 50, firstTurnCallLimit: 19 });
+  });
+
+  it("rejects a negative or fractional limit, naming the file and field", () => {
+    for (const bad of [-1, 2.5, "19"]) {
+      const user = tmpFile(JSON.stringify({ chathub: { "m-a": { turnCallLimit: bad } } }));
+      expect(() => loadNativeModels({ env: {}, overridePath: user })).toThrow(/user\.json.*turnCallLimit/);
+    }
   });
 });
 
@@ -114,7 +148,7 @@ describe("embedded shipped defaults (bundle-safe)", () => {
     // embedded constant, so this works even when no config/ file is reachable
     // (the Nitro bundle stubs import.meta.url to file:///_entry.js).
     const models = loadNativeModels({ env: {}, overridePath: "/definitely/not/here.json" });
-    expect(models.streamhub.get("claude-opus-4.8")).toEqual({ streamHubVariants: [], continuationHint: true });
+    expect(models.streamhub.get("claude-opus-4.8")).toEqual({ streamHubVariants: [], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 99 });
     expect(models.streamhub.get("gpt-6-sol")?.streamHubVariants).toEqual(["feature.enableFluxV4"]);
   });
 

@@ -4,6 +4,7 @@ import {
   STEER_INTERJECTION_PREFIX,
   handleNativeMcpCompletion,
   isNativeMcpEnabled,
+  nativeCallLimit,
   nativeMcpAgentId,
   nativeTurnPrompt,
   toNativeTools,
@@ -519,7 +520,7 @@ describe("native MCP steering (queued interjections)", () => {
 
   // Open a held native turn parked on one tool call. The stream stays open until
   // `release()` lets it yield its final answer. Returns the live state.
-  async function openHeld(bridge: McpToolBridge, callId = "call_held") {
+  async function openHeld(bridge: McpToolBridge, callId = "call_held", model = "claude-opus-4.8") {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     const stream = (async function* () { yield "working "; await gate; yield "done"; })() as unknown as CopilotStream;
@@ -531,7 +532,7 @@ describe("native MCP steering (queued interjections)", () => {
       sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
     };
     const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
-    const res1 = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "read the file" }], tools }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+    const res1 = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "read the file" }], tools }, state, { bridge, model, responseModel: model });
     bridge.parkCall("cid-s", { callId, name: "read", arguments: {} });
     await readSse(res1);
     expect(state.nativeTurn!.pendingCall?.callId).toBe(callId);
@@ -566,7 +567,8 @@ describe("native MCP steering (queued interjections)", () => {
   // an error the model could retry), the held turn stops, and the real result opens
   // a fresh turn on the same session with the continuation sentence.
   it("rolls a turn over to a fresh one at the tool-call limit, carrying the result", async () => {
-    vi.stubEnv("M365_NATIVE_TURN_CALL_LIMIT", "3");
+    // The held turn opens its conversation, so the first-turn limit applies.
+    vi.stubEnv("M365_NATIVE_FIRST_TURN_CALL_LIMIT", "3");
     try {
       const bridge = new McpToolBridge({ timeoutMs: 5000 });
       const { state, run } = await openHeld(bridge);
@@ -596,9 +598,10 @@ describe("native MCP steering (queued interjections)", () => {
 
   it("keeps the held turn below the limit", async () => {
     const bridge = new McpToolBridge({ timeoutMs: 5000 });
-    const { state, release, run } = await openHeld(bridge);
+    const { state, release, run } = await openHeld(bridge, "call_held", "claude-auto");
     const held = state.nativeTurn!;
-    held.toolCallsCompleted = 80;
+    expect(held.callLimit).toBe(19); // claude-auto's first StreamHub turn (M365 cuts it at 20)
+    held.toolCallsCompleted = 17; // this result is the 18th
     const res2 = handleNativeMcpCompletion({
       messages: [userMsg("read the file"), toolResult("call_held", "contents")],
       tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }],
@@ -1014,5 +1017,104 @@ describe("nativeTurnPrompt continuation hint transport routing", () => {
       expect(nativeTurnPrompt(msgs, tools, false, "claude-auto")).toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
       expect(nativeTurnPrompt(msgs, tools, false, "claude-opus-4.8")).not.toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
     });
+  });
+});
+
+describe("nativeCallLimit — per model and transport", () => {
+  const env = {};
+
+  it("rolls Chathub's 20-call models over at 19 on every turn", () => {
+    for (const m of ["claude-opus-5.5", "claude-sonnet-5.5", "gpt-6.1-sol", "gpt-6-think-deeper"]) {
+      expect(nativeCallLimit(m, "chathub", true, env)).toBe(19);
+      expect(nativeCallLimit(m, "chathub", false, env)).toBe(19);
+    }
+  });
+
+  it("rolls claude-auto and Sonnet 5.5 over at 19 only on their first StreamHub turn", () => {
+    for (const m of ["claude-auto", "claude-sonnet-5.5"]) {
+      expect(nativeCallLimit(m, "streamhub", true, env)).toBe(19);
+      expect(nativeCallLimit(m, "streamhub", false, env)).toBe(99);
+    }
+  });
+
+  it("keeps 99 for models M365 serves 100 calls (StreamHub Opus 5.5 and GPT-6.1 Sol, GPT-6.2 Sol, unlisted)", () => {
+    expect(nativeCallLimit("claude-opus-5.5", "streamhub", true, env)).toBe(99);
+    expect(nativeCallLimit("gpt-6.1-sol", "streamhub", false, env)).toBe(99);
+    expect(nativeCallLimit("gpt-6.2-sol", "chathub", false, env)).toBe(99);
+    expect(nativeCallLimit("some-model", "chathub", true, env)).toBe(99);
+  });
+
+  it("lets the env limits override every model", () => {
+    expect(nativeCallLimit("claude-sonnet-5.5", "chathub", false, { M365_NATIVE_TURN_CALL_LIMIT: "50" })).toBe(50);
+    expect(nativeCallLimit("claude-auto", "streamhub", true, { M365_NATIVE_FIRST_TURN_CALL_LIMIT: "7" })).toBe(7);
+    // An env turn limit also caps the first turn.
+    expect(nativeCallLimit("some-model", "chathub", true, { M365_NATIVE_TURN_CALL_LIMIT: "5" })).toBe(5);
+    // Both 0: no rollover at all.
+    expect(nativeCallLimit("claude-sonnet-5.5", "chathub", true, { M365_NATIVE_TURN_CALL_LIMIT: "0", M365_NATIVE_FIRST_TURN_CALL_LIMIT: "0" })).toBe(0);
+    // An invalid value falls back to the config.
+    expect(nativeCallLimit("claude-sonnet-5.5", "chathub", false, { M365_NATIVE_TURN_CALL_LIMIT: "lots" })).toBe(19);
+  });
+});
+
+describe("native MCP cap backstop", () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+
+  // A held claude-opus-4.8 turn (limit 99, so no rollover) parked on one call,
+  // with `completed` calls already done; the client's result is call completed+1,
+  // and then M365 ends the turn with `finalText`.
+  async function endTurnAfter(completed: number, finalText = "") {
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    const stream = (async function* () { yield "working "; await gate; if (finalText) yield finalText; })() as unknown as CopilotStream;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    (stream as any).result = { value: "Success" };
+    const run = vi.fn(async () => stream);
+    const state: NativeConvState = {
+      session: { conversationId: "cid-b", turnCount: 0, nativeTurnCount: 0, runNative: run },
+      sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
+    };
+    const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+    const opts = { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" };
+    const res1 = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "sum the files" }], tools }, state, opts);
+    bridge.parkCall("cid-b", { callId: "call_last", name: "read", arguments: {} });
+    await readSse(res1);
+    state.nativeTurn!.toolCallsCompleted = completed;
+    run.mockImplementation(async () => (async function* () { yield "continued"; })() as unknown as CopilotStream);
+    const res2P = handleNativeMcpCompletion({
+      messages: [{ role: "user", content: "sum the files" }, { role: "tool", tool_call_id: "call_last", content: "42" }],
+      tools,
+    }, state, opts);
+    release();
+    const sse = JSON.stringify(await readSse(await res2P));
+    return { sse, run };
+  }
+
+  it("opens one continuation turn when M365 ends a turn at exactly 20 calls", async () => {
+    const { sse, run } = await endTurnAfter(19);
+    expect(run).toHaveBeenCalledTimes(2);
+    const prompt = run.mock.calls[1][0] as string;
+    expect(prompt).toContain("limit of 20 tool calls");
+    expect(prompt).toContain("stay available directly as workspace tools");
+    expect(sse).toContain("continued");
+    expect(sse).toContain("M365 stopped tool calls after 20");
+  });
+
+  it("continues an empty 100-call turn instead of reporting an empty reply", async () => {
+    const { sse, run } = await endTurnAfter(99);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(sse).toContain("continued");
+    expect(sse).not.toContain("empty response");
+  });
+
+  it("leaves a turn that ended at another count alone", async () => {
+    const { sse, run } = await endTurnAfter(20, "the answer");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(sse).toContain("the answer");
+  });
+
+  it("is off with M365_NATIVE_CAP_BACKSTOP=0", async () => {
+    vi.stubEnv("M365_NATIVE_CAP_BACKSTOP", "0");
+    const { run } = await endTurnAfter(19, "partial");
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });
