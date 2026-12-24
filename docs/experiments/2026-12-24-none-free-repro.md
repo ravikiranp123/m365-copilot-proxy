@@ -75,12 +75,42 @@ its own request's tools.
   documented in docs/native-mcp.md. This is n=2. Neither the fix nor the profile-idle timer controls a
   list that M365 keeps after the proxy frees the binding.
 
+## 10-min idle window (wait mode)
+
+Rerun on 7f89296 + a3cf241 (wait mode defaults `M365_TOOL_PROFILE_IDLE_MS` to 10 min; the driver stops at
+the first M365 throttle). `python3 nonefree_repro.py nonefree-wait10 wait 2`, `M365_TOOL_PROFILE_IDLE_MS`
+unset, 11:09:44Z–11:18:55Z. The last earlier traffic on the dev agent was another worker's `tools/call` at
+10:58:26Z, so A 1.1 came 11.5 min after it (the gate was 10 min plus 60 s with :4241 free).
+
+| Task | Harness | Calls | Nonce in answer | Status | Time |
+|---|---|---|---|---|---|
+| 1.1 | A | bash | yes | 200 | 13.7 s |
+| 1.2 | A | bash | yes | 200 | 8.4 s |
+| 1.1 | B | — | — | 429 `tool_profile_busy`, Retry-After 547 | 60.0 s |
+| 1.3 | A | bash | yes | 200 | 10.7 s |
+| 2.1 | A | bash | yes | 200 | 12.9 s |
+| 2.2 | A | bash | yes | 200 | 9.3 s |
+| 2.1 | B | — | — | 429 `tool_profile_busy`, Retry-After 548 | 60.0 s |
+| 2.3 | A | bash | yes | 200 | 8.8 s |
+
+- **Pass.** A had the nonce in 6 of 6 tasks and called only its own names. B got the 429 in both rounds
+  after its 60 s wait and never ran upstream: its routing lines are only `(none-free, waiting)` and
+  `429 (none-free after 60 s, …)`, no `(none-free)` route. /mcp saw two `tools/list`s (A's two
+  conversations, 2 tools each) and six `bash` calls; no not-in-catalog name, no throttle.
+- **Retry-After follows the window.** 547 and 548 s are the 10-min window less the time since A's last
+  traffic: A's task x.2 ran during B's wait and ended ~50 s before each 429 (600 − 547 = 53 s).
+- **The binding outlived the 6-min cooldown.** Round 2's A turns `reused` round 1's binding (no eviction
+  line), so round 2 doesn't test a fresh claim after a gap. No miss occurred, so there are no miss
+  timings to report. n=6 A tasks; the earlier misses were 2 of 12.
+
 ## Unit tests
 
 `env -i PATH="$PATH" HOME="$HOME" pnpm test` on this branch (772f682): 88 test files passed, 1 skipped
-(89); 1999 tests passed, 6 skipped (2005).
+(89); 1999 tests passed, 6 skipped (2005). On 7f89296 (10-min wait-mode default): 88 passed, 1 skipped;
+2001 tests passed, 6 skipped (2007).
 
 ## Artifacts
 
 `/tmp/m365-dev-live/runs/nonefree-{share,wait}/` (driver.log, proxy.out, result.json); frames in
-`/tmp/m365-dev-home-nf/.config/opencode-m365/frames`.
+`/tmp/m365-dev-home-nf/.config/opencode-m365/frames`. The 10-min rerun's files
+(`runs/nonefree-wait10`) and its home were deleted after this section was written.
