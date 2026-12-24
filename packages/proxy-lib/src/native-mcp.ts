@@ -16,6 +16,7 @@
  * events into one queue a response pump drains.
  */
 
+import { readFileSync } from "node:fs";
 import { type CopilotStream, type Message, getTransportForModel, nativeSettings, ModelSession, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
 import { nativeToolOutcome } from "./resolve-trace.js";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
@@ -256,7 +257,18 @@ export function trailingToolResults(messages: Message[]): Message[] {
 export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string, alwaysHint = false, replayDiscovery = false): string {
   const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransportForModel(model), alwaysHint, replayDiscovery);
   const directive = paidTurnDirective(model, tools);
-  return directive ? `${base}\n\n${directive}` : base;
+  const prompt = directive ? `${base}\n\n${directive}` : base;
+  const extra = experimentAgentInstructions();
+  return extra ? `# Copilot Harness's Instructions:\n${extra}\n\n${prompt}` : prompt;
+}
+
+/** Test-only (agent-instructions experiment): the text of
+ *  M365_EXPERIMENT_AGENT_INSTRUCTIONS_FILE, read per turn so arms switch without a
+ *  restart. It emulates the declarative agent's `instructions` slot in the prompt. */
+export function experimentAgentInstructions(env: Record<string, string | undefined> = process.env): string | undefined {
+  const file = env.M365_EXPERIMENT_AGENT_INSTRUCTIONS_FILE?.trim();
+  if (!file) return undefined;
+  return readFileSync(file, "utf8").trim() || undefined;
 }
 
 /** The minimum a native turn needs from the surrounding conversation state.
