@@ -42,6 +42,26 @@ Leave a one-line pointer + evidence reference behind in the notebook.
 - `experiments/*` holds old or reference branches (including `experiments/integration`, the organically grown original). Don't merge them; read only.
 - Ignore branches from other remotes (such as `bertogim`).
 
+## Orca messages (agents run under Orca coordinators)
+
+- A prompt "You have N orchestration message(s). Run `orca orchestration check` ..." means
+  read the messages and then **act on each one**. Summarizing a message is not the job.
+- Decide what to do by the message's type:
+  - **Go-ahead or instruction** (an answer to your proposal, a changed plan, "approved",
+    "run X"): this is the approval for the steps it names. Start them now and reply to the
+    sender with the results. Don't ask the owner to confirm, and don't end the turn with
+    "Should I start?".
+  - **Question:** reply with the answer.
+  - **Status or FYI:** note it and keep working.
+  - **Unclear:** reply with one specific question and do the parts that are clear.
+- Decide per message. Owner prompts typed in your tab, before or between messages, don't
+  turn the next Orca message into a request for owner approval. Owner prompts get answered
+  in the tab; Orca messages get handled by type. Don't carry the last message's style
+  forward.
+- Steps that a message leaves out still need their own approval: push, merge, the :4141
+  production instance, paid usage. Full rules: `.coordinator/RULES.md` and the shared
+  `/Users/ravi/projects/.coordinator/RULES.md` (rule 13).
+
 ## Operating principles (read first)
 
 Hard-won defaults for working on this proxy. Internalize these before touching anything.
