@@ -32,6 +32,8 @@
 - Experiment thinking depth (claude-auto): worker m365-thinking-worker, dispatch ctx_3199e14cafac (retry; first died on tools),
   task task_9283183be9d1, worktree m365-wt-thinking-depth off feat/native-cot-reasoning, branch
   exp/thinking-depth, :4241 only, <=60 live turns. Requester term_8047870f, msg_019cd2ed68ab.
+  BLOCKED: both dispatches (ctx_175830f9d836, ctx_3199e14cafac) lost their tools mid-setup; no turns,
+  no commits; workers stopped. Options sent to requester (rec.: worker model not served by this proxy).
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
