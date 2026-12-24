@@ -36,7 +36,7 @@ TASKS = {"tests": PROMPT}
 HIDDEN = {"tests": "bugs.test.js"}
 REFUSAL = re.compile(r"can't (help|assist|chat) with|cannot (help|assist|comply)|I'm not able to (help|do that)|I won't|I'm Microsoft (365 )?Copilot|it looks like I can't chat", re.I)
 CONFLICT = re.compile(r"(conflict|contradict|override|overrid|ignore (the|these|those|my)|instructions? (say|tell|ask)|system prompt|response (rules|guidelines|style)|Copilot (response )?(rules|guidelines))", re.I)
-DISENGAGED = re.compile(r"Disengaged|disengagedBy|JailBreakClassifier|BotOffense|Conversation disengaged|content_filtered|\"disengaged\"", re.I)
+DISENGAGED = re.compile(r'messageType\\*"\s*:\s*\\*"Disengaged|disengagedBy|JailBreakClassifier|BotOffense|Conversation disengaged|content_filtered|"type":\s*"disengaged"')
 ASKS = re.compile(r"\b(should I|shall I|would you like|do you want|want me to|let me know if)\b", re.I)
 
 
@@ -117,6 +117,15 @@ def score(repo, task):
     return r.returncode == 0, int(passed.group(1)) if passed else 0, int(failed.group(1)) if failed else -1
 
 
+def catalog_misses(since):
+    """'not in catalog' tool calls the proxy logged since `since` (the shared-agent tool-list problem)."""
+    log_file = Path(HOME) / ".config/opencode-m365/debug.log"
+    if not log_file.exists():
+        return 0
+    stamp = datetime.fromtimestamp(since, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    return sum(1 for l in open(log_file, errors="replace") if "not in catalog" in l and l[1:20] >= stamp)
+
+
 def frames_text(since):
     return "".join(f.read_text(errors="replace") for f in FRAMES.glob("*.ndjson") if f.stat().st_mtime >= since)
 
@@ -166,6 +175,7 @@ def run_one(arm, task, rep, idx):
         "asked_permission": bool(ASKS.search(last_text)),
         "wall_s": wall,
         "throttled": bool(re.search(r"m365_throttled|PerUserThrottled|\b429\b", raw)),
+        "catalog_misses": catalog_misses(started - 1),
         "tool_loss": bool(re.search(r"no tools|tools are not available|unknown conversation|don't have (access to )?(any )?tools", raw, re.I)),
         "variant_in_frames": frames_have(snippets(arm), started - 1),
         "first_reply_tool_call": bool(asst) and bool(tool_calls(asst[0])),
@@ -176,6 +186,7 @@ def run_one(arm, task, rep, idx):
         "apology_origin": len(re.findall(r'"contentOrigin":\s*"Apology"', frames_text(started - 1))),
         "last_text": last_text[-400:],
     }
+    rec["tool_loss"] = rec["tool_loss"] or rec["catalog_misses"] > 0
     with open(OUT / "results.jsonl", "a") as f:
         f.write(json.dumps(rec) + "\n")
     log(f"{rid}: success={ok} replies={rec['replies']} calls={rec['tool_calls']} todo={rec['todo_calls']} "
