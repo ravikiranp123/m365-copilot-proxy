@@ -255,3 +255,6 @@ export function rewordAuxConfig(env: EnvLike = process.env): AuxConfig {
 
 /** The reword call's thread (rewordAuxConfig). */
 export const rewordPool = new AuxPool();
+
+/** Claude Code's auto-mode verdict calls (safeguards.ts): one thread of their own. */
+export const safeguardsPool = new AuxPool();

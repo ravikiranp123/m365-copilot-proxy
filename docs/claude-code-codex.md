@@ -319,6 +319,17 @@ settings ([hypotheses §41](hypotheses.md)):
 
 ## What the proxy does for these clients
 
+- **It answers Claude Code's auto-mode check itself.** With `CLAUDE_CODE_AUTO_MODE_SERVER=1`, Claude
+  Code asks the API to vet each tool call: a `/v1/messages` request carries
+  `safeguards: [{type: "dangerous_tool_use", classifier_context}]`, and the response's
+  `safeguard_results` holds a verdict per `tool_use` id (on `message_delta` when streamed, on the message
+  otherwise). Without it, auto mode sends its own ~150k-character "security monitor" request, a fresh
+  M365 conversation per call. `safeguards.ts` answers: meta tools and reads/edits inside the workspace
+  pass with no model call, `.env`/key/credential paths are flagged, `bypassPermissions` gets no
+  results and `acceptEdits` passes workspace edits; the rest (Bash, network, paths outside) goes to
+  `M365_SAFEGUARDS_MODEL` (`claude-auto`) on an aux thread with a trimmed transcript, and a call it
+  gives no verdict for is flagged, so Claude Code asks the user. Settings: `M365_SAFEGUARDS*` in the
+  README's table.
 - **It speaks their APIs.** `/v1/messages` and `/v1/responses` turn each request into one
   chat-completions request for the same handler as any client's, and send its stream back live as
   Messages or Responses events: the chain of thought as a thinking block or reasoning summary, the

@@ -87,7 +87,8 @@ import { tryNativeTurn, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } 
 import { PRIORITY_ACCESS_EXHAUSTED_HEADER, anyProfileHasNativeAgent, profileRegistryFromEnv, withProfile } from "./profile-registry.js";
 import { conversationTtlMs } from "./conversation-ttl.js";
 import { matchAuxRequest } from "./aux-rules.js";
-import { auxBody, auxConfig, auxPool, rewordAuxConfig, rewordPool, type AuxSlot } from "./aux-pool.js";
+import { auxBody, auxConfig, auxPool, rewordAuxConfig, rewordPool, safeguardsPool, type AuxSlot } from "./aux-pool.js";
+import { withTimeout, type SafeguardsConfig } from "./safeguards.js";
 import { applyRewrites, describeRefusal, parseRewordReply, refusalKind, rewordFits, rewordPrompt, type Rewrite } from "./refusal.js";
 import {
   cleanHarnessMessages,
@@ -757,6 +758,35 @@ async function rewordRefused(
     return { text: verdict.text };
   } finally {
     rewordPool.release(slot);
+  }
+}
+
+/**
+ * Claude Code's auto-mode verdicts (safeguards.ts): one prompt to the judging model
+ * (M365_SAFEGUARDS_MODEL, claude-auto) on a pooled thread of its own, tools off, not streamed,
+ * so only the answer's content comes back, never its reasoning. Null when the thread is busy or
+ * the model fails.
+ */
+export async function classifySafeguards(pool: SessionPool, prompt: string, cfg: SafeguardsConfig, signal?: AbortSignal): Promise<string | null> {
+  const aux = { ...auxConfig(), enabled: true, model: cfg.model, threads: 1, waitMs: cfg.timeoutMs };
+  const slot = await safeguardsPool.acquire(aux);
+  if (!slot) return null;
+  try {
+    const req = { model: aux.model, stream: false, messages: [{ role: "user", content: `${aux.opener}\n\n${prompt}` }] } as ChatBody;
+    const res = await withTimeout(
+      handleChatCompletion(req, pool, { signal, auxSlot: slot }).then(async (r) => {
+        if (!r.ok) {
+          slot.conv.session.newConversation();
+          return null;
+        }
+        return String((await r.json())?.choices?.[0]?.message?.content ?? "") || null;
+      }),
+      cfg.timeoutMs,
+    );
+    if (res === null) slot.conv.session.newConversation();
+    return res;
+  } finally {
+    safeguardsPool.release(slot);
   }
 }
 
