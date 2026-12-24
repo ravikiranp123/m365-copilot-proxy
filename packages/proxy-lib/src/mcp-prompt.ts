@@ -22,7 +22,15 @@
  * strings.
  */
 
-import { envFlag, formatMessages, nativeSettings, type Message, type NativeTransport } from "@m365-copilot/core";
+import {
+  currentFramingVariant,
+  defaultFramingForModel,
+  envFlag,
+  formatMessages,
+  nativeSettings,
+  type Message,
+  type NativeTransport,
+} from "@m365-copilot/core";
 import type { NativeTool } from "./mcp-bridge.js";
 
 /** Turn-0 sentence; `{tools}` is replaced with the `workspace_<name>` list.
@@ -82,6 +90,24 @@ export function formatNativeMcpPrompt(
   /** Turn 0 of a replayed thread: append the replay discovery sentence. */
   replayDiscovery = false,
 ): string {
+  // Native formatting sends no fenced tool contract (the tools reach the model
+  // through M365's own discovery), so the only thing the framing variant changes
+  // here is the transcript style: the tags wrapping the harness system prompt
+  // (transcriptStyleForVariant). With M365_NATIVE_MODEL_FRAMING off we keep the
+  // historical `<system>` wrapper byte-for-byte: formatMessages gets no variant
+  // and falls back to baseline, i.e. SYSTEM_STYLE. With it on we follow the
+  // emulated path's resolution: the model's default framing
+  // (defaultFramingForModel), still overridable by M365_FRAMING_VARIANT /
+  // M365_FRAMING_FILE through currentFramingVariant. So claude-auto, claude-opus*,
+  // claude-sonnet* and gpt-6*-sol get their <harness_system_prompt> (or
+  // user-voice) wrapper instead of `<system>`, which Sonnet reads as a forged
+  // system prompt and which raises the disengage score (AGENTS.md framing
+  // bullets). A relay/relay_batch default contributes only its system-prompt
+  // wrapping here (USER_VOICE_STYLE): the relay tool instructions live in
+  // formatToolDefinitions, which the native path never reaches (no tools passed).
+  const framing = envFlag("M365_NATIVE_MODEL_FRAMING", false)
+    ? currentFramingVariant(defaultFramingForModel(model))
+    : undefined;
   const sentence = isFirstTurn
     ? replayDiscovery
       ? `${firstTurnSentence(tools)} ${NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE}`
@@ -90,7 +116,7 @@ export function formatNativeMcpPrompt(
       ? NATIVE_MCP_CONTINUATION_SENTENCE
       : null;
 
-  if (!sentence) return formatMessages(messages, undefined, "none");
+  if (!sentence) return formatMessages(messages, undefined, "none", undefined, framing);
 
   let lastSystem = -1;
   let lastUser = -1;
@@ -107,12 +133,12 @@ export function formatNativeMcpPrompt(
 
   const parts: string[] = [];
   const render = (from: number, to: number) => {
-    if (to > from) parts.push(formatMessages(messages.slice(from, to), undefined, "none", undefined, undefined, messages));
+    if (to > from) parts.push(formatMessages(messages.slice(from, to), undefined, "none", undefined, framing, messages));
   };
   if (lastSystem < 0) {
     parts.push(sentence);
   } else {
-    parts.push(formatMessages(messages.slice(0, lastSystem + 1), undefined, "none"), sentence);
+    parts.push(formatMessages(messages.slice(0, lastSystem + 1), undefined, "none", undefined, framing), sentence);
   }
   if (repeatAt < 0) {
     render(lastSystem + 1, messages.length);

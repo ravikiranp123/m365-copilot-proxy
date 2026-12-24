@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NATIVE_MCP_CONTINUATION_SENTENCE,
   NATIVE_MCP_PROMPT_STRINGS,
@@ -128,6 +128,44 @@ describe("formatNativeMcpPrompt continuation turns", () => {
   it("adds nothing on chathub even for a model whose streamhub hint is on", () => {
     const out = formatNativeMcpPrompt([sys("s"), user("now grep")], tools, false, "claude-opus-4.8", "chathub");
     expect(out).not.toContain(NATIVE_MCP_CONTINUATION_SENTENCE);
+  });
+});
+
+describe("formatNativeMcpPrompt model framing (M365_NATIVE_MODEL_FRAMING)", () => {
+  // Keep the global framing override out of the way so the model default decides.
+  beforeEach(() => {
+    vi.stubEnv("M365_FRAMING_VARIANT", "");
+    vi.stubEnv("M365_FRAMING_FILE", "");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const msgs = [sys("you are helpful"), user("read the file")];
+
+  it("keeps the <system> wrapper with the flag off", () => {
+    vi.stubEnv("M365_NATIVE_MODEL_FRAMING", "0");
+    const out = formatNativeMcpPrompt(msgs, tools, true, "claude-auto", "streamhub");
+    expect(out).toContain("<system>");
+    expect(out).toContain("</system>");
+    expect(out).not.toContain("<harness_system_prompt>");
+  });
+
+  it.each(["claude-auto", "claude-opus-4.8", "claude-sonnet", "gpt-6-sol"])(
+    "uses the model's own wrapper (not <system>) with the flag on for %s",
+    (model) => {
+      vi.stubEnv("M365_NATIVE_MODEL_FRAMING", "1");
+      const out = formatNativeMcpPrompt(msgs, tools, true, model, "streamhub");
+      expect(out).toContain("<harness_system_prompt>");
+      expect(out).not.toContain("<system>");
+    },
+  );
+
+  it("keeps <system> with the flag on for a model whose default is baseline", () => {
+    vi.stubEnv("M365_NATIVE_MODEL_FRAMING", "1");
+    const out = formatNativeMcpPrompt(msgs, tools, true, "gpt-5.5", "streamhub");
+    expect(out).toContain("<system>");
+    expect(out).not.toContain("<harness_system_prompt>");
   });
 });
 
