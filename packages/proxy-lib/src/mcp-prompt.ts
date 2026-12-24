@@ -20,14 +20,12 @@
 import { formatMessages, nativeSettings, type Message, type NativeTransport } from "@m365-copilot/core";
 import type { NativeTool } from "./mcp-bridge.js";
 
-/** Turn-0 sentence, sent on every fresh upstream conversation (first message,
- *  restart, resolve miss); `{tools}` is replaced with the `workspace_<name>` list.
- *  M365 loads the MCP tools only after its own discovery step, so a direct call
- *  before it finds no tool and M365 answers "NO CONTENT AVAILABLE" itself; the
- *  sentence puts discovery first. Soft, not imperative: the disengage gate scores
- *  sentence-initial imperatives and words such as "must". */
+/** Turn-0 sentence; `{tools}` is replaced with the `workspace_<name>` list.
+ *  Descriptive, not imperative: it states what is available and what a call
+ *  returns, so it reads as context rather than an instruction (the disengage
+ *  gate scores sentence-initial imperatives). */
 export const NATIVE_MCP_FIRST_TURN_TEMPLATE =
-  "In a new conversation these tools load through tool discovery (api_tool_search_tools), so the first step is a tool discovery call before any other tool call; after it, the tools it lists are available as {tools}, and a call returns the tool's real result.";
+  "The tools for this request are available as {tools}, and a call returns the tool's real result.";
 
 /** Turn-≥1 continuation sentence for a model whose hint is on. */
 export const NATIVE_MCP_CONTINUATION_SENTENCE =
