@@ -26,6 +26,19 @@ PROD_ENV = os.path.expanduser("~/.config/opencode-m365/prod.env")
 DEV_ENV = os.path.expanduser("~/.config/opencode-m365/harness/dev.env")
 IST = timezone(timedelta(hours=5, minutes=30))
 MISSING = re.compile(r"NO CONTENT AVAILABLE|Loaded tools are|Could not find tool", re.I)
+THROTTLE = re.compile(r"Throttled|PerUserThrottled|OutOfCredits|m365_throttled", re.I)
+
+
+class Throttled(Exception):
+    """An M365 throttle (not the proxy's own tool_profile_busy 429): the run stops here."""
+
+
+def check_throttle(h, n, res):
+    err = res["error"] or ""
+    if "tool_profile_busy" in err:
+        return
+    if THROTTLE.search(err) or res["status"] == 429:
+        raise Throttled(f"{h} task {n}: {err[:200]}")
 
 
 def fn(name, props):
@@ -131,6 +144,7 @@ def task(h, conv, n):
     conv.append({"role": "user", "content": f"Task {n}: {HARNESS[h]['ask']}"})
     t0, calls, nonces = time.time(), [], []
     res = post(h, conv)
+    check_throttle(h, n, res)
     while res["call"] and len(calls) < 3:
         nonce = uuid.uuid4().hex[:10]
         nonces.append(nonce)
@@ -138,6 +152,7 @@ def task(h, conv, n):
         conv += [{"role": "assistant", "content": res["text"] or None, "tool_calls": [{"id": res["call"]["id"], "type": "function", "function": {"name": res["call"]["name"], "arguments": res["call"]["arguments"]}}]},
                  {"role": "tool", "tool_call_id": res["call"]["id"], "content": f"On branch main\nnothing to commit, working tree clean\nnonce: {nonce}"}]
         res = post(h, conv)
+        check_throttle(h, n, res)
     conv.append({"role": "assistant", "content": res["text"]})
     own = {t["function"]["name"] for t in HARNESS[h]["tools"]}
     rec = {"harness": h, "task": n, "at": stamp(), "t0": t0, "elapsed_s": round(time.time() - t0, 1), "calls": calls,
@@ -168,7 +183,7 @@ def evidence(t_start):
 def main():
     t_start = time.time()
     proxy = start_proxy()
-    recs = []
+    recs, throttled = [], None
     try:
         for r in range(1, ROUNDS + 1):
             a, b = [{"role": "system", "content": HARNESS["A"]["system"]}], [{"role": "system", "content": HARNESS["B"]["system"]}]
@@ -176,17 +191,28 @@ def main():
             time.sleep(5)
             # B arrives with no free profile; A keeps working while B is in flight.
             out = {}
-            tb = threading.Thread(target=lambda: out.setdefault("b", task("B", b, f"{r}.1")))
+
+            def run_b():
+                try:
+                    out["b"] = task("B", b, f"{r}.1")
+                except Throttled as e:
+                    out["throttled"] = e
+            tb = threading.Thread(target=run_b)
             tb.start()
             time.sleep(3)
             recs.append(task("A", a, f"{r}.2"))
             tb.join()
+            if "throttled" in out:
+                raise out["throttled"]
             recs.append(out["b"])
             time.sleep(5)
             recs.append(task("A", a, f"{r}.3"))
             if r < ROUNDS:
                 log("cooldown 6 min (bindings and M365's tool-list cache expire)")
                 time.sleep(360)
+    except Throttled as e:
+        throttled = str(e)
+        log(f"STOP: throttled: {throttled}")
     finally:
         time.sleep(5)
         proxy.terminate()
@@ -195,7 +221,7 @@ def main():
         except subprocess.TimeoutExpired:
             proxy.kill()
     ev = evidence(t_start)
-    json.dump({"mode": MODE, "tasks": recs, "evidence": ev}, open(f"{OUT}/result.json", "w"), indent=1)
+    json.dump({"mode": MODE, "tasks": recs, "throttled": throttled, "evidence": ev}, open(f"{OUT}/result.json", "w"), indent=1)
     log(f"done mode={MODE}: not_in_catalog={len(ev['not_in_catalog'])} cot_marker_turns={ev['turns_with_cot_marker']}")
 
 
