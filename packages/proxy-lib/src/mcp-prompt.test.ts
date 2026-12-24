@@ -33,6 +33,14 @@ describe("formatNativeMcpPrompt turn 0", () => {
     expect(sentenceIdx).toBeLessThan(userIdx);
   });
 
+  it("puts tool discovery ahead of the direct tool names", () => {
+    const out = formatNativeMcpPrompt([sys("s"), user("read the file")], tools, true, "claude-auto", "streamhub");
+    const discovery = out.indexOf("tool discovery");
+    expect(discovery).toBeGreaterThanOrEqual(0);
+    expect(discovery).toBeLessThan(out.indexOf("workspace_read"));
+    expect(out).toContain("api_tool_search_tools");
+  });
+
   it("puts the sentence first when there is no system message", () => {
     const out = formatNativeMcpPrompt([user("hi")], tools, true, "claude-opus-4.8", "streamhub");
     expect(out.indexOf("workspace_read")).toBeLessThan(out.indexOf("<user>"));
