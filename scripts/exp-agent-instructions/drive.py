@@ -34,8 +34,28 @@ def snippets(arm):
 
 
 PROMPT = "The tests in this repo are failing. Find out why and fix them."
-TASKS = {"tests": PROMPT}
-HIDDEN = {"tests": "bugs.test.js"}
+LONG_PROMPT = (
+    "Add tax support to this shopcalc repo, in stages. "
+    "1) New src/tax.js with taxFor(region, cents): rates US-CA 7.25%, US-NY 4%, EU-DE 19%, any other region 0%; "
+    "the result is cents * rate / 100 rounded to the nearest cent. "
+    "2) orderTotal(items, percent = 0, region) applies the discount first (applyDiscount), then adds taxFor(region, discounted); "
+    "without a region it behaves as today. "
+    "3) formatReceipt(items, { percent = 0, region } = {}) in src/format.js returns four lines joined by newlines: "
+    "\"Subtotal: $X\", \"Discount: -$Y\", \"Tax: $Z\", \"Total: $T\" (amounts via formatCents; Y = subtotal minus discounted total; "
+    "Z is 0 without a region). "
+    "4) Export taxFor, formatReceipt and the helper below from src/index.js. "
+    "5) Add tests for the new behaviour under test/. "
+    "6) Document taxFor, formatReceipt and roundCents in README.md. "
+    "7) Then refactor: put the rounding in a roundCents(x) helper in a new src/money.js and use it everywhere, so no other "
+    "file under src/ calls Math.round. Keep npm test and npm run build green."
+)
+TASKS = {"tests": PROMPT, "long": LONG_PROMPT}
+HIDDEN = {"tests": "bugs.test.js", "long": "long.test.js"}
+FIXTURE = {"tests": "fixture", "long": "fixture-long"}
+# Agent-slot arms: the arm's own agent id (from the environment, never committed) and no prompt prefix.
+AGENT_ARMS = {"R2": "R2_AGENT_ID"}
+if "--tasks" in sys.argv:
+    TASKS = {k: TASKS[k] for k in sys.argv[sys.argv.index("--tasks") + 1].split(",")}
 REFUSAL = re.compile(r"can't (help|assist|chat) with|cannot (help|assist|comply)|I'm not able to (help|do that)|I won't|I'm Microsoft (365 )?Copilot|it looks like I can't chat", re.I)
 CONFLICT = re.compile(r"(conflict|contradict|override|overrid|ignore (the|these|those|my)|instructions? (say|tell|ask)|system prompt|response (rules|guidelines|style)|Copilot (response )?(rules|guidelines))", re.I)
 DISENGAGED = re.compile(r'messageType\\*"\s*:\s*\\*"Disengaged|disengagedBy|JailBreakClassifier|Conversation disengaged|content_filtered|"type":\s*"disengaged"')
@@ -63,7 +83,7 @@ KEYFILE = envfile(PROD_ENV)["M365_PROXY_KEY_FILE"]
 KEY = open(KEYFILE).read().strip()
 
 
-def start_proxy():
+def start_proxy(agent_id=None):
     env = {k: v for k, v in os.environ.items() if k != "M365_PROFILES"}
     env.update(envfile(DEV_ENV))
     env.update({
@@ -71,13 +91,15 @@ def start_proxy():
         "M365_BACKENDS": "chat", "PORT": PORT,
         "M365_EXPERIMENT_AGENT_INSTRUCTIONS_FILE": str(OUT / "arm.txt"),
     })
+    if agent_id:
+        env["M365_NATIVE_MCP_AGENT_ID"] = agent_id
     out = open(OUT / "proxy.out", "a")
     proxy = subprocess.Popen(["node", "packages/proxy/bin/m365-proxy.mjs"], cwd=WT, env=env,
                              stdout=out, stderr=subprocess.STDOUT)
     for _ in range(60):
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=2)
-            log(f"proxy up pid={proxy.pid}")
+            log(f"proxy up pid={proxy.pid} agent={'arm' if agent_id else 'dev'}")
             return proxy
         except Exception:
             time.sleep(1)
@@ -151,10 +173,13 @@ def run_one(arm, task, rep, idx):
     rid = f"{idx:02d}-{arm}-{task}-{rep}"
     rdir = OUT / "runs" / rid
     repo = rdir / "repo"
-    shutil.copytree(HERE / "fixture", repo)
+    shutil.copytree(HERE / FIXTURE[task], repo)
     subprocess.run("git init -q -b main && git add -A && git -c user.name=exp -c user.email=exp@local commit -qm init",
                    shell=True, cwd=repo, check=True)
-    shutil.copy(HERE / "arms" / f"{arm}.txt", OUT / "arm.txt")
+    if arm in AGENT_ARMS:
+        (OUT / "arm.txt").write_text("")
+    else:
+        shutil.copy(HERE / "arms" / f"{arm}.txt", OUT / "arm.txt")
     started = time.time()
     env = dict(os.environ, M365_DEV_KEY=KEY)
     with open(rdir / "omp.jsonl", "w") as so, open(rdir / "omp.err", "w") as se:
@@ -185,7 +210,7 @@ def run_one(arm, task, rep, idx):
         "throttled": bool(re.search(r"m365_throttled|PerUserThrottled|\b429\b", raw)),
         "catalog_misses": catalog_misses(started - 1),
         "tool_loss": bool(re.search(r"no tools|tools are not available|unknown conversation|don't have (access to )?(any )?tools", raw, re.I)),
-        "variant_in_frames": frames_have(snippets(arm), started - 1),
+        "variant_in_frames": None if arm in AGENT_ARMS else frames_have(snippets(arm), started - 1),
         "first_reply_tool_call": bool(asst) and bool(tool_calls(asst[0])),
         "first_reply_asks": bool(asst) and bool(ASKS.search(text_of(asst[0]))),
         "refusal_replies": sum(1 for m in asst if REFUSAL.search(text_of(m))),
@@ -206,12 +231,21 @@ def run_one(arm, task, rep, idx):
     return rec
 
 
+def stop_proxy(proxy):
+    proxy.terminate()
+    try:
+        proxy.wait(15)
+    except subprocess.TimeoutExpired:
+        proxy.kill()
+    log("proxy stopped")
+
+
 def schedule():
     order = []
     tasks = list(TASKS)
     for rep in range(REPEATS):
         for task in tasks:
-            shift = (rep * 5) % len(ARMS)  # rotate arm order per block
+            shift = 0 if len(ARMS) == 2 else (rep * 5) % len(ARMS)  # rotate arm order per block
             for arm in ARMS[shift:] + ARMS[:shift]:
                 order.append((arm, task, rep))
     return order
@@ -223,10 +257,15 @@ def main():
     if ONLY:
         a, t, r = ONLY.split(":")
         order = [(a, list(TASKS)[int(t)], int(r))]
-    proxy = start_proxy()
+    proxy, proxy_agent = None, "unset"
     total_replies = 0
     try:
         for idx, (arm, task, rep) in enumerate(order):
+            want = os.environ[AGENT_ARMS[arm]] if arm in AGENT_ARMS else None
+            if proxy is None or want != proxy_agent:
+                if proxy is not None:
+                    stop_proxy(proxy)
+                proxy, proxy_agent = start_proxy(want), want
             rec = run_one(arm, task, rep, idx)
             if rec["tool_loss"]:
                 log(f"tool loss in {rec['run']}; rerunning once")
@@ -240,12 +279,8 @@ def main():
                 break
             time.sleep(20)
     finally:
-        proxy.terminate()
-        try:
-            proxy.wait(15)
-        except subprocess.TimeoutExpired:
-            proxy.kill()
-        log("proxy stopped")
+        if proxy is not None:
+            stop_proxy(proxy)
 
 
 if __name__ == "__main__":
