@@ -122,15 +122,22 @@
    rounds (Retry-After ~547 s), 0 not-in-catalog, no throttle. Caveat: round 2 reused round 1's
    binding across the 6-min cooldown, so a fresh claim after a gap was not retested. Suite 2001 pass.
    Worker cleaned up (worktree, tab, /tmp home; branch kept).
-   All m365 workers done; no worktrees besides staging. Branches awaiting a merge decision:
-   fix/native-replay-discovery (fix 1), fix/tool-profile-none-free (none-free wait mode + 10-min
-   window), fix/native-tool-backstop (backstop, recommended stays separate and off).
+   Decision (2026-12-24): fix/tool-profile-none-free and fix/native-replay-discovery merged into
+   staging (57e6bd4, f8a8e00), no conflicts; base first-turn sentence unchanged; suite 2023 pass;
+   built in the main checkout. Both branches deleted. fix/native-tool-backstop kept, separate and off.
+   The uncommitted handler.ts debug logging is stashed as stash@{0} ("pre-merge debug logging in
+   handler.ts, superseded by cefd92d"); cefd92d now logs the same rejection reasons.
+   :4141 restart (separate approval): pid 65148, started by scripts/profiles.mjs, env from
+   ~/.config/opencode-m365/prod.env (caller env wins). Add M365_NATIVE_REPLAY_DISCOVERY=1 and
+   M365_TOOL_PROFILE_NONE_FREE=wait; M365_TOOL_PROFILE_IDLE_MS unset, so the 10-min default applies.
+   The running process also carries M365_DEBUG, M365_TRACE, M365_DUMP_FRAMES, M365_BACKENDS=chat,
+   M365_AVOID_THROTTLING and M365_PROSE_SUPERVISOR_* from its caller, not prod.env.
    Open proposal: native turns bypass awaitTurnBudget.
    m365-wt-backstop removed by the top coordinator (branch fix/native-tool-backstop kept, c09abee).
    Rule 16: remove m365-wt-nonefree and m365-wt-replay-discovery as soon as each worker's report is
    committed and reported; branches stay.
-2. Debug lines in handler.ts: stay uncommitted until item 1 is resolved; never part of a
-   coordinator commit.
+2. Debug lines in handler.ts: stashed (stash@{0}), superseded by cefd92d. Drop the stash once the
+   restarted :4141 logs rejection reasons as expected.
 
 ## Done
 - 2026-12-24: `.coordinator/` and `BOARD.md` initialised (e13063d), pushed to `fork/staging`.
