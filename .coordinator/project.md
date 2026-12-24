@@ -55,6 +55,11 @@
   +1.7 s, CoT +151 chars (p=0.03), no unset/invalid control. "careful" +1.1 s TTFC (n=20, p=0.01);
   plan+verify ~2x longer answers, TTFC unchanged. Cut: Q3, full hard Q2. Q2 kill failed: 10 turns
   overlapped 7 calibration turns (no throttle). Cleaned up (worktree, tab, registry; branch kept).
+- Agentic harness instructions + aux no CoT (owner go-ahead msg_8f04cbe3b291): worker
+  m365-agentic-aux-worker, dispatch ctx_ee4324641782, task task_7bf50654213f, worktree
+  m365-wt-agentic-aux off staging, branch feat/agentic-instructions-aux-no-cot. Republish to the live
+  T_eaf7f8e8 agent approved. Coordinator merges into local staging when green; no push; owner
+  restarts :4141 (needed for the aux change).
 
 ## Dev instance
 - :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
