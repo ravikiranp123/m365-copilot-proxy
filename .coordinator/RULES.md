@@ -20,6 +20,15 @@ Shared rules: /Users/ravi/projects/.coordinator/RULES.md (read first; they win o
 - `pnpm build` then `pnpm test` (unit, no network). Never run `pnpm test:live` or bench sweeps
   without approval: they spend M365 quota.
 
+## Dev instance (:4241)
+- Live checks run on the dev instance on port 4241 (public origin copilot-harness-dev.ravimakes.com,
+  dev agent from `~/.config/opencode-m365/harness/dev.env`). The repo coordinator may build, start,
+  stop and restart it at any time without approval.
+- Production on :4141 (and the New API route to it) stays untouched unless approved: no rebuild,
+  restart or config change there.
+- The dev instance runs from a worktree's build with its own config dir copy (`M365_CONFIG_DIR`), never
+  the live `~/.config/opencode-m365` directory that :4141 uses.
+
 ## Live state
 - Never commit `config/profiles.json`, `secrets.json` or other live config/keys.
 - Do not rewrite live config into a new schema while the running gateway/workers are the old build.

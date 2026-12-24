@@ -19,6 +19,10 @@
   `feat/client-session-identity` and `feat/native-mcp-tools` exist on `fork` for upstream PRs.
 - No Orca orchestration messages pending for this thread.
 
+## Dev instance
+- :4241 is the dev instance for live checks; this coordinator may build/start/stop/restart it
+  freely. :4141 is production: changes need approval. Details in RULES.md.
+
 ## Open
 1. Tools-not-found bug: after a proxy restart every turn starts a fresh M365 conversation
    (`SessionPool.resolve` miss, `packages/proxy-lib/src/handler.ts` ~446-452), and on those
@@ -30,6 +34,12 @@
    2026-12-24: read-only root-cause report sent to the top coordinator
    (briefs/2026-12-24-tool-loss-report.md). Proposed: turn-0 no-discovery detect+retry, identical
    re-send kept in the same conversation, turn-0 wording A/B later. Awaiting approval.
+   Direction: discovery-first turn-0 wording is the fix; A dropped; C held. Built in worktree
+   ../m365-wt-discovery, branch fix/native-first-turn-discovery, c1d963b (54 tests pass).
+   Option A and option C (regenerate) dropped. Instrumentation added on the same branch
+   (cefd92d): fresh reason per conversation, per-turn start/end lines with discovery sentence,
+   /mcp transport lines per cid, rejected callbacks, tool frames vs tools/call. Full unit suite
+   2013 pass. Next: live check on :4241 from this branch.
 2. Debug lines in handler.ts: stay uncommitted until item 1 is resolved; never part of a
    coordinator commit.
 
