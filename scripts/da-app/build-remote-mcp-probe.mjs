@@ -110,6 +110,94 @@ export function buildRemoteMcpPackage({ environment, origin = environments.produ
   return { packageDir, zipPath, version, agentId: config.agentId, namespace: config.namespace };
 }
 
+// RAI A/B test packages: same icons/plugin shape as the agentic reference, but
+// each carries ONE variant's instructions and a fresh app/agent identity, so an
+// admin-center upload isolates which instruction wording trips RAI validation.
+// Identity and the variant instructions are the ONLY things that differ between
+// packages; name is neutral ("Harness RAI Test R<n>"), description and
+// description_for_model are identical across every package. Output goes to an
+// explicit test directory OUTSIDE the repo (never prod/dev/agentic paths), so
+// this function never touches the checked-in package artifacts.
+const raiTestReference = join(here, 'harness-agentic');
+const RAI_TEST_METADATA = {
+  description: {
+    short: 'Internal test agent for packaging validation.',
+    full: 'Internal test agent used to validate packaging and is not intended for distribution.',
+  },
+  agentDescription: 'Internal test agent used to validate packaging.',
+  descriptionForHuman: 'Provides workspace tools through a connected MCP service.',
+  descriptionForModel: 'Use the available tools provided by this MCP service to inspect files, run commands, and complete tasks requested in the conversation.',
+  namespace: 'workspace',
+};
+
+export function buildRaiTestPackage({ variant, appId, agentId, actionId, instructions, origin = environments.agentic.origin, version = '1.0.0', keyFile = process.env.M365_PROXY_KEY_FILE, outputDir } = {}) {
+  if (!variant || !/^R\d+$/.test(variant)) throw new Error('Pass a variant label like "R0".');
+  if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Pass the variant instructions text.');
+  if (instructions.length > 8000) throw new Error(`Instructions for ${variant} exceed 8000 characters (${instructions.length}).`);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(appId ?? '')) throw new Error('Pass a GUID app id.');
+  if (!/^[A-Za-z][A-Za-z0-9]{2,63}$/.test(agentId ?? '')) throw new Error('Pass an alphanumeric agent id.');
+  if (!/^[A-Za-z][A-Za-z0-9]{2,63}$/.test(actionId ?? '')) throw new Error('Pass an alphanumeric action id.');
+  if (!outputDir) throw new Error('Pass an outputDir for the RAI test packages.');
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Use a three-part numeric package version.');
+  if (!keyFile) throw new Error('Set M365_PROXY_KEY_FILE to the shared protected key file.');
+  let key;
+  try { key = readFileSync(keyFile, 'utf8').trim(); }
+  catch { throw new Error('Cannot read the shared key file.'); }
+  if (!/^[A-Za-z0-9_-]{32,256}$/.test(key)) throw new Error('The MCP path key must be a URL-safe token of at least 32 characters.');
+
+  const name = `Harness RAI Test ${variant}`;
+  const output = resolve(outputDir);
+  const packageDir = join(output, `pkg-${variant}`);
+  const zipPath = join(output, `rai-test-${variant}.zip`);
+  for (const path of [packageDir, zipPath]) {
+    try { if (lstatSync(path).isSymbolicLink()) throw new Error('Refusing a symlink package destination.'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+
+  const manifest = JSON.parse(readFileSync(join(raiTestReference, 'manifest.json'), 'utf8'));
+  manifest.id = appId;
+  manifest.version = version;
+  manifest.name = { short: name, full: name };
+  manifest.description = { ...RAI_TEST_METADATA.description };
+  manifest.developer.name = 'Copilot Harness';
+  manifest.developer.websiteUrl = origin;
+  manifest.developer.privacyUrl = `${origin}/privacy`;
+  manifest.developer.termsOfUseUrl = `${origin}/terms`;
+  manifest.validDomains = [new URL(origin).hostname];
+  manifest.copilotAgents.declarativeAgents = [{ id: agentId, file: 'declarativeAgent.json' }];
+  const agent = JSON.parse(readFileSync(join(raiTestReference, 'agent.json'), 'utf8'));
+  agent.name = name;
+  agent.description = RAI_TEST_METADATA.agentDescription;
+  agent.instructions = instructions;
+  agent.actions = [{ id: actionId, file: 'ai-plugin.json' }];
+  const plugin = JSON.parse(readFileSync(join(raiTestReference, 'plugin.json'), 'utf8'));
+  plugin.name_for_human = 'Workspace Tools';
+  plugin.description_for_human = RAI_TEST_METADATA.descriptionForHuman;
+  plugin.description_for_model = RAI_TEST_METADATA.descriptionForModel;
+  plugin.namespace = RAI_TEST_METADATA.namespace;
+  plugin.runtimes[0].spec.url = `${origin}/${key}/mcp`;
+
+  mkdirSync(output, { recursive: true });
+  const staging = mkdtempSync(join(output, '.rai-test-'));
+  chmodSync(staging, 0o700);
+  try {
+    for (const [memberName, value] of Object.entries({ 'manifest.json': manifest, 'declarativeAgent.json': agent, 'ai-plugin.json': plugin })) {
+      writeFileSync(join(staging, memberName), JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+    }
+    for (const memberName of ['color.png', 'outline.png']) writeFileSync(join(staging, memberName), readFileSync(join(raiTestReference, memberName)), { mode: 0o600 });
+    const stagedZip = join(staging, 'package.zip');
+    execFileSync('zip', ['-q', '-j', '-FS', '-X', stagedZip, ...members.map(memberName => join(staging, memberName))], { stdio: 'pipe' });
+    chmodSync(stagedZip, 0o600);
+    rmSync(packageDir, { recursive: true, force: true });
+    mkdirSync(packageDir, { mode: 0o700 });
+    chmodSync(packageDir, 0o700);
+    for (const memberName of members) renameSync(join(staging, memberName), join(packageDir, memberName));
+    renameSync(stagedZip, zipPath);
+    chmodSync(zipPath, 0o600);
+  } finally { rmSync(staging, { recursive: true, force: true }); }
+  return { variant, name, appId, agentId, actionId, version, packageDir, zipPath, chars: instructions.length };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     if (process.argv.length > 5) throw new Error('Usage: build-remote-mcp-probe.mjs [origin|environment] [version] [zip-filename]');
