@@ -147,6 +147,11 @@
   m365-agentic-101-worker (Opus 4.8), dispatch ctx_428b390631dc, branch build/harness-agentic-pkg-1.0.1.
   Instructions experiment: V13 = 1.0.1 text (42 runs); V2, V6, V8, V11, V12, B marked not publishable;
   winner must be publishable.
+- RAI upload A/B (owner go-ahead msg_5f844fce8a15): worker m365-rai-ab-worker (Opus 4.8), dispatch
+  ctx_05810c326fe3, task task_0e4c6beda194, branch exp/rai-upload-ab. Step 0: can `wiqd agent validate
+  --mode package` reproduce RAI verdicts (R1 fail, R0 pass)? Else 13 packages R0-R12 (new app/agent id
+  each) in ~/.config/opencode-m365/harness/rai-ab/ for owner uploads; report after verdicts, with the list
+  of passing test apps to delete.
 - Max tool calls per turn experiment (owner 20:35 local): worker m365-max-tools-worker (Opus 4.8), dispatch
   ctx_c47af0e57e79, branch exp/max-tools-per-turn. Part 1 offline: prove no 20-limit text of ours (my
   grep: none; only M365_NATIVE_TURN_CALL_LIMIT=99). Part 2 on :4241 after the instructions experiment:
