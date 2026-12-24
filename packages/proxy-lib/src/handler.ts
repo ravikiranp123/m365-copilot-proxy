@@ -82,6 +82,7 @@ import { chatImageDir, renderImagesMarkdown, withoutInlineImages } from "./chat-
 import { maxTurnParts, planFullPrompt, planText, turnChunkBytes } from "./replay.js";
 import { estimateTokens, reportsUsage } from "./usage.js";
 import { McpToolBridge } from "./mcp-bridge.js";
+import { describeRejection, freshReason, tailSignature, type FreshReason, type PooledConversation } from "./resolve-trace.js";
 import { tryNativeTurn, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
 import { PRIORITY_ACCESS_EXHAUSTED_HEADER, anyProfileHasNativeAgent, profileRegistryFromEnv, withProfile } from "./profile-registry.js";
 import { conversationTtlMs } from "./conversation-ttl.js";
@@ -264,6 +265,11 @@ export interface ConversationState {
   /** The native MCP turn held open across HTTP requests, when one is in flight
    *  (M365_NATIVE_MCP_AGENT_ID). Null on the prompt-emulated path. */
   nativeTurn?: NativeTurn | null;
+  /** tailSignature of the last request resolved to this conversation, so a
+   *  passed-over conversation's log line shows how the client changed its history. */
+  sentTail?: string;
+  /** Why resolve opened this conversation (logged on its first native turn). */
+  freshReason?: FreshReason;
 }
 
 /** A fresh conversation state around `session`, with every field at its opening
@@ -282,6 +288,17 @@ export function freshConversationState(session: TurnSession, runtime: boolean): 
     runtime,
     activeRequests: 0,
     rewrites: new Map(),
+  };
+}
+
+/** A pooled conversation as resolve-trace.ts reads it. */
+function pooledView(s: ConversationState): PooledConversation {
+  return {
+    cid: s.session.conversationId,
+    activeRequests: s.activeRequests,
+    sentMessageCount: s.sentMessageCount,
+    lastReply: s.lastReply,
+    sentTail: s.sentTail,
   };
 }
 
@@ -451,8 +468,10 @@ export class SessionPool {
       ?? (bucket.length === 1 ? candidates[0] : undefined);
     if (own) {
       own.lastAccessedAt = Date.now();
+      own.sentTail = tailSignature(messages);
       return own;
     }
+    const tail = tailSignature(messages);
 
     // Not a continuation of any of them: a new session that shares the first
     // user message — two pi sessions opened with the same prompt, even in
@@ -468,14 +487,26 @@ export class SessionPool {
     // the harness holds is lost.
     this.evictOverflow();
     const current = this.conversations.get(fingerprint) ?? [];
-    if (current.length) log.info(`Conversation ${fingerprint}: not a continuation of the ${current.length} on this first message, starting a fresh M365 conversation`);
-    else log.info(`New conversation ${fingerprint}, ${this.size} active`);
+    const reason = freshReason(messages, current.map(pooledView));
+    if (current.length) {
+      log.info(`Conversation ${fingerprint}: not a continuation of the ${current.length} on this first message, starting a fresh M365 conversation (${reason})`);
+      // Why each pooled conversation was passed over, and its stored tail next to
+      // the request's, so a dropped or rewritten message shows at a glance.
+      for (const s of current) {
+        const echoed = messages.length > s.sentMessageCount ? replyKey(messages[s.sentMessageCount]) : null;
+        log.info(`Conversation ${fingerprint}: ${describeRejection(pooledView(s), messages, echoed)}`);
+      }
+    } else {
+      log.info(`New conversation ${fingerprint}, ${this.size} active (${reason}, ${messages.length} messages)`);
+    }
     log.debug(`Conversation ${fingerprint} session key source: ${sessionKeySource}`);
     const runtime = backend !== "chat";
     const state = freshConversationState(
       runtime ? new AetherSession({ mode: backend }) : new ModelSession(this.sessionOptions),
       runtime,
     );
+    state.sentTail = tail;
+    state.freshReason = reason;
     current.push(state);
     this.conversations.set(fingerprint, current);
     this.scheduleRuntimeSweep();

@@ -16,14 +16,17 @@
  * events into one queue a response pump drains.
  */
 
-import { type CopilotStream, type Message, getTransport, ModelSession } from "@m365-copilot/core";
+import { type CopilotStream, type Message, getTransport, ModelSession, createLogger, clearToolFrames, toolFrameCount } from "@m365-copilot/core";
+import { nativeToolOutcome } from "./resolve-trace.js";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
-import { formatNativeMcpPrompt } from "./mcp-prompt.js";
+import { formatNativeMcpPrompt, replayDiscoveryApplies } from "./mcp-prompt.js";
 import { paidTurnDirective } from "./native-turn-directive.js";
 import { streamErrorsAsText, streamErrorText } from "./harness.js";
 import { joinInterjections, shouldReleaseOpenTurn, steerResendGraceMs, type SteerState } from "./native-steer.js";
 import type { NativeTool } from "./mcp-bridge.js";
 import { currentToolRoute } from "./tool-bindings.js";
+
+const log = createLogger("native-mcp");
 
 /** The configured native agent id, or undefined when the path is off. */
 export function nativeMcpAgentId(env: Record<string, string | undefined> = process.env): string | undefined {
@@ -189,6 +192,16 @@ export class NativeTurn {
     }
   }
 
+  /** Log what reached /mcp during this M365 turn next to M365's own tool frames,
+   *  so a call the model made that never reached the proxy shows. */
+  logEnd(text: string, outcome: string): void {
+    const traffic = this.bridge.trafficFor(this.cid);
+    const frames = toolFrameCount(this.cid);
+    const verdict = nativeToolOutcome({ calls: traffic.calls, frames, text });
+    log.info(`native turn end cid=${this.cid} outcome=${outcome} tools/list=${traffic.lists} tools/call=${traffic.calls} m365ToolFrames=${frames} completedCalls=${this.toolCallsCompleted} replyChars=${text.length} tools=${verdict}`);
+    clearToolFrames(this.cid);
+  }
+
   get isFinished(): boolean {
     return this.finished;
   }
@@ -219,8 +232,8 @@ export function trailingToolResults(messages: Message[]): Message[] {
 /** Build the prompt text for a fresh native turn. The transport decides the
  *  continuation hint (per-transport config overlay); a paid/metered model gets
  *  the turn-budget directive when M365_PAID_TURN_PROMPT is on (off by default). */
-export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string, alwaysHint = false): string {
-  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransport(), alwaysHint);
+export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string, alwaysHint = false, replayDiscovery = false): string {
+  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransport(), alwaysHint, replayDiscovery);
   const directive = paidTurnDirective(model, tools);
   return directive ? `${base}\n\n${directive}` : base;
 }
@@ -245,6 +258,8 @@ export interface NativeConvState {
   /** replyKey of the last reply (the tool-call id on a tool_calls turn, else the
    *  trimmed text), so SessionPool.resolve matches this conversation's follow-up. */
   lastReply: string | null;
+  /** Why SessionPool.resolve opened this conversation (resolve-trace.ts). */
+  freshReason?: string;
   /** Steering: queued interjection messages held on the open turn, released only
    *  at a boundary (native-steer.ts). Undefined/empty when none are queued. */
   heldInterjections?: Message[];
@@ -501,6 +516,7 @@ export async function handleNativeMcpCompletion(
     const tools = toNativeTools(body.tools);
     bridge.registerTools(cid, tools, toolRoute);
     bridge.startTurn(cid);
+    clearToolFrames(cid);
     // The conversation's first native turn: no messages sent yet AND the session
     // has run no native turn in this conversation (nativeTurnCount, which
     // newConversation resets — so it survives a reconnect that leaves
@@ -511,7 +527,9 @@ export async function handleNativeMcpCompletion(
     // interjections are prepended so the model reads them this turn. A rolled-over
     // turn sends the held call's result, with the continuation sentence always.
     const toSend = [...carried, ...(rolled ?? (firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount)))];
-    const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled);
+    const replayDiscovery = replayDiscoveryApplies(firstTurn, conv.freshReason);
+    const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled, replayDiscovery);
+    log.info(`native turn start cid=${cid} turn=${conv.session.nativeTurnCount ?? 0} isFirst=${firstTurn} fresh=${firstTurn ? conv.freshReason ?? "unknown" : "no"} discoverySentence=${firstTurn ? "injected" : "no"} replayDiscovery=${replayDiscovery ? "on" : "off"} tools=${tools.length} sending=${toSend.length}/${body.messages.length}${rolled ? " rollover" : ""}${carried.length ? ` carried=${carried.length}` : ""}`);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
     // Count CoT blocks for the thinking-block release rule (steering rule b): once
@@ -652,6 +670,7 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
             streamedAny = true;
             send({ ...base, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] });
           });
+          if (outcome.kind !== "tool_calls") current.logEnd(text, outcome.kind);
           if (outcome.kind === "tool_calls") {
             send({ ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...openAiToolCall(outcome.call) }] }, finish_reason: null }] });
             send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
@@ -716,6 +735,7 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
     for (;;) {
       let text = "";
       const outcome = await current.pump((delta) => { text += delta; });
+      if (outcome.kind !== "tool_calls") current.logEnd(text, outcome.kind);
       if (outcome.kind === "tool_calls") {
         noteReply(conv, { callId: outcome.call.callId });
         return jsonResponse(200, {

@@ -41,6 +41,7 @@ import { createLogger, trunc, FRAME_DIR } from "./log.js";
 import { recordThrottle, recordTurn } from "./turn-budget.js";
 import { parseMetering, meteredAllowance, noteMeteringReading, METERED_BUDGETS, type MeteredBudget } from "./priority-access.js";
 import { recordMetering } from "./metering-store.js";
+import { isToolFrame, noteToolFrame } from "./tool-frames.js";
 
 const RS = "\x1E";
 const log = createLogger("session");
@@ -1351,6 +1352,14 @@ export class CopilotSession {
       // One streaming update: a Chathub `update` invocation's argument, or a
       // StreamHub `message_part` item's.
       const handleUpdateArg = (arg: unknown) => {
+        // The model's tool invocations as M365 records them, counted per
+        // conversation against the tools/calls that reach /mcp (tool-frames.ts).
+        if (arg && typeof arg === "object" && "messages" in arg && Array.isArray(arg.messages)) {
+          for (const m of arg.messages) {
+            if (!isToolFrame(m) || !m || typeof m !== "object" || !("messageId" in m) || typeof m.messageId !== "string") continue;
+            if (noteToolFrame(conversationId, m.messageId)) log.info(`M365 tool frame cid=${conversationId} messageId=${m.messageId}`);
+          }
+        }
         const delta = DeltaUpdate.safeParse(arg);
         if (delta.success) {
           composer.delta(delta.data.writeAtCursor);

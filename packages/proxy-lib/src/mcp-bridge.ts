@@ -99,8 +99,17 @@ export interface McpToolBridgeOptions {
   timeoutMs?: number;
 }
 
+/** `/mcp` traffic for one conversation since its current turn started. */
+export interface McpTraffic {
+  lists: number;
+  calls: number;
+}
+
 export class McpToolBridge {
   private readonly cids = new Map<string, CidState>();
+  /** Kept apart from `cids`: a tools/list can reach a cid the bridge has no
+   *  catalog for, and that is exactly what the per-turn summary has to show. */
+  private readonly traffic = new Map<string, McpTraffic>();
   private readonly timeoutMs: number;
 
   constructor(options: McpToolBridgeOptions = {}) {
@@ -138,6 +147,20 @@ export class McpToolBridge {
     return this.cids.has(cid);
   }
 
+  /** Count a tools/list or tools/call that reached the handler for `cid`. */
+  noteTraffic(cid: string, kind: "list" | "call"): void {
+    const t = this.traffic.get(cid) ?? { lists: 0, calls: 0 };
+    if (kind === "list") t.lists++;
+    else t.calls++;
+    this.traffic.set(cid, t);
+  }
+
+  /** `/mcp` traffic for `cid` since its current turn started. */
+  trafficFor(cid: string): McpTraffic {
+    const t = this.traffic.get(cid);
+    return t ? { ...t } : { lists: 0, calls: 0 };
+  }
+
   /** Whether `callId` is a tool call parked (held) in any conversation right now. */
   isCallParked(callId: string): boolean {
     for (const s of this.cids.values()) if (s.pending.has(callId)) return true;
@@ -154,6 +177,7 @@ export class McpToolBridge {
     s.pending.clear();
     s.events.length = 0;
     s.waiters.length = 0;
+    this.traffic.delete(cid);
   }
 
   /** Park a tool call; the promise resolves when the client returns its result. */
@@ -202,6 +226,7 @@ export class McpToolBridge {
     const s = this.cids.get(cid);
     if (!s || s.pending.size > 0) return;
     this.cids.delete(cid);
+    this.traffic.delete(cid);
   }
 
   /** The next event for a conversation; waits when none is queued. */

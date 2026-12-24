@@ -9,6 +9,11 @@
  *     right before the latest user message when the turn carries earlier
  *     history (a fresh M365 thread re-sent the conversation after a restart,
  *     model switch or compaction), where the first copy sits far above it;
+ *   - turn 0 of a thread that replays earlier history (fresh reason
+ *     `history-without-pool` or `resolve-miss`), with
+ *     `M365_NATIVE_REPLAY_DISCOVERY=1`: a second sentence after the first, in
+ *     both places, saying the workspace tools load through tool search first
+ *     (replay-shape matrix: first-call loading 1/6 → 6/6);
  *   - turn ≥1, for a model whose continuation hint is on: one sentence saying
  *     the conversation's tools can be called again directly, with no re-discovery.
  *
@@ -17,7 +22,7 @@
  * strings.
  */
 
-import { formatMessages, nativeSettings, type Message, type NativeTransport } from "@m365-copilot/core";
+import { envFlag, formatMessages, nativeSettings, type Message, type NativeTransport } from "@m365-copilot/core";
 import type { NativeTool } from "./mcp-bridge.js";
 
 /** Turn-0 sentence; `{tools}` is replaced with the `workspace_<name>` list.
@@ -31,8 +36,29 @@ export const NATIVE_MCP_FIRST_TURN_TEMPLATE =
 export const NATIVE_MCP_CONTINUATION_SENTENCE =
   "The tools from earlier in this conversation stay available directly as workspace tools, with no need to list them again.";
 
+/** Turn-0 sentence appended on a thread that replays earlier history, where the
+ *  model otherwise calls a workspace tool before M365 has loaded it. Descriptive,
+ *  appended to the first-turn sentence rather than replacing it. */
+export const NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE =
+  "In a new thread these workspace tools load through tool search (api_tool_search_tools), so a tool search comes before the first workspace call.";
+
 /** Every exported prompt string, for the disengage-gate guard test. */
-export const NATIVE_MCP_PROMPT_STRINGS = [NATIVE_MCP_FIRST_TURN_TEMPLATE, NATIVE_MCP_CONTINUATION_SENTENCE];
+export const NATIVE_MCP_PROMPT_STRINGS = [
+  NATIVE_MCP_FIRST_TURN_TEMPLATE,
+  NATIVE_MCP_CONTINUATION_SENTENCE,
+  NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE,
+];
+
+/** Whether turn 0 gets the replay discovery sentence: the flag is on, the turn
+ *  opens the M365 conversation, and the conversation replays earlier history. */
+export function replayDiscoveryApplies(
+  isFirstTurn: boolean,
+  freshReason: string | undefined,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const replays = freshReason === "history-without-pool" || freshReason === "resolve-miss";
+  return isFirstTurn && replays && envFlag("M365_NATIVE_REPLAY_DISCOVERY", false, env);
+}
 
 /** The `workspace_<name>` identifier for each tool, as the model sees it. */
 export function nativeMcpToolNames(tools: NativeTool[]): string[] {
@@ -53,9 +79,13 @@ export function formatNativeMcpPrompt(
   /** Send the continuation sentence whatever the model's setting: a turn the
    *  proxy opened itself (rollover) must not leave the model to rediscover tools. */
   alwaysHint = false,
+  /** Turn 0 of a replayed thread: append the replay discovery sentence. */
+  replayDiscovery = false,
 ): string {
   const sentence = isFirstTurn
-    ? firstTurnSentence(tools)
+    ? replayDiscovery
+      ? `${firstTurnSentence(tools)} ${NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE}`
+      : firstTurnSentence(tools)
     : alwaysHint || nativeSettings(model, transport).continuationHint
       ? NATIVE_MCP_CONTINUATION_SENTENCE
       : null;

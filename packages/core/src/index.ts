@@ -11,6 +11,7 @@ export {
 // Native MCP, tool-permissions, profile browser and per-model config: one barrel
 // so upstream `index.ts` carries a single native export line (merge-friendly).
 export * from "./native/index.js";
+export { isToolFrame, noteToolFrame, toolFrameCount, clearToolFrames } from "./tool-frames.js";
 
 export { CachePersistenceError } from "./storage.js";
 

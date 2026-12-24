@@ -40,6 +40,9 @@ export interface NativeMcpHandlerOptions {
   /** Tool traffic for a routed conversation (profiles on): keeps its profile's
    *  tool-profile binding alive; defaults to the process profile registry. */
   onToolTraffic?: (route: ToolRoute, kind: "list" | "call-start" | "call-end") => void;
+  /** Sink for the transport line of each /mcp request (JSON-RPC methods, status,
+   *  SSE close); defaults to the debug log at info. */
+  onTransport?: (message: string) => void;
 }
 
 /** The conversation id header Microsoft sends on every MCP callback. */
@@ -72,8 +75,9 @@ export function createNativeMcpHandler(
   const onEvent = options.onEvent ?? ((m: string) => log.info(m));
   const keepAliveMs = options.keepAliveMs ?? nativeMcpKeepaliveMs();
   const onToolTraffic = options.onToolTraffic ?? ((route, kind) => profileRegistryFromEnv()?.noteToolTraffic(route, kind));
+  const onTransport = options.onTransport ?? ((m: string) => log.info(m));
 
-  return createMcpHandler((ctx) => {
+  const inner = createMcpHandler((ctx) => {
     const cid = conversationIdOf(ctx);
     const tools = (cid && bridge.toolsFor(cid)) || [];
     const server = new McpServer({ name: "m365-copilot-proxy", version: "1.0.0" }, { capabilities: { tools: {} } });
@@ -84,13 +88,15 @@ export function createNativeMcpHandler(
     const route = cid ? bridge.routeFor(cid) : undefined;
 
     low.setRequestHandler("tools/list", async () => {
-      onEvent(`tools/list cid=${cid ?? "none"} tools=${tools.length}${readonly ? " readOnlyHint=on" : ""}`);
+      onEvent(`tools/list cid=${cid ?? "none"} tools=${tools.length}${readonly ? " readOnlyHint=on" : ""}${cid && !bridge.hasConversation(cid) ? " (no catalog registered for this cid)" : ""}`);
+      if (cid) bridge.noteTraffic(cid, "list");
       if (route) onToolTraffic(route, "list");
       return { tools: tools.map((tool) => listedTool(tool, readonly)) };
     });
 
     low.setRequestHandler("tools/call", async (request: CallToolRequest): Promise<ToolCallResult> => {
       const name = request.params.name;
+      if (cid) bridge.noteTraffic(cid, "call");
       if (!cid || !bridge.hasConversation(cid)) {
         onEvent(`tools/call cid=${cid ?? "none"} name=${name} → unknown conversation`);
         // An unknown conversation is an MCP error, not a tool result.
@@ -116,6 +122,58 @@ export function createNativeMcpHandler(
     // (keepAliveMs, default 15 s) until the client returns the result; otherwise a
     // long-held call would idle out on Microsoft's side with no bytes on the wire.
   }, { responseMode: "sse", keepAliveMs });
+
+  return {
+    close: () => inner.close(),
+    async fetch(request: Request, options?: Parameters<typeof inner.fetch>[1]): Promise<Response> {
+      const started = Date.now();
+      const cid = request.headers.get(CID_HEADER)?.trim() || "none";
+      const methods = rpcMethods(await request.clone().text().catch(() => ""));
+      const res = await inner.fetch(request, options);
+      const head = `/mcp cid=${cid} methods=${methods.join(",") || "?"} status=${res.status}`;
+      if (!res.body || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
+        onTransport(`${head} (no stream)`);
+        return res;
+      }
+      onTransport(`${head} SSE open`);
+      // How each SSE ends: completed, or cancelled by the caller (M365 hung up).
+      const label = `/mcp cid=${cid} methods=${methods.join(",") || "?"}`;
+      const reader = res.body.getReader();
+      const watched = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          const { done, value } = await reader.read();
+          if (done) {
+            onTransport(`${label} SSE closed after ${Date.now() - started} ms`);
+            controller.close();
+            return;
+          }
+          controller.enqueue(value);
+        },
+        cancel(reason) {
+          onTransport(`${label} SSE cancelled by the caller after ${Date.now() - started} ms: ${String(reason ?? "no reason")}`);
+          return reader.cancel(reason);
+        },
+      });
+      return new Response(watched, { status: res.status, statusText: res.statusText, headers: res.headers });
+    },
+  };
+}
+
+/** The JSON-RPC method names in an /mcp request body (one message or a batch);
+ *  empty when the body is not JSON-RPC. */
+export function rpcMethods(body: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return [];
+  }
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  const methods: string[] = [];
+  for (const item of items) {
+    if (item && typeof item === "object" && "method" in item && typeof item.method === "string") methods.push(item.method);
+  }
+  return methods;
 }
 
 function listedTool(tool: NativeTool, readonly: boolean): Record<string, unknown> {

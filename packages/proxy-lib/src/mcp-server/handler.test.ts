@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { McpToolBridge } from "../mcp-bridge.js";
-import { createNativeMcpHandler } from "./handler.js";
+import { createNativeMcpHandler, rpcMethods } from "./handler.js";
 
 const CID = "cid-123";
 
 function connect(
   bridge: McpToolBridge,
   headers: Record<string, string> = { "x-microsoft-ai-conversationid": CID },
-  options: { readonlyHint?: boolean; onEvent?: (m: string) => void; keepAliveMs?: number } = {},
+  options: { readonlyHint?: boolean; onEvent?: (m: string) => void; keepAliveMs?: number; onTransport?: (m: string) => void } = {},
 ) {
   const handler = createNativeMcpHandler(bridge, options);
   const transport = new StreamableHTTPClientTransport(new URL("http://proxy.local/mcp"), {
@@ -37,6 +37,31 @@ describe("native MCP handler logging", () => {
     await client.close();
     expect(events.some((e) => /tools\/list/.test(e) && e.includes(CID))).toBe(true);
     expect(events.some((e) => /tools\/call/.test(e) && e.includes("bash"))).toBe(true);
+  });
+});
+
+describe("native MCP transport diagnostics", () => {
+  it("reads JSON-RPC method names from one message or a batch, and none from other bodies", () => {
+    expect(rpcMethods(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }))).toEqual(["tools/list"]);
+    expect(rpcMethods(JSON.stringify([{ method: "initialize" }, { method: "notifications/initialized" }]))).toEqual(["initialize", "notifications/initialized"]);
+    expect(rpcMethods("not json")).toEqual([]);
+  });
+
+  it("logs each /mcp request's methods and counts tools/list and tools/call per cid, a catalog-less cid included", async () => {
+    const transportLines: string[] = [];
+    const events: string[] = [];
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    // No catalog registered: the list still counts, and its line says so.
+    const { client, transport } = connect(bridge, { "x-microsoft-ai-conversationid": CID }, { onEvent: (m) => events.push(m), onTransport: (m) => transportLines.push(m) });
+    await client.connect(transport);
+    await client.listTools();
+    await client.close();
+    expect(transportLines.some((l) => l.includes(`cid=${CID}`) && l.includes("methods=initialize"))).toBe(true);
+    expect(transportLines.some((l) => l.includes("methods=tools/list"))).toBe(true);
+    expect(events.some((e) => e.includes("no catalog registered for this cid"))).toBe(true);
+    expect(bridge.trafficFor(CID)).toEqual({ lists: 1, calls: 0 });
+    bridge.startTurn(CID);
+    expect(bridge.trafficFor(CID)).toEqual({ lists: 0, calls: 0 });
   });
 });
 

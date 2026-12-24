@@ -7,7 +7,10 @@
  * the keyless setup. Anything malformed is refused.
  */
 
+import { createLogger } from "@m365-copilot/core";
 import { sameKey, type AccessDecision } from "./access.js";
+
+const log = createLogger("mcp");
 
 /** How a request path relates to the MCP callback endpoint. */
 export type McpPathKind = "bare" | "keyed" | "invalid" | "none";
@@ -44,10 +47,14 @@ export function classifyMcpPath(pathname: string): { kind: McpPathKind; key?: st
 export function checkMcpAccessForPath(pathname: string, proxyKey: string | undefined): AccessDecision | null {
   const mcp = classifyMcpPath(pathname);
   if (mcp.kind === "none") return null;
-  const deny: AccessDecision = { kind: "deny", status: 401, message: "Missing or wrong MCP key." };
-  if (mcp.kind === "invalid") return deny;
-  if (mcp.kind === "bare") return proxyKey ? deny : { kind: "allow" };
+  const deny = (why: string): AccessDecision => {
+    // A callback refused here never reaches the tools handler; say so, without the key.
+    log.info(`/mcp callback rejected before the tools handler: ${why} (path kind ${mcp.kind})`);
+    return { kind: "deny", status: 401, message: "Missing or wrong MCP key." };
+  };
+  if (mcp.kind === "invalid") return deny("not a clean MCP path");
+  if (mcp.kind === "bare") return proxyKey ? deny("bare /mcp while a proxy key is set") : { kind: "allow" };
   // keyed
-  if (!proxyKey || !mcp.key) return deny;
-  return sameKey(mcp.key, encodeURIComponent(proxyKey)) ? { kind: "allow" } : deny;
+  if (!proxyKey || !mcp.key) return deny("keyed path without a configured proxy key");
+  return sameKey(mcp.key, encodeURIComponent(proxyKey)) ? { kind: "allow" } : deny("wrong key in the path");
 }
