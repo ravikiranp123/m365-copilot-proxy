@@ -1,5 +1,19 @@
-import { describe, it, expect } from "vitest";
-import { createApp } from "./index.js";
+import { afterAll, beforeAll, describe, it, expect, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { currentAccount } from "@m365-copilot/core";
+import type * as ResponsesModule from "./responses.js";
+import type * as MessagesModule from "./messages.js";
+
+// Only the two native endpoints' handlers are replaced (offline); the live suite
+// below uses /v1/chat/completions and /v1/models, which stay real.
+const served = () => new Response(JSON.stringify({ profile: currentAccount().name }), { headers: { "Content-Type": "application/json" } });
+vi.mock("./responses.js", async (importActual) => ({ ...(await importActual<typeof ResponsesModule>()), handleResponses: vi.fn(async () => served()) }));
+vi.mock("./messages.js", async (importActual) => ({ ...(await importActual<typeof MessagesModule>()), handleMessages: vi.fn(async () => served()) }));
+
+import { createApp, type FetchApp } from "./index.js";
+import { resetProfileRegistry } from "./profile-registry.js";
 
 // This whole suite hits real M365 (auth, WS, agent creation, ~600-msg quota),
 // so it has to be opt-in. Without the guard, `pnpm test` waits 2 min for an
@@ -50,6 +64,43 @@ function chatRequest(messages: Array<{ role: string; content?: string; tool_call
     }),
   });
 }
+
+describe("native endpoints route a request without a model when profiles are on", () => {
+  let dir: string;
+  let app: FetchApp;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "index-profiles-"));
+    const profilesFile = join(dir, "profiles.json");
+    writeFileSync(profilesFile, JSON.stringify({ default: "ato", profiles: { ato: { enabled: true, nativeMcpAgentId: "agent" } } }));
+    vi.stubEnv("M365_PROFILES", "1");
+    vi.stubEnv("M365_PROFILES_FILE", profilesFile);
+    vi.stubEnv("M365_NATIVE_MCP_AGENT_ID", "");
+    resetProfileRegistry();
+    app = createApp();
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    resetProfileRegistry();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const post = (path: string, body: unknown) => app.fetch(new Request(`http://localhost${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }));
+
+  it("POST /v1/responses with tools and no model is served on the profile", async () => {
+    const res = await post("/v1/responses", { input: "hi", tools: [{ type: "function", name: "read", parameters: { type: "object", properties: {} } }] });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ profile: "ato" });
+  });
+
+  it("POST /v1/messages with tools and no model is served on the profile", async () => {
+    const res = await post("/v1/messages", { max_tokens: 100, messages: [{ role: "user", content: "hi" }], tools: [{ name: "read", input_schema: { type: "object", properties: {} } }] });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ profile: "ato" });
+  });
+});
 
 describe.skipIf(!LIVE)("proxy-lib e2e with tools (live)", () => {
   const app = createApp();
