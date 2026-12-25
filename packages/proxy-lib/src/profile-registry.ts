@@ -47,6 +47,7 @@ import { auxConfig } from "./aux-pool.js";
 import { matchAuxRequest } from "./aux-rules.js";
 import { conversationTtlMs } from "./conversation-ttl.js";
 import { nativeMcpAgentId } from "./native-mcp.js";
+import { DEFAULT_CHAT_MODEL } from "./schemas.js";
 import { ToolBindings, noneFreeMode, runWithToolRoute, toolBindingsFile, type ToolRoute } from "./tool-bindings.js";
 
 const log = createLogger("profiles");
@@ -501,9 +502,11 @@ export function anyProfileHasNativeAgent(env: EnvLike = process.env): boolean {
 }
 
 /** The request fields `withProfile` reads: the model, and the tools that make a
- *  request a native tool request. */
+ *  request a native tool request. The Responses and Messages schemas leave the
+ *  model optional; such a request is routed as the default chat model, which the
+ *  handler fills in downstream. */
 export interface RoutableBody {
-  model: string;
+  model?: string;
   tools?: unknown;
   tool_choice?: unknown;
   messages?: unknown;
@@ -525,8 +528,9 @@ export function nativeToolProfile(registry: ProfileRegistry, body: RoutableBody)
   if (!Array.isArray(body.tools) || body.tools.length === 0) return null;
   const choice = body.tool_choice;
   if (choice === "none" || (choice && typeof choice === "object" && "type" in choice && choice.type === "none")) return null;
-  const slash = body.model.indexOf("/");
-  const model = slash > 0 && registry.isListedProfile(body.model.slice(0, slash)) ? body.model.slice(slash + 1) : body.model;
+  const requested = body.model ?? DEFAULT_CHAT_MODEL;
+  const slash = requested.indexOf("/");
+  const model = slash > 0 && registry.isListedProfile(requested.slice(0, slash)) ? requested.slice(slash + 1) : requested;
   if (resolveModelRoute(model).backend !== "chat") return null;
   if (!registry.enabledProfiles().some((n) => registry.hasNativeAgentFor(n))) return null;
   if (Array.isArray(body.messages) && auxConfig().enabled && matchAuxRequest({ messages: body.messages as Message[], tools: body.tools })) return null;
@@ -549,18 +553,18 @@ export function withProfile<T>(
 ): T {
   if (!registry) return fn();
   const { isNativeCallParked } = opts;
-  const originalModel = body.model;
+  const originalModel = body.model ?? DEFAULT_CHAT_MODEL;
   const toolProfile = nativeToolProfile(registry, body);
   const route = (model: string): RoutedProfile & { toolRoute?: ToolRoute } => toolProfile
     ? registry.resolveNative(conversationKey, model, toolProfile, opts.userAgent, isNativeCallParked)
     : registry.resolveWithBudget(conversationKey, model, isNativeCallParked);
   if (toolProfile && noneFreeMode() === "wait") {
-    const slash = body.model.indexOf("/");
-    const prefixed = slash > 0 && registry.isListedProfile(body.model.slice(0, slash));
-    if (!prefixed && !isNativeCallParked?.()) return waitForOwnProfile(registry, conversationKey, body, toolProfile, fn, opts) as unknown as T;
+    const slash = originalModel.indexOf("/");
+    const prefixed = slash > 0 && registry.isListedProfile(originalModel.slice(0, slash));
+    if (!prefixed && !isNativeCallParked?.()) return waitForOwnProfile(registry, conversationKey, originalModel, toolProfile, fn, opts) as unknown as T;
   }
-  const routed = route(body.model);
-  if (routed.model !== body.model) body.model = routed.model;
+  const routed = route(originalModel);
+  if (routed.model !== originalModel) body.model = routed.model;
   const first = runRouted(routed, fn);
   // The replay (item 5) only applies to an awaited Response; a synchronous
   // (test) fn is returned unchanged.
@@ -588,7 +592,7 @@ export const TOOL_PROFILE_BUSY_TYPE = "tool_profile_busy";
 async function waitForOwnProfile<T>(
   registry: ProfileRegistry,
   conversationKey: string | undefined,
-  body: RoutableBody,
+  model: string,
   toolProfile: string,
   fn: () => T,
   opts: WithProfileOptions,
@@ -597,12 +601,12 @@ async function waitForOwnProfile<T>(
   const deadline = Date.now() + noneFreeWaitMs();
   let warned = false;
   for (;;) {
-    const own = registry.tryResolveNative(conversationKey, body.model, toolProfile, opts.userAgent);
+    const own = registry.tryResolveNative(conversationKey, model, toolProfile, opts.userAgent);
     if (own) {
       if (warned) log.info(`tool-profile ${toolProfile} → ${own.name}: freed after waiting`);
       return runRouted(own, fn);
     }
-    const candidates = registry.nativeCandidates(body.model);
+    const candidates = registry.nativeCandidates(model);
     const freeAt = registry.toolBindings.nextFreeAt(candidates);
     if (!warned) {
       warned = true;
