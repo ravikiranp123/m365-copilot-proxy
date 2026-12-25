@@ -27,10 +27,10 @@ describe("nativeSettings — shipped defaults, per transport", () => {
   const opts = { env: {}, overridePath: "/nonexistent/override.json" } as const;
 
   it("adds the FluxV4 variant to the GPT-6 Sol family only on streamhub", () => {
-    expect(nativeSettings("gpt-6-sol", "streamhub", opts)).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
+    expect(nativeSettings("gpt-6-sol", "streamhub", opts)).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 19, firstTurnStrategy: "prime", handoverNote: true });
     expect(nativeSettings("gpt-6.2-sol-substrate", "streamhub", opts).streamHubVariants).toEqual(["feature.enableFluxV4"]);
     // chathub overlay is empty — the model gets the code default.
-    expect(nativeSettings("gpt-6-sol", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
+    expect(nativeSettings("gpt-6-sol", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 19, firstTurnCallLimit: 19, firstTurnStrategy: "rollover", handoverNote: true });
   });
 
   it("gives the Opus rows the continuation hint on streamhub, nothing on chathub", () => {
@@ -75,7 +75,7 @@ describe("nativeSettings — precedence (code default < shipped < user), per tra
   it("merges user overlay field-by-field over the shipped overlay", () => {
     const user = tmpFile(JSON.stringify({ streamhub: { "gpt-6-sol": { continuationHint: true } } }));
     // continuationHint from user, streamHubVariants from shipped.
-    expect(nativeSettings("gpt-6-sol", "streamhub", { env: {}, overridePath: user })).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
+    expect(nativeSettings("gpt-6-sol", "streamhub", { env: {}, overridePath: user })).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 19, firstTurnStrategy: "prime", handoverNote: true });
   });
 
   it("applies a user overlay only to the transport it names", () => {

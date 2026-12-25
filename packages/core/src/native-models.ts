@@ -99,7 +99,9 @@ type ConfigFile = z.infer<typeof FileSchema>;
  */
 export const SHIPPED_NATIVE_MODELS: ConfigFile = {
   streamhub: {
-    "gpt-6-sol": { streamHubVariants: ["feature.enableFluxV4"] },
+    // GPT-6 Sol: 20 calls on the first StreamHub turn, 100 on the next (Dec 25).
+    // It runs on the included scenario (no paid turn budget), so it is primed.
+    "gpt-6-sol": { streamHubVariants: ["feature.enableFluxV4"], firstTurnCallLimit: 19, firstTurnStrategy: "prime" },
     "gpt-6.1-sol": { streamHubVariants: ["feature.enableFluxV4"] },
     "gpt-6.2-sol": { streamHubVariants: ["feature.enableFluxV4"] },
     "claude-opus-4.8": { continuationHint: true },
@@ -115,6 +117,9 @@ export const SHIPPED_NATIVE_MODELS: ConfigFile = {
   // Chathub cut these models off at 20 tool calls on every turn (Dec 24, 4 of 4
   // runs each; later calls came back empty). GPT-6.2 Sol reached 99–100.
   chathub: {
+    // GPT-6 Sol: 15 (model stopped), 20, 20, 20 with the read tool reported as
+    // no longer returning content after each 20 (Dec 25).
+    "gpt-6-sol": { turnCallLimit: 19 },
     "claude-opus-5.5": { turnCallLimit: 19 },
     "claude-sonnet-5.5": { turnCallLimit: 19 },
     "gpt-6.1-sol": { turnCallLimit: 19 },

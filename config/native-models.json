@@ -1,7 +1,7 @@
 {
   "$schema": "./native-models.schema.json",
   "streamhub": {
-    "gpt-6-sol": { "streamHubVariants": ["feature.enableFluxV4"] },
+    "gpt-6-sol": { "streamHubVariants": ["feature.enableFluxV4"], "firstTurnCallLimit": 19, "firstTurnStrategy": "prime" },
     "gpt-6.1-sol": { "streamHubVariants": ["feature.enableFluxV4"] },
     "gpt-6.2-sol": { "streamHubVariants": ["feature.enableFluxV4"] },
     "claude-opus-4.8": { "continuationHint": true },
@@ -10,6 +10,7 @@
     "claude-sonnet-5.5": { "firstTurnCallLimit": 19 }
   },
   "chathub": {
+    "gpt-6-sol": { "turnCallLimit": 19 },
     "claude-opus-5.5": { "turnCallLimit": 19 },
     "claude-sonnet-5.5": { "turnCallLimit": 19 },
     "gpt-6.1-sol": { "turnCallLimit": 19 },

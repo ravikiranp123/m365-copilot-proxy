@@ -1061,7 +1061,7 @@ describe("nativeCallLimit — per model and transport", () => {
   const env = {};
 
   it("rolls Chathub's 20-call models over at 19 on every turn", () => {
-    for (const m of ["claude-opus-5.5", "claude-sonnet-5.5", "gpt-6.1-sol", "gpt-6-think-deeper"]) {
+    for (const m of ["claude-opus-5.5", "claude-sonnet-5.5", "gpt-6.1-sol", "gpt-6-think-deeper", "gpt-6-sol"]) {
       expect(nativeCallLimit(m, "chathub", true, env)).toBe(19);
       expect(nativeCallLimit(m, "chathub", false, env)).toBe(19);
     }
@@ -1211,6 +1211,8 @@ describe("native MCP priming", () => {
     // Same cut-off every turn (Chathub 20s) or none sooner: nothing to gain.
     expect(nativePrimeApplies("claude-sonnet-5.5", "chathub", env)).toBe(false);
     expect(nativePrimeApplies("claude-opus-5.5", "streamhub", env)).toBe(false);
+    expect(nativePrimeApplies("gpt-6-sol", "streamhub", env)).toBe(true);
+    expect(nativePrimeApplies("gpt-6-sol", "chathub", env)).toBe(false);
     expect(nativePrimeApplies("claude-auto", "streamhub", { M365_NATIVE_PRIME_FIRST_TURN: "0" })).toBe(false);
     expect(nativePrimeApplies("claude-opus-5.5", "streamhub", { M365_NATIVE_PRIME_FIRST_TURN: "1" })).toBe(true);
   });
