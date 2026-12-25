@@ -359,31 +359,9 @@ path="…">`), before the last call's result. Newest results are kept first with
 `M365_NATIVE_ROLLOVER_REPLAY_CHARS` (default 60000; `0` off). With it, 0 of 19
 files were re-read after the first rollover (n=3).
 
-### First turn: drain instead of rolling over
-
-Rolling a conversation's **first** turn over early loses its tool results on
-StreamHub: claude-auto re-read 18–19 of the 19 files that turn had read, with the
-soft placeholder (n=3) and with an error result (n=2) alike. Later rollovers keep
-theirs (1–2 re-reads at the second and third rollover; Sonnet 5.5 on Chathub 0–4
-at most of 17). A first turn that M365 cuts off and that then ends on its own
-keeps them (0 of 20 re-read, n=4).
-
-So by default (`M365_NATIVE_FIRST_TURN_DRAIN`, on) a first turn is not rolled
-over early: `firstTurnCallLimit` is skipped and the turn runs to M365's cut-off.
-The model's reply after the cut-off ("the read tool stopped returning content")
-is held back from the client and shown only in the `[m365-proxy]` reasoning
-line, and the backstop continues the task in a fresh turn. Chathub's every-turn
-`turnCallLimit` still applies to the first turn. `M365_NATIVE_FIRST_TURN_DRAIN=0`,
-`M365_NATIVE_CAP_BACKSTOP=0` or an explicit `M365_NATIVE_FIRST_TURN_CALL_LIMIT`
-brings back the early first-turn rollover.
-
-A first turn with no tool calls does not move the 20-call cut-off to the second
-turn: after a "reply with ready" first turn, claude-auto's second turn ran 40 of
-40 calls (n=2).
-
 ### Backstop
 
-A model with no or a wrong limit still gets cut off, and so does a first turn (above). When a turn ends on its own
+A model with no or a wrong limit still gets cut off. When a turn ends on its own
 after exactly 20 or 100 completed calls, the proxy opens one continuation turn on
 the same response: the previous answer, a sentence saying the calls after the
 limit returned nothing and the tools work again, and the "tools stay available"
