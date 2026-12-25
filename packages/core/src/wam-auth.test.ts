@@ -49,7 +49,9 @@ const options = {
   clientId: "test-client",
   authority: "https://login.microsoftonline.com/common",
   accountFile: "test-wam-account.json",
+  loginHint: () => process.env.M365_LOGIN_HINT,
 };
+const legacyFile = "legacy-wam-account.json";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -196,8 +198,42 @@ describe("WAM authentication", () => {
     mocks.getAllAccounts.mockResolvedValue([]);
     mocks.acquireTokenInteractive.mockResolvedValue({ ...token, account: other });
     await expect(createWamAuth(options).getToken(["chat"], true))
-      .rejects.toThrow("does not match M365_LOGIN_HINT");
+      .rejects.toThrow("does not match the login hint");
     expect(mocks.writeFileSync).not.toHaveBeenCalled();
+  });
+
+  it("migrates a legacy selection once when the account has none of its own", async () => {
+    const store = new Map([[legacyFile, JSON.stringify({ clientId: options.clientId, accountId: account.nativeAccountId })]]);
+    mocks.readFileSync.mockImplementation((p: string) => {
+      const data = store.get(p);
+      if (data === undefined) throw new Error("ENOENT");
+      return data;
+    });
+    mocks.writeFileSync.mockImplementation((p: string, data: string) => { store.set(p, data); });
+    mocks.getAllAccounts.mockResolvedValue([other, account]);
+
+    const auth = createWamAuth({ ...options, legacyAccountFile: legacyFile });
+    await auth.getToken(["chat"], false);
+    await auth.getToken(["chat"], false);
+    expect(mocks.acquireTokenSilent).toHaveBeenNthCalledWith(1, { scopes: ["chat"], account });
+    expect(mocks.acquireTokenSilent).toHaveBeenNthCalledWith(2, { scopes: ["chat"], account });
+    expect(store.get(options.accountFile)).toBe(store.get(legacyFile));
+    expect(mocks.readFileSync.mock.calls.filter(([p]) => p === legacyFile)).toHaveLength(1);
+  });
+
+  it("prefers the account's own selection over the legacy file", async () => {
+    mocks.readFileSync.mockImplementation((p: string) =>
+      JSON.stringify({ clientId: options.clientId, accountId: p === legacyFile ? other.nativeAccountId : account.nativeAccountId }));
+    mocks.getAllAccounts.mockResolvedValue([other, account]);
+    await createWamAuth({ ...options, legacyAccountFile: legacyFile }).getToken(["chat"], false);
+    expect(mocks.acquireTokenSilent).toHaveBeenCalledWith({ scopes: ["chat"], account });
+    expect(mocks.readFileSync.mock.calls.map(([p]) => p)).not.toContain(legacyFile);
+  });
+
+  it("reads no legacy file unless one is given", async () => {
+    mocks.getAllAccounts.mockResolvedValue([other, account]);
+    await expect(createWamAuth(options).getToken(["chat"], false)).resolves.toBeNull();
+    expect(mocks.readFileSync.mock.calls.map(([p]) => p)).toEqual([options.accountFile]);
   });
 
   it("fails closed when the platform or native broker is unavailable", async () => {
