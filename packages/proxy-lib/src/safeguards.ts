@@ -287,7 +287,7 @@ export async function evaluateSafeguards(req: SafeguardsRequest, blocks: Array<{
   try {
     raw = await classify(prompt, cfg);
   } catch (err) {
-    log.warn(`Safeguards model call failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.error(`Safeguards model call failed: ${err instanceof Error ? err.message : String(err)}`);
   }
   const parsed = raw ? parseVerdicts(raw) : null;
   for (const use of judge) {
@@ -312,9 +312,11 @@ export async function evaluateSafeguards(req: SafeguardsRequest, blocks: Array<{
 
 /** Bounds a classify call by cfg.timeoutMs. */
 export async function withTimeout(p: Promise<string | null>, ms: number): Promise<string | null> {
-  const { promise: timeout, resolve } = Promise.withResolvers<null>();
-  const timer = setTimeout(() => resolve(null), ms);
-  timer.unref?.();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+    timer.unref?.();
+  });
   try {
     return await Promise.race([p, timeout]);
   } finally {
