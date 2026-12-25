@@ -4,9 +4,15 @@
 - Path: /Users/ravi/projects/proxies/m365-copilot-proxy
 - Level: repo coordinator
 - Reports to: proxies-coordinator, term_23775f58-0484-4b32-9ff3-07a15b8bc729
-  (top coordinator: term_23775f58-0484-4b32-9ff3-07a15b8bc729)
+  (top coordinator: term_c20e36dc-80e6-4ca9-b94a-d393a1202701)
 - This thread: term_98cb1aae-36da-4975-8a15-1897f1b020bc
 - Background notes (read only): /Users/ravi/projects/.coordinator/projects/m365-copilot-proxy.md
+
+## 2026-12-26 go-ahead msg_0ef1f70f69f6
+- (1) exp/hard-tasks merged into staging a7cc02a; build ok; test:unit 2072 passed / 6 skipped.
+- (2) 36 merged local branches deleted with -d; kept exp/agent-instructions, exp/max-tools-per-turn (per message), exp/hard-tasks (-d refuses: not merged into its fork/staging upstream).
+- (3) worker m365-native-mcp-v2-worker ctx_eec38470140c (omp, opus-4.8), worktree m365-wt-native-mcp-v2 off fork/feat/native-mcp-tools, branch feat/native-mcp-tools-v2. Brief /tmp/m365-dev-live/brief-native-mcp-v2.md.
+- Top coordinator is term_c20e36dc (alive; earlier send failure was transient).
 
 ## Current state (2026-12-24)
 - Single worktree: main checkout on `staging`; `fork/staging` = 3aef571 plus later notes-only commits.
