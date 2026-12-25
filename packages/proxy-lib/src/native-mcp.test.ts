@@ -588,7 +588,7 @@ describe("native MCP steering (queued interjections)", () => {
         tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }],
       }, state, { bridge, model: "claude-auto", responseModel: "claude-auto" });
       const sse = JSON.stringify(await readSse(res2));
-      expect(JSON.stringify(resolveSpy.mock.calls[0][0])).toContain("in the next message");
+      expect(JSON.stringify(resolveSpy.mock.calls[0][0])).toContain("its output arrives at the start of the next turn");
       expect(held.isFinished).toBe(true);
       expect(state.nativeTurn).not.toBe(held);
       expect(run).toHaveBeenCalledTimes(2);
@@ -622,7 +622,10 @@ describe("native MCP steering (queued interjections)", () => {
       await readSse(res2);
       expect(JSON.stringify(resolveSpy.mock.calls[0][0])).toContain("[turn-handover]");
       const prompt = run.mock.calls[1][0] as string;
-      expect(prompt).toMatch(/\[turn-handover\] This is the output of the call that was running at the handover; it ran once\.\nthe contents/);
+      expect(prompt).toMatch(/\[turn-handover\] This is the output of the call that was running at the handover; it ran once\. The tools are available again in this turn[^\n]*\nthe contents/);
+      // The note says the tools come back and the task is not to be given up.
+      expect(prompt).toContain("the tools are not lost or switched off");
+      expect(prompt).toContain("instead of being given up");
       // The rolled-over turn states its own limit (99 after the first turn).
       expect(prompt).toContain("after 99 tool calls in one turn");
     } finally {

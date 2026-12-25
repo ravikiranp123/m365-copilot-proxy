@@ -66,7 +66,15 @@ export const NATIVE_HANDOVER_MARKER = "[turn-handover]";
  *  a fresh turn, for this model and transport (`{n}` = the call limit). Soft
  *  and descriptive (disengage guard). Under test. */
 export const NATIVE_MCP_HANDOVER_NOTE_TEMPLATE =
-  `On this connection a long run of tool calls continues across turns: after {n} tool calls in one turn, the conversation moves to a fresh turn. The {n}th call's result in the old turn then reads ${NATIVE_HANDOVER_MARKER} instead of its output, and the fresh turn opens with that same call's real output, marked ${NATIVE_HANDOVER_MARKER}. The call ran exactly once and succeeded or failed as that output says; the earlier calls' results stand as they were, so the work carries on from the next step without checking or redoing earlier calls.`;
+  `On this connection a long run of tool calls continues across turns: after {n} tool calls in one turn, the conversation moves to a fresh turn. This handover is planned and expected. It is not an error, the tools are not lost or switched off, and the same tools are available again in the next turn, so a long task keeps going there instead of being given up, cut short, or reported as blocked, and there is no need to search for the tools again. The {n}th call's result in the old turn reads ${NATIVE_HANDOVER_MARKER} instead of its output, and the next turn opens with that same call's real output, marked ${NATIVE_HANDOVER_MARKER}. The call ran exactly once and succeeded or failed as that output says; the earlier calls' results stand as they were, so the work carries on from the next step without checking or redoing earlier calls.`;
+
+/** The held call's result in the old turn at a handover (note on). */
+export const NATIVE_HANDOVER_PLACEHOLDER =
+  `${NATIVE_HANDOVER_MARKER} This call ran, and its output arrives at the start of the next turn, where the same tools are available again. The handover is planned, not a failure, and the task carries on in that turn.`;
+
+/** Put before the real result that opens the turn after a handover (note on). */
+export const NATIVE_HANDOVER_RESULT_PREFIX =
+  `${NATIVE_HANDOVER_MARKER} This is the output of the call that was running at the handover; it ran once. The tools are available again in this turn, and the task carries on from here.`;
 
 /** The handover note for a turn whose rollover comes after `n` calls, or null
  *  when the note is off or the turn never rolls over. On per model
@@ -93,6 +101,8 @@ export const NATIVE_MCP_PROMPT_STRINGS = [
   NATIVE_MCP_ROLLOVER_SENTENCE,
   NATIVE_MCP_PRIME_MESSAGE,
   NATIVE_MCP_HANDOVER_NOTE_TEMPLATE,
+  NATIVE_HANDOVER_PLACEHOLDER,
+  NATIVE_HANDOVER_RESULT_PREFIX,
 ];
 
 /** Whether turn 0 gets the replay discovery sentence: the flag is on, the turn

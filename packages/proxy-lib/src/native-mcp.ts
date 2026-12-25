@@ -19,7 +19,7 @@
 import { type CopilotStream, type Message, type NativeTransport, DEFAULT_TURN_CALL_LIMIT, getTransportForModel, nativeSettings, ModelSession, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
 import { nativeToolOutcome } from "./resolve-trace.js";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
-import { NATIVE_HANDOVER_MARKER, NATIVE_MCP_PRIME_MESSAGE, formatNativeMcpPrompt, nativeHandoverNote, nativeToolNamespace, replayDiscoveryApplies } from "./mcp-prompt.js";
+import { NATIVE_HANDOVER_PLACEHOLDER, NATIVE_HANDOVER_RESULT_PREFIX, NATIVE_MCP_PRIME_MESSAGE, formatNativeMcpPrompt, nativeHandoverNote, nativeToolNamespace, replayDiscoveryApplies } from "./mcp-prompt.js";
 import { paidTurnDirective } from "./native-turn-directive.js";
 import { streamErrorsAsText, streamErrorText } from "./harness.js";
 import { joinInterjections, shouldReleaseOpenTurn, steerResendGraceMs, type SteerState } from "./native-steer.js";
@@ -372,7 +372,7 @@ export function turnHitCallCutoff(completedCalls: number, env: Record<string, st
 /** The message that opens the backstop's continuation turn. Descriptive and
  *  soft (disengage guard): no imperatives, no upper case. */
 export function capContinuationMessage(completedCalls: number): string {
-  return `The previous turn reached M365's limit of ${completedCalls} tool calls in one turn, so the tool calls after that returned no result. The tools work again in this turn, and the task can carry on from where it stopped.`;
+  return `The previous turn reached M365's limit of ${completedCalls} tool calls in one turn, so the tool calls after that returned no result and did not run. That was a per-turn limit, not lost or broken tools: the same tools work again in this turn, and the task carries on from where it stopped rather than being given up.`;
 }
 
 /**
@@ -664,14 +664,14 @@ export async function handleNativeMcpCompletion(
       // With the handover note on, both sides of the rollover carry its marker:
       // the placeholder here and the real result that opens the next turn.
       const marked = nativeHandoverNote(callLimit, model, getTransportForModel(model)) !== null;
-      held.resolvePending([{ type: "text", text: marked ? `${NATIVE_HANDOVER_MARKER} ${ROLLOVER_PLACEHOLDER}` : ROLLOVER_PLACEHOLDER }]);
+      held.resolvePending([{ type: "text", text: marked ? NATIVE_HANDOVER_PLACEHOLDER : ROLLOVER_PLACEHOLDER }]);
       const earlier = rolloverReplay(body.messages, held.firstMessageIndex, toolMatch.index);
       const result: Message = { ...toolMatch.message, name: `${nativeToolNamespace()}_${call.name}` };
       if (marked) {
         const output = typeof result.content === "string"
           ? result.content
           : Array.isArray(result.content) ? result.content.map((p) => (typeof p === "string" ? p : p.text ?? "")).join("") : "";
-        result.content = `${NATIVE_HANDOVER_MARKER} This is the output of the call that was running at the handover; it ran once.\n${output}`;
+        result.content = `${NATIVE_HANDOVER_RESULT_PREFIX}\n${output}`;
       }
       rolled = [...earlier, result, ...trailingUserInterjections(body.messages, toolMatch.index)];
       rolloverNotice = `Started a fresh M365 turn after ${held.toolCallsCompleted} tool calls in one turn (M365 stops tool calls at ${callLimit + 1} in this turn)${earlier.length ? `, replaying ${earlier.length} earlier results` : ""}.`;
