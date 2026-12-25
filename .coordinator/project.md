@@ -4,7 +4,7 @@
 - Path: /Users/ravi/projects/proxies/m365-copilot-proxy
 - Level: repo coordinator
 - Reports to: proxies-coordinator, term_23775f58-0484-4b32-9ff3-07a15b8bc729
-  (top coordinator: term_c20e36dc-80e6-4ca9-b94a-d393a1202701)
+  (top coordinator: term_23775f58-0484-4b32-9ff3-07a15b8bc729)
 - This thread: term_98cb1aae-36da-4975-8a15-1897f1b020bc
 - Background notes (read only): /Users/ravi/projects/.coordinator/projects/m365-copilot-proxy.md
 
