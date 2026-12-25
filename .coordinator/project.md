@@ -306,3 +306,4 @@
 ## Done
 - 2026-12-24: `.coordinator/` and `BOARD.md` initialised (e13063d), pushed to `fork/staging`.
 - 2026-12-24: notes commit 3aef571 pushed to `fork/staging`.
+- 2026-12-25: `exp/agent-instructions` merged to staging (c372a4d; vitest now excludes the experiment's seeded-bug fixtures). Prod 1.1.3 text = R10, which FAILED RAI upload, so prod instructions switched to the R2 text (passed upload): b084422; zip `~/.config/opencode-m365/harness/pkg-1.1.4/copilot-harness-1.1.4.zip` (sha256 1aaa8a35…0b4c2a), only version + instructions differ from 1.1.3. Smoke on own :4241 (claude-auto, `echo ok`): R2 and R92 agents both got tools/list=11 and a bash tools/call at :4241. Icons: all packages ship the same icon pair.
