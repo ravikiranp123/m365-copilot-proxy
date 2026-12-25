@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AuxSlot } from "./aux-pool.js";
 
 // Replace core's ModelSession with a scripted fake so we can exercise the handler's
 // streaming path with no auth/WebSocket. Everything else in core stays real.
@@ -256,6 +257,35 @@ describe("keepalive on a silent turn (tool turns are buffered, so the stream can
         .map((l) => JSON.parse(l.slice(6)).choices?.[0]?.delta?.content)
         .filter((c) => typeof c === "string" && c.length > 0);
       expect(contents.join("")).toBe("listo");
+    } finally {
+      scripted.gate = null;
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("a client that cancels the chat SSE body stops the turn", () => {
+  it("aborts the upstream turn and stops the heartbeat, with no outer signal", async () => {
+    scripted.deltas = ["one ", "two ", "three"];
+    scripted.fullText = "one two three";
+    scripted.signals = [];
+    let release!: () => void;
+    scripted.gate = new Promise<void>((r) => { release = r; });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const body = ChatCompletionRequest.parse({ model: "m365-copilot", stream: true, messages: [{ role: "user", content: "hello" }] });
+      const res = await handleChatCompletion(body, new SessionPool());
+      const reader = res.body!.getReader();
+      await reader.read(); // the role chunk: the turn is in flight
+      expect(vi.getTimerCount()).toBe(1); // the heartbeat
+      await reader.cancel("client went away");
+      // No heartbeat after the cancel, however long the turn takes to stop.
+      expect(vi.getTimerCount()).toBe(0);
+      release();
+      await vi.waitFor(() => expect(scripted.signals).toHaveLength(1));
+      // The fake run sees an aborted signal and ends the turn there (the Stop), before any delta.
+      expect(scripted.signals[0]?.aborted).toBe(true);
+      await vi.waitFor(() => expect(scripted.stoppedAfter).toBe(0));
     } finally {
       scripted.gate = null;
       vi.useRealTimers();
@@ -5314,6 +5344,73 @@ describe("aux requests routed to the shared aux pool", () => {
     const body = await (await handleChatCompletion(auxStreamed("<composer-prediction>c</composer-prediction>"), pool)).text();
     expect(body).not.toContain("reasoning_content");
     expect(body).not.toContain("[m365-proxy]");
+  });
+
+  it("a cancelled aux stream keeps its slot until the turn has ended, then releases it once", async () => {
+    process.env.M365_AUX_THREADS = "1";
+    const release = vi.spyOn(auxPool, "release");
+    const pool = new SessionPool();
+    let open!: () => void;
+    scripted.gate = new Promise<void>((r) => { open = r; });
+    try {
+      scripted.queue = [{ fullText: "predicted", deltas: ["pre", "dicted"] }];
+      const a = await handleChatCompletion(auxStreamed("<composer-prediction>a</composer-prediction>"), pool);
+      const reader = a.body!.getReader();
+      await reader.read(); // role chunk: A's turn is in flight on aux:0
+      // The pool keeps its slots private; the test reads the one slot's conversation to watch its count.
+      const slots: AuxSlot[] = Reflect.get(auxPool, "slots");
+      const slot = slots[0];
+      expect(slot.key).toBe("aux:0");
+      slot.conv.sentMessageCount = 7; // a marker: a second markBusy on the slot would reset it
+      await reader.cancel("client went away");
+      // A's M365 turn hasn't ended: the slot stays busy and nobody else gets it.
+      expect(auxPool.snapshot()).toEqual([{ key: "aux:0", busy: true }]);
+      expect(release).not.toHaveBeenCalled();
+      const b = await handleChatCompletion(auxStreamed("<composer-prediction>b</composer-prediction>"), pool);
+      const bContent = (await auxDeltas(b)).filter((d) => d.content).map((d) => d.content).join("");
+      expect(bContent).toBe(""); // all aux threads busy: B's empty reply
+      expect(slot.conv.sentMessageCount).toBe(7);
+      // A's turn ends (the fake Stop): only now is the slot freed, exactly once.
+      open();
+      await vi.waitFor(() => expect(auxPool.snapshot()).toEqual([{ key: "aux:0", busy: false }]));
+      expect(release).toHaveBeenCalledTimes(1);
+      // The next request gets aux:0.
+      scripted.queue = [{ fullText: "again" }];
+      const c = await handleChatCompletion(auxStreamed("<composer-prediction>c</composer-prediction>"), pool);
+      expect((await auxDeltas(c)).filter((d) => d.content).map((d) => d.content).join("")).toBe("again");
+      expect(release).toHaveBeenCalledTimes(2);
+    } finally {
+      scripted.gate = null;
+      release.mockRestore();
+      delete process.env.M365_AUX_THREADS;
+    }
+  });
+
+  it("releases the aux slot exactly once on the complete, error and cancel-after-end paths", async () => {
+    const release = vi.spyOn(auxPool, "release");
+    const pool = new SessionPool();
+    try {
+      // Complete.
+      scripted.queue = [{ fullText: "done" }];
+      await (await handleChatCompletion(auxStreamed("<composer-prediction>1</composer-prediction>"), pool)).text();
+      await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1));
+      // The turn throws: the stream ends with an error chunk.
+      scripted.queue = [{ fullText: "x", onRun: () => { throw new Error("socket closed"); } }];
+      await (await handleChatCompletion(auxStreamed("<composer-prediction>2</composer-prediction>"), pool)).text();
+      await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(2));
+      // Read to the end, then cancelled: no second release.
+      scripted.queue = [{ fullText: "late" }];
+      const res = await handleChatCompletion(auxStreamed("<composer-prediction>3</composer-prediction>"), pool);
+      const reader = res.body!.getReader();
+      while (!(await reader.read()).done) { /* drain */ }
+      await reader.cancel();
+      await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(3));
+      await reader.closed;
+      expect(release).toHaveBeenCalledTimes(3);
+      expect(auxPool.snapshot()).toEqual([{ key: "aux:0", busy: false }]);
+    } finally {
+      release.mockRestore();
+    }
   });
 
   it("a non-aux request on the same path still streams its chain of thought", async () => {
