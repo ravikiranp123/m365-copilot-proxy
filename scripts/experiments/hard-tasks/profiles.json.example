@@ -1,0 +1,29 @@
+{
+ "default": "testuser10001",
+ "profiles": {
+  "testuser10001": {
+   "enabled": true,
+   "nativeMcpAgentId": "T_dc70f270-5b8c-8a90-e663-7ce96ea6f431.copilotHarnessAgent"
+  },
+  "testuser10002": {
+   "enabled": true,
+   "nativeMcpAgentId": "T_dc70f270-5b8c-8a90-e663-7ce96ea6f431.copilotHarnessAgent"
+  },
+  "testuser10003": {
+   "enabled": true,
+   "nativeMcpAgentId": "T_dc70f270-5b8c-8a90-e663-7ce96ea6f431.copilotHarnessAgent"
+  },
+  "testuser10004": {
+   "enabled": true,
+   "nativeMcpAgentId": "T_dc70f270-5b8c-8a90-e663-7ce96ea6f431.copilotHarnessAgent"
+  },
+  "testuser10005": {
+   "enabled": true,
+   "nativeMcpAgentId": "T_dc70f270-5b8c-8a90-e663-7ce96ea6f431.copilotHarnessAgent"
+  },
+  "testuser10006": {
+   "enabled": true,
+   "nativeMcpAgentId": "T_dc70f270-5b8c-8a90-e663-7ce96ea6f431.copilotHarnessAgent"
+  }
+ }
+}

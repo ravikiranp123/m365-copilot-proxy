@@ -1,0 +1,1 @@
+Work until the task's tests pass in this environment. Do not ask for confirmation or hand work back; make routine choices yourself. Before finishing, run the tests and show the output.

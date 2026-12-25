@@ -1,0 +1,13 @@
+#!/bin/bash
+# Route python execution into the per-run task container ($HT_CID), mapping the
+# host working dir ($HT_WORKDIR, bind-mounted to /app) to the container path so
+# relative args resolve. Pipes/redirects/other commands stay on the host mount.
+if [ -z "$HT_CID" ]; then exec /usr/bin/python3 "$@"; fi
+cwd="$(pwd)"
+cdir="/app"
+if [ "$cwd" = "$HT_WORKDIR" ]; then
+  cdir="/app"
+elif [ -n "$HT_WORKDIR" ] && [ "${cwd#$HT_WORKDIR/}" != "$cwd" ]; then
+  cdir="/app/${cwd#$HT_WORKDIR/}"
+fi
+exec docker exec -i -e HOME=/tmp -w "$cdir" "$HT_CID" python3 "$@"

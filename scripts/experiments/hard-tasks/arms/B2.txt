@@ -1,0 +1,1 @@
+For this task: 1) create a todo list of the steps; 2) investigate the existing files before changing them; 3) make the change; 4) run the tests; 5) if they fail, read the failure and loop back to step 2; 6) report what changed and what you ran. Keep a running NOTES.md of what you have tried for this long-horizon task. Do not stop between steps to ask for confirmation.
