@@ -347,9 +347,18 @@ export function nativeCallLimit(
   const settings = nativeSettings(model, transport);
   const turnLimit = envCallLimit(env.M365_NATIVE_TURN_CALL_LIMIT) ?? settings.turnCallLimit;
   if (!firstTurn) return turnLimit;
+  const envFirst = envCallLimit(env.M365_NATIVE_FIRST_TURN_CALL_LIMIT);
+  // First-turn drain (default on): a conversation's first turn is not rolled over
+  // early. Rolling it over loses its tool results on StreamHub (claude-auto then
+  // re-read 18–19 of 19 files, Dec 25, n=5 across placeholder / error results),
+  // while a turn M365 cuts off and that ends on its own keeps them (0 of 20
+  // re-read, n=2). The cap backstop then continues the task and the model's
+  // "tool stopped working" reply is held back. An explicit
+  // M365_NATIVE_FIRST_TURN_CALL_LIMIT still wins.
+  if (envFirst === undefined && envFlag("M365_NATIVE_FIRST_TURN_DRAIN", true, env) && envFlag("M365_NATIVE_CAP_BACKSTOP", true, env)) return turnLimit;
   // An env turn limit with no env first-turn limit still caps the first turn,
   // so the first turn never runs further than the others.
-  const firstLimit = envCallLimit(env.M365_NATIVE_FIRST_TURN_CALL_LIMIT) ?? settings.firstTurnCallLimit;
+  const firstLimit = envFirst ?? settings.firstTurnCallLimit;
   return turnLimit > 0 && firstLimit > 0 ? Math.min(turnLimit, firstLimit) : firstLimit || turnLimit;
 }
 
@@ -611,7 +620,10 @@ export async function handleNativeMcpCompletion(
     let rolled: Message[] | null = null;
     if (rollover && held && toolMatch && held.pendingCall) {
       const call = held.pendingCall;
-      held.resolvePending([{ type: "text", text: ROLLOVER_PLACEHOLDER }]);
+      // Experiment (M365_NATIVE_ROLLOVER_AS_ERROR=1): resolve the parked call as a
+      // tool error instead of the soft placeholder.
+      if (envFlag("M365_NATIVE_ROLLOVER_AS_ERROR", false)) held.resolvePending([{ type: "text", text: "This call did not run in this turn." }], true);
+      else held.resolvePending([{ type: "text", text: ROLLOVER_PLACEHOLDER }]);
       const earlier = rolloverReplay(body.messages, held.firstMessageIndex, toolMatch.index);
       rolled = [...earlier, { ...toolMatch.message, name: `${nativeToolNamespace()}_${call.name}` }, ...trailingUserInterjections(body.messages, toolMatch.index)];
       rolloverNotice = `Started a fresh M365 turn after ${held.toolCallsCompleted} tool calls in one turn (M365 stops tool calls at ${callLimit + 1} in this turn)${earlier.length ? `, replaying ${earlier.length} earlier results` : ""}.`;
@@ -820,15 +832,29 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
         // it ends with a queued interjection, a sub-turn for the interjection.
         for (;;) {
           let text = "";
+          // Text the model writes once the turn has completed one of M365's
+          // cut-off counts (20 / 100) is held back: it is usually the model
+          // saying the tool stopped working. It is dropped (to reasoning) if the
+          // backstop continues the task, and sent as-is otherwise.
+          let heldBack = "";
+          const turnRef = current;
+          const flushHeld = () => {
+            if (!heldBack) return;
+            streamedAny = true;
+            send({ ...base, choices: [{ index: 0, delta: { content: heldBack }, finish_reason: null }] });
+            heldBack = "";
+          };
           reasoning.newTurn();
           const outcome = await current.pump((delta) => {
             text += delta;
+            if (!backstopUsed && turnHitCallCutoff(turnRef.toolCallsCompleted)) { heldBack += delta; return; }
             streamedAny = true;
             send({ ...base, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] });
           }, onReasoning);
           if (outcome.kind !== "tool_calls") current.logEnd(text, outcome.kind);
           const capped = current.toolCallsCompleted;
           if (outcome.kind === "tool_calls") {
+            flushHeld();
             send({ ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...openAiToolCall(outcome.call) }] }, finish_reason: null }] });
             send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
             // The turn stays held for the client's tool result; the next request
@@ -845,11 +871,14 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
             noteReply(conv, { text });
             const sub = await openSubTurn(text, capContinuationMessage(capped));
             if (sub) {
-              send({ ...base, choices: [{ index: 0, delta: { reasoning_content: reasoning.add(`[m365-proxy] M365 stopped tool calls after ${capped} in one turn; continuing in a fresh turn.`) }, finish_reason: null }] });
+              const dropped = heldBack.trim() ? ` The cut-off turn's reply, not shown: ${heldBack.trim().replace(/\s+/g, " ").slice(0, 300)}` : "";
+              heldBack = "";
+              send({ ...base, choices: [{ index: 0, delta: { reasoning_content: reasoning.add(`[m365-proxy] M365 stopped tool calls after ${capped} in one turn; continuing in a fresh turn.${dropped}`) }, finish_reason: null }] });
               current = sub;
               continue;
             }
           }
+          flushHeld();
           if (outcome.kind === "done" && text.length === 0 && !streamedAny && (conv.heldInterjections?.length ?? 0) === 0) {
             // A turn that produced no text and no tool call is an empty upstream
             // reply, like the prompt path's: surface it per streamErrors mode. Only
@@ -931,8 +960,10 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
         noteReply(conv, { text });
         const sub = await openSubTurn(text, capContinuationMessage(current.toolCallsCompleted));
         if (sub) {
-          reasoning.add(`[m365-proxy] M365 stopped tool calls after ${current.toolCallsCompleted} in one turn; continuing in a fresh turn.`);
-          all += text ? text + "\n\n" : "";
+          // The cut-off turn's reply (usually "the tool stopped working") goes to
+          // reasoning, not the answer, as on the SSE path.
+          const dropped = text.trim() ? ` The cut-off turn's reply, not shown: ${text.trim().replace(/\s+/g, " ").slice(0, 300)}` : "";
+          reasoning.add(`[m365-proxy] M365 stopped tool calls after ${current.toolCallsCompleted} in one turn; continuing in a fresh turn.${dropped}`);
           current = sub;
           continue;
         }

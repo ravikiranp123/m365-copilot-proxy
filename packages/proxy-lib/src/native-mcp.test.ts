@@ -598,6 +598,7 @@ describe("native MCP steering (queued interjections)", () => {
   });
 
   it("keeps the held turn below the limit", async () => {
+    vi.stubEnv("M365_NATIVE_FIRST_TURN_DRAIN", "0");
     const bridge = new McpToolBridge({ timeoutMs: 5000 });
     const { state, release, run } = await openHeld(bridge, "call_held", "claude-auto");
     const held = state.nativeTurn!;
@@ -1031,10 +1032,21 @@ describe("nativeCallLimit — per model and transport", () => {
     }
   });
 
-  it("rolls claude-auto and Sonnet 5.5 over at 19 only on their first StreamHub turn", () => {
+  it("lets a first turn run to M365's cut-off by default (first-turn drain)", () => {
     for (const m of ["claude-auto", "claude-sonnet-5.5"]) {
-      expect(nativeCallLimit(m, "streamhub", true, env)).toBe(19);
+      expect(nativeCallLimit(m, "streamhub", true, env)).toBe(99);
       expect(nativeCallLimit(m, "streamhub", false, env)).toBe(99);
+    }
+    // Chathub's every-turn limit still applies to the first turn.
+    expect(nativeCallLimit("claude-sonnet-5.5", "chathub", true, env)).toBe(19);
+  });
+
+  it("rolls claude-auto and Sonnet 5.5 over at 19 on their first StreamHub turn with the drain off", () => {
+    for (const off of [{ M365_NATIVE_FIRST_TURN_DRAIN: "0" }, { M365_NATIVE_CAP_BACKSTOP: "0" }]) {
+      for (const m of ["claude-auto", "claude-sonnet-5.5"]) {
+        expect(nativeCallLimit(m, "streamhub", true, off)).toBe(19);
+        expect(nativeCallLimit(m, "streamhub", false, off)).toBe(99);
+      }
     }
   });
 
@@ -1100,11 +1112,11 @@ describe("native MCP cap backstop", () => {
   // and then M365 ends the turn with `finalText`.
   async function endTurnAfter(completed: number, finalText = "") {
     const bridge = new McpToolBridge({ timeoutMs: 5000 });
-    const stream = (async function* () { yield "working "; await gate; if (finalText) yield finalText; })() as unknown as CopilotStream;
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    (stream as any).result = { value: "Success" };
-    const run = vi.fn(async () => stream);
+    // The stream's `result` is what CopilotStream exposes after the turn ends.
+    const stream = Object.assign((async function* () { yield "working "; await gate; if (finalText) yield finalText; })(), { result: { value: "Success" } }) as unknown as CopilotStream;
+    const run = vi.fn(async (_text: string) => stream);
     const state: NativeConvState = {
       session: { conversationId: "cid-b", turnCount: 0, nativeTurnCount: 0, runNative: run },
       sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
@@ -1133,6 +1145,23 @@ describe("native MCP cap backstop", () => {
     expect(prompt).toContain("stay available directly as workspace tools");
     expect(sse).toContain("continued");
     expect(sse).toContain("M365 stopped tool calls after 20");
+  });
+
+  it("holds back the cut-off turn's reply and shows it only in reasoning", async () => {
+    const { sse, run } = await endTurnAfter(19, "The read tool stopped returning content.");
+    expect(run).toHaveBeenCalledTimes(2);
+    const chunks = JSON.parse(sse) as Array<{ choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }> }>;
+    const content = chunks.map((c) => c.choices?.[0]?.delta?.content ?? "").join("");
+    const reasoningText = chunks.map((c) => c.choices?.[0]?.delta?.reasoning_content ?? "").join("");
+    expect(content).not.toContain("stopped returning content");
+    expect(content).toContain("continued");
+    expect(reasoningText).toContain("not shown: The read tool stopped returning content.");
+  });
+
+  it("sends held-back text as-is when the backstop is off", async () => {
+    vi.stubEnv("M365_NATIVE_CAP_BACKSTOP", "0");
+    const { sse } = await endTurnAfter(19, "a real final answer");
+    expect(sse).toContain("a real final answer");
   });
 
   it("continues an empty 100-call turn instead of reporting an empty reply", async () => {
