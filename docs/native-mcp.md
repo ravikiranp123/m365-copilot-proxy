@@ -362,7 +362,7 @@ files were re-read after the first rollover (n=3).
 
 ### Priming a new conversation
 
-claude-auto and Sonnet 5.5 are cut off at 20 calls only on a StreamHub
+claude-auto, GPT-6 Sol and Sonnet 5.5 are cut off at 20 calls only on a StreamHub
 conversation's **first** turn. Rolling that turn over early loses its tool
 results (claude-auto re-read 18–19 of the 19 files it had read, with the soft
 placeholder or an error result, Dec 25, n=5), and letting it run into the cut-off
@@ -374,7 +374,8 @@ claude-auto's second turn ran 40 of 40 calls (n=2).
 
 It applies when the model's `firstTurnStrategy` is `prime` and its
 `firstTurnCallLimit` is below its `turnCallLimit` on that transport. Shipped:
-claude-auto on StreamHub, which spends no turn budget. Sonnet 5.5 there is
+claude-auto and GPT-6 Sol on StreamHub, which spend no paid turn budget (GPT-6 Sol
+runs on the included scenario; its budget was not measured directly). Sonnet 5.5 there is
 turn-budgeted and keeps the default `rollover`: its request stays first and
 rolls over at `firstTurnCallLimit` (19), with no extra turn; `M365_NATIVE_PRIME_FIRST_TURN=0` turns it off, `=1` primes every
 model. It costs one extra M365 turn per conversation (a paid one on a paid
@@ -391,7 +392,20 @@ turn's own limit), and both sides of the handover call carry `[turn-handover]`:
 the placeholder in the old turn and the real result that opens the new one, which
 says the call ran once. Without it, Sonnet 5.5 on Chathub read the handover call
 as having "reported both a failure and a success" (1 of 6 rollovers, n=2); with
-it, 0 of 7 (n=2). Parallel tool calls after a rollover are a separate issue.
+it, 0 of 7 (n=2), and 0 failure claims across every later run (claude-auto,
+Sonnet 5.5 and GPT-6 Sol, both transports). The note, the placeholder, the
+opening result and the backstop message all say the handover is planned, the
+tools are not lost and are available again in the next turn, and the task keeps
+going rather than being given up. Parallel tool calls after a rollover are a
+separate issue (out of scope).
+
+**Known limit: attribution.** The replayed results arrive in the new turn's user
+message, so the model credits calls before the handover to the user ("I went by
+the results in your handover message"; claude-auto 5 of 5, Sonnet 5.5 1 of 2). It
+does not repeat or doubt them; only its summary is wrong. A label on the first
+replayed result saying they were the assistant's own calls did not change this
+(2 of 2) and was dropped. A real fix would replay the earlier calls as an
+assistant turn, which the native prompt deliberately does not render.
 
 ### Backstop
 

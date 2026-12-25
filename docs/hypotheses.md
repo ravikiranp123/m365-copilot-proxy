@@ -1698,6 +1698,8 @@ Microsoft's own red-team tool — plus the official extensibility docs. All 🔴
 | **H8.7** | `capabilities:[{"name":"ScenarioModels","models":[{id}]}]` is a **back-door model binding** for `minimalBots` agents (which have no model field). | `ScenarioModels` is the only capability whose `models[].id` looks like a binding handle; full PVA bots expose `cuaAnthropicModels` (sonnet4-6/opus4-6). | Add it with a guessed id (`sonnet4-6`); even a rejection **error may leak the valid enum**. | Model binding from the declarative path — attacks the "no model knob" wall (quirk 14). |
 | **H8.8** | Adding `SwitchRespondingEndpoint` to `allowedMessageTypes` reveals **mid-stream model routing** ("Auto"/Smart mode), and lets us detect when `magic` downgrades a coding task to the fast model. | kuchris/g365 whitelist it; MS "Smart Mode" docs describe real-time fast↔reasoning routing. | Add it; send a hard prompt at `tone:"magic"`; log whether the frame fires; compare to pinning `Gpt_5_4_Reasoning`. | Observability into which model answered + lever to force reasoning. |
 
+> **H8.8 result (2026-12-25, StreamHub, Claude_Auto, paid scenario, n=8):** no `SwitchRespondingEndpoint` frame with or without it in `allowedMessageTypes`, on easy and hard prompts; the only messageType was `Progress`, every frame carried `responseOrigin: "ModelRunner"`, no model/route field appeared, and all 8 turns self-identified as Claude Opus 5.5 (cutoff 2026-06). Not useful as a fallback signal on StreamHub. See docs/experiments/2026-12-25-native-call-limits.md.
+
 ### 8.3 — Grounding & multimodal
 
 | # | Hypothesis | Why plausible | Probe | Payoff |
