@@ -50,6 +50,12 @@ export const NATIVE_MCP_CONTINUATION_SENTENCE =
 export const NATIVE_MCP_ROLLOVER_SENTENCE =
   "This turn carries on the same task from the previous turn, and the results of the tool calls made earlier in this conversation are still above, so the work picks up with the next step rather than repeating calls that already returned.";
 
+/** The priming turn's whole message (native-mcp.ts, nativePrimeApplies): a
+ *  tool-free opener so the real request runs as the thread's second turn.
+ *  Descriptive and soft (disengage guard). */
+export const NATIVE_MCP_PRIME_MESSAGE =
+  "This message opens the conversation, and the request itself follows in the next message. A one-word reply, ready, is all this one needs.";
+
 /** Turn-0 sentence appended on a thread that replays earlier history, where the
  *  model otherwise calls a workspace tool before M365 has loaded it. Descriptive,
  *  appended to the first-turn sentence rather than replacing it. */
@@ -62,6 +68,7 @@ export const NATIVE_MCP_PROMPT_STRINGS = [
   NATIVE_MCP_CONTINUATION_SENTENCE,
   NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE,
   NATIVE_MCP_ROLLOVER_SENTENCE,
+  NATIVE_MCP_PRIME_MESSAGE,
 ];
 
 /** Whether turn 0 gets the replay discovery sentence: the flag is on, the turn

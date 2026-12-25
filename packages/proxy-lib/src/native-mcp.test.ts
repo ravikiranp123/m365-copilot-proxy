@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { McpToolBridge } from "./mcp-bridge.js";
 import {
   STEER_INTERJECTION_PREFIX,
@@ -7,6 +7,7 @@ import {
   nativeCallLimit,
   nativeMcpAgentId,
   nativeTurnPrompt,
+  nativePrimeApplies,
   rolloverReplay,
   toNativeTools,
   trailingToolResults,
@@ -17,6 +18,11 @@ import { ChainOfThoughtComposer, type CopilotStream } from "@m365-copilot/core";
 import type { Message } from "@m365-copilot/core";
 
 const AGENT = "T_guid.copilotHarnessAgent";
+
+// Priming runs one extra M365 turn on a new conversation for claude-auto and
+// Sonnet 5.5 on StreamHub; the single-stream mocks below would feed it. It is
+// off here and tested on its own ("native MCP priming").
+beforeEach(() => vi.stubEnv("M365_NATIVE_PRIME_FIRST_TURN", "0"));
 
 describe("native MCP flag", () => {
   it("is off when unset and names the agent id when set", () => {
@@ -1100,11 +1106,11 @@ describe("native MCP cap backstop", () => {
   // and then M365 ends the turn with `finalText`.
   async function endTurnAfter(completed: number, finalText = "") {
     const bridge = new McpToolBridge({ timeoutMs: 5000 });
-    const stream = (async function* () { yield "working "; await gate; if (finalText) yield finalText; })() as unknown as CopilotStream;
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    (stream as any).result = { value: "Success" };
-    const run = vi.fn(async () => stream);
+    // The stream's `result` is what CopilotStream exposes after the turn ends.
+    const stream = Object.assign((async function* () { yield "working "; await gate; if (finalText) yield finalText; })(), { result: { value: "Success" } }) as unknown as CopilotStream;
+    const run = vi.fn(async (_text: string) => stream);
     const state: NativeConvState = {
       session: { conversationId: "cid-b", turnCount: 0, nativeTurnCount: 0, runNative: run },
       sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
@@ -1151,6 +1157,79 @@ describe("native MCP cap backstop", () => {
   it("is off with M365_NATIVE_CAP_BACKSTOP=0", async () => {
     vi.stubEnv("M365_NATIVE_CAP_BACKSTOP", "0");
     const { run } = await endTurnAfter(19, "partial");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("native MCP priming", () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+
+  it("primes the models whose first turn M365 cuts off sooner", () => {
+    const env = {};
+    expect(nativePrimeApplies("claude-auto", "streamhub", env)).toBe(true);
+    expect(nativePrimeApplies("claude-sonnet-5.5", "streamhub", env)).toBe(true);
+    // Same cut-off every turn (Chathub 20s) or none sooner: nothing to gain.
+    expect(nativePrimeApplies("claude-sonnet-5.5", "chathub", env)).toBe(false);
+    expect(nativePrimeApplies("claude-opus-5.5", "streamhub", env)).toBe(false);
+    expect(nativePrimeApplies("claude-auto", "streamhub", { M365_NATIVE_PRIME_FIRST_TURN: "0" })).toBe(false);
+    expect(nativePrimeApplies("claude-opus-5.5", "streamhub", { M365_NATIVE_PRIME_FIRST_TURN: "1" })).toBe(true);
+  });
+
+  const tools = [{ type: "function" as const, function: { name: "read", parameters: { type: "object", properties: {} } } }];
+  const fresh = (run: NativeConvState["session"]["runNative"]): NativeConvState => ({
+    session: { conversationId: "cid-p", turnCount: 0, nativeTurnCount: 0, runNative: run },
+    sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null,
+  });
+  const reply = (text: string) => Object.assign((async function* () { yield text; })(), { result: { value: "Success" } }) as unknown as CopilotStream;
+
+  it("runs a tool-free priming turn first, then the request under the normal limit", async () => {
+    vi.stubEnv("M365_NATIVE_PRIME_FIRST_TURN", "");
+    const run = vi.fn(async (text: string) => reply(text.includes("opens the conversation") ? "ready" : "the answer"));
+    const state = fresh(run);
+    const res = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "read the files" }], tools }, state, { bridge: new McpToolBridge({ timeoutMs: 5000 }), model: "claude-auto", responseModel: "claude-auto" });
+    const sse = JSON.stringify(await readSse(res));
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[0][0]).toContain("opens the conversation");
+    const prompt = run.mock.calls[1][0];
+    expect(prompt).toContain("read the files");
+    expect(prompt).toContain("workspace_read"); // still the first-turn discovery sentence
+    expect(sse).toContain("the answer");
+    expect(sse).not.toContain("ready");
+  });
+
+  it("gives the primed request the later-turn limit, an unprimed one the first-turn limit", async () => {
+    vi.stubEnv("M365_NATIVE_PRIME_FIRST_TURN", "");
+    const bridge = new McpToolBridge({ timeoutMs: 5000 });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const held = () => Object.assign((async function* () { yield "working "; await gate; })(), { result: { value: "Success" } }) as unknown as CopilotStream;
+    const run = vi.fn(async (text: string) => (text.includes("opens the conversation") ? reply("ready") : held()));
+    const state = fresh(run);
+    const res = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "go" }], tools }, state, { bridge, model: "claude-auto", responseModel: "claude-auto" });
+    bridge.parkCall("cid-p", { callId: "c1", name: "read", arguments: {} });
+    await readSse(res);
+    expect(state.nativeTurn!.callLimit).toBe(99);
+    release();
+  });
+
+  it("sends the request unprimed when the priming turn fails", async () => {
+    vi.stubEnv("M365_NATIVE_PRIME_FIRST_TURN", "");
+    const run = vi.fn(async (text: string) => {
+      if (text.includes("opens the conversation")) throw new Error("PerUserThrottled");
+      return reply("the answer");
+    });
+    const res = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "go" }], tools }, fresh(run), { bridge: new McpToolBridge({ timeoutMs: 5000 }), model: "claude-auto", responseModel: "claude-auto" });
+    expect(JSON.stringify(await readSse(res))).toContain("the answer");
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not prime a conversation that already ran a native turn", async () => {
+    vi.stubEnv("M365_NATIVE_PRIME_FIRST_TURN", "1");
+    const run = vi.fn(async () => reply("the answer"));
+    const state = fresh(run);
+    state.sentMessageCount = 2;
+    const res = await handleNativeMcpCompletion({ messages: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: "c" }], tools }, state, { bridge: new McpToolBridge({ timeoutMs: 5000 }), model: "claude-auto", responseModel: "claude-auto" });
+    await readSse(res);
     expect(run).toHaveBeenCalledTimes(1);
   });
 });

@@ -359,6 +359,25 @@ path="…">`), before the last call's result. Newest results are kept first with
 `M365_NATIVE_ROLLOVER_REPLAY_CHARS` (default 60000; `0` off). With it, 0 of 19
 files were re-read after the first rollover (n=3).
 
+### Priming a new conversation
+
+claude-auto and Sonnet 5.5 are cut off at 20 calls only on a StreamHub
+conversation's **first** turn. Rolling that turn over early loses its tool
+results (claude-auto re-read 18–19 of the 19 files it had read, with the soft
+placeholder or an error result, Dec 25, n=5), and letting it run into the cut-off
+leaves the model to decide what to do with empty results. So a new M365
+conversation for such a model gets a short tool-free priming turn first
+(`NATIVE_MCP_PRIME_MESSAGE`, reply discarded), and the real request then runs as
+the thread's second turn under `turnCallLimit`. After a tool-free first turn,
+claude-auto's second turn ran 40 of 40 calls (n=2).
+
+It applies when the model's `firstTurnCallLimit` is below its `turnCallLimit` on
+that transport; `M365_NATIVE_PRIME_FIRST_TURN=0` turns it off, `=1` primes every
+model. It costs one extra M365 turn per conversation (a paid one on a paid
+model). If the priming turn fails or takes over 90 s, the request goes ahead
+unprimed under `firstTurnCallLimit`. A replayed (restarted) conversation is a new
+M365 conversation and is primed too.
+
 ### Backstop
 
 A model with no or a wrong limit still gets cut off. When a turn ends on its own

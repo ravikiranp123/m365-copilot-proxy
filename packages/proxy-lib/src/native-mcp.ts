@@ -19,7 +19,7 @@
 import { type CopilotStream, type Message, type NativeTransport, DEFAULT_TURN_CALL_LIMIT, getTransportForModel, nativeSettings, ModelSession, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
 import { nativeToolOutcome } from "./resolve-trace.js";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
-import { formatNativeMcpPrompt, nativeToolNamespace, replayDiscoveryApplies } from "./mcp-prompt.js";
+import { NATIVE_MCP_PRIME_MESSAGE, formatNativeMcpPrompt, nativeToolNamespace, replayDiscoveryApplies } from "./mcp-prompt.js";
 import { paidTurnDirective } from "./native-turn-directive.js";
 import { streamErrorsAsText, streamErrorText } from "./harness.js";
 import { joinInterjections, shouldReleaseOpenTurn, steerResendGraceMs, type SteerState } from "./native-steer.js";
@@ -416,6 +416,54 @@ export function rolloverReplay(
   return kept;
 }
 
+/**
+ * Whether a new M365 conversation gets a priming turn: when the model's first
+ * turn is cut off sooner than its later ones (`firstTurnCallLimit` below
+ * `turnCallLimit` for this transport: claude-auto and Sonnet 5.5 on StreamHub).
+ * M365_NATIVE_PRIME_FIRST_TURN=0 turns it off, =1 primes every model.
+ *
+ * Why priming and not an early rollover: a first turn rolled over early loses
+ * its tool results (claude-auto re-read 18–19 of 19 files, Dec 25, n=5), and a
+ * first turn left to run into the cut-off leaves the model to decide what to do
+ * with empty results. After a tool-free first turn, claude-auto's second turn
+ * ran 40 of 40 calls (n=2). The cost is one extra M365 turn per conversation.
+ */
+export function nativePrimeApplies(model: string, transport: NativeTransport, env: Record<string, string | undefined> = process.env): boolean {
+  const raw = env.M365_NATIVE_PRIME_FIRST_TURN?.trim();
+  if (raw === "0" || raw === "false") return false;
+  if (raw === "1" || raw === "true") return true;
+  const s = nativeSettings(model, transport);
+  return s.firstTurnCallLimit > 0 && (s.turnCallLimit === 0 || s.firstTurnCallLimit < s.turnCallLimit);
+}
+
+/** How long the priming turn may take before the real request goes ahead anyway. */
+const PRIME_TIMEOUT_MS = 90_000;
+
+/**
+ * Run the priming turn and drain it. Its reply is discarded. Returns whether it
+ * ran; on any failure the real request goes ahead unprimed (its first-turn
+ * limit then applies), so priming can never block a request.
+ */
+async function primeNativeThread(
+  runNative: NonNullable<NativeConvState["session"]["runNative"]>,
+  model: string,
+  cid: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const started = Date.now();
+  const timeout = AbortSignal.timeout(PRIME_TIMEOUT_MS);
+  try {
+    const stream = await runNative(NATIVE_MCP_PRIME_MESSAGE, model, signal ? AbortSignal.any([signal, timeout]) : timeout);
+    let chars = 0;
+    for await (const delta of stream) chars += delta.length;
+    log.info(`native prime cid=${cid} ok replyChars=${chars} ms=${Date.now() - started}`);
+    return true;
+  } catch (err) {
+    log.info(`native prime cid=${cid} failed (${err instanceof Error ? err.message : String(err)}); sending the request unprimed`);
+    return false;
+  }
+}
+
 /** What a rolled-over turn's last call returns inside the old turn; the real
  *  result goes in the next turn's message. Soft wording (disengage guard). */
 export const ROLLOVER_PLACEHOLDER = "The result of this call is in the next message.";
@@ -643,13 +691,21 @@ export async function handleNativeMcpCompletion(
     // turn sends the held call's result, with the continuation sentence always.
     const toSend = [...carried, ...(rolled ?? (firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount)))];
     const transport = getTransportForModel(model);
+    // Priming: a new M365 conversation whose first turn M365 cuts off sooner
+    // gets a short tool-free turn first, so the real request runs as the
+    // thread's second turn under the normal limit.
+    const primed = firstTurn && nativePrimeApplies(model, transport) && await primeNativeThread(conv.session.runNative.bind(conv.session), model, cid, signal);
+    if (primed) {
+      bridge.startTurn(cid);
+      clearToolFrames(cid);
+    }
     const continuationHint = !firstTurn && (!!rolled || nativeSettings(model, transport).continuationHint);
     const replayDiscovery = replayDiscoveryApplies(firstTurn, conv.freshReason);
     // A rolled-over turn's replayed results name their calls from the client's
     // request (path / command attributes), which holds the assistant tool calls.
     const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled, replayDiscovery, rolled ? [...toSend, ...body.messages] : undefined);
-    const turnCallLimit = nativeCallLimit(model, transport, firstTurn);
-    log.info(`native turn start cid=${cid} turn=${conv.session.nativeTurnCount ?? 0} isFirst=${firstTurn} fresh=${firstTurn ? conv.freshReason ?? "unknown" : "no"} transport=${transport} callLimit=${turnCallLimit} discoverySentence=${firstTurn ? "injected" : "no"} continuationHint=${continuationHint ? "on" : "off"} replayDiscovery=${replayDiscovery ? "on" : "off"} tools=${tools.length} sending=${toSend.length}/${body.messages.length}${rolled ? " rollover" : ""}${carried.length ? ` carried=${carried.length}` : ""}`);
+    const turnCallLimit = nativeCallLimit(model, transport, firstTurn && !primed);
+    log.info(`native turn start cid=${cid} turn=${conv.session.nativeTurnCount ?? 0} isFirst=${firstTurn}${primed ? " primed" : ""} fresh=${firstTurn ? conv.freshReason ?? "unknown" : "no"} transport=${transport} callLimit=${turnCallLimit} discoverySentence=${firstTurn ? "injected" : "no"} continuationHint=${continuationHint ? "on" : "off"} replayDiscovery=${replayDiscovery ? "on" : "off"} tools=${tools.length} sending=${toSend.length}/${body.messages.length}${rolled ? " rollover" : ""}${carried.length ? ` carried=${carried.length}` : ""}`);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
     // The chain of thought: streamed as reasoning_content and counted for the
