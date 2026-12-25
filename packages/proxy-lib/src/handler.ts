@@ -1405,6 +1405,11 @@ export async function handleChatCompletion(
     );
     return releaseWhenDone(res, () => auxPool.release(slot));
   }
+  // A streamed reply's turn ends when the client cancels the body (the stream's
+  // cancel() below): every turn, retry and refusal step reads opts.signal, so the
+  // client's own signal is linked into one the stream can abort as well.
+  const turnAbort = body.stream ? new AbortController() : null;
+  if (turnAbort) opts = { ...opts, signal: opts.signal ? AbortSignal.any([opts.signal, turnAbort.signal]) : turnAbort.signal };
   const conv = opts.auxSlot?.conv ?? pool.resolve(body.messages, body.tools, sessionKey, route.backend, sessionKeySource);
   const { session } = conv;
   // What the refusal ladder reworded in this conversation goes out reworded (runBuffered).
@@ -2763,8 +2768,34 @@ export async function handleChatCompletion(
   // `stream:true` is genuinely incremental. Tool mode still buffers: the raw text is
   // parsed for tool-call fences and can't be shown verbatim, so its tool_calls (or a
   // prose fallback) are emitted once at the end.
-  return sseResponse(new ReadableStream({
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  const stopHeartbeat = () => {
+    clearInterval(heartbeat);
+    heartbeat = undefined;
+  };
+  let settleTurn!: () => void;
+  const turnDone = new Promise<void>((resolve) => { settleTurn = resolve; });
+  const streamed = sseResponse(new ReadableStream({
+    // The client hung up: stop the turn (the session sends M365 its Stop) and the
+    // heartbeat. start() still runs to its end, which is when the turn is over.
+    cancel(reason) {
+      stopHeartbeat();
+      log.debug(`Client cancelled the stream: stopping the turn`);
+      turnAbort!.abort(reason);
+    },
     async start(controller) {
+      try {
+        await streamTurn(controller);
+      } finally {
+        stopHeartbeat();
+        settleTurn();
+      }
+    },
+  }), convIdHeader());
+  streamedTurns.set(streamed, turnDone);
+  return streamed;
+
+  async function streamTurn(controller: ReadableStreamDefaultController): Promise<void> {
       const enc = new TextEncoder();
       const send = (obj: unknown) => controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`));
       const base = { id: completionId, object: "chat.completion.chunk", created, model: responseModel() };
@@ -2774,7 +2805,7 @@ export async function handleChatCompletion(
       // `last_chunk_time`, so a silent turn shows "N s without stream output" and can
       // trip its stale watchdog) see this as activity. No content is added — an empty
       // delta contributes nothing to the assembled message.
-      const hb = setInterval(() => {
+      heartbeat = setInterval(() => {
         try { send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: null }] }); } catch {}
       }, 15000);
       // The chain of thought goes out as it arrives (pi and opencode read
@@ -2814,7 +2845,7 @@ export async function handleChatCompletion(
       let p: Produced;
       try { p = await produceTurn(liveDelta); }
       catch (err: any) { p = { kind: "error", resp: jsonResponse(502, { error: { message: err?.message ?? "stream error", type: "upstream_error" } }) }; }
-      clearInterval(hb);
+      stopHeartbeat();
       try {
         if (p.kind === "error") {
           let message = "upstream error";
@@ -2864,9 +2895,12 @@ export async function handleChatCompletion(
       } finally {
         try { controller.enqueue(enc.encode("data: [DONE]\n\n")); controller.close(); } catch {}
       }
-    },
-  }), convIdHeader());
+  }
 }
+
+/** A streamed chat reply → the promise that settles once its turn is over (produceTurn
+ *  returned, the upstream Stop included, and the stream's last bytes are queued). */
+const streamedTurns = new WeakMap<Response, Promise<void>>();
 
 /**
  * Build the OpenAI-style `usage` block from whatever diagnostic info M365 gave
@@ -3023,9 +3057,11 @@ function emptyCompletion(body: ChatBody): Response {
 }
 
 /** Return `res` to the client while calling `release` exactly once when its body
- *  is fully read or the client cancels. A non-streaming Response has its whole
- *  body already built, so it releases immediately; only an SSE stream is wrapped
- *  so the aux slot is freed when the turn is actually done. */
+ *  is fully read, fails, or the client cancels. A non-streaming Response has its
+ *  whole body already built, so it releases immediately; only an SSE stream is
+ *  wrapped. A cancel stops the inner stream's turn but frees the aux slot only
+ *  once that turn is over: until M365 has its Stop, the slot's conversation is
+ *  still in use, and the next request would reset its message count under it. */
 function releaseWhenDone(res: Response, release: () => void): Response {
   const streaming = (res.headers.get("Content-Type") ?? "").includes("text/event-stream");
   if (!res.body || !streaming) {
@@ -3033,10 +3069,11 @@ function releaseWhenDone(res: Response, release: () => void): Response {
     return res;
   }
   let released = false;
+  const turnDone = streamedTurns.get(res) ?? Promise.resolve();
   const done = () => {
     if (released) return;
     released = true;
-    release();
+    void turnDone.then(release);
   };
   const reader = res.body.getReader();
   const stream = new ReadableStream({

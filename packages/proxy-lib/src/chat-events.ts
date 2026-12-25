@@ -21,7 +21,8 @@ export type ChatEvent =
   | { kind: "error"; message: string; code?: string; type?: string; status?: number; retryAfter?: number };
 
 /** The `data:` JSON chunks of an SSE body, until `[DONE]` or its end. A consumer that stops early
- *  (the client hung up) cancels the body, so the chat handler's stream doesn't run on unread. */
+ *  (the client hung up) cancels the body: the chat handler's stream then aborts its turn (M365 gets
+ *  its Stop) and stops its heartbeat, instead of running the turn to its end unread. */
 export async function* sseJsonChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Record<string, any>> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
