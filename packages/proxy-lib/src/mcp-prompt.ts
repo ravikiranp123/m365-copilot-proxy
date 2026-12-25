@@ -45,12 +45,6 @@ export const NATIVE_MCP_FIRST_TURN_TEMPLATE =
 export const NATIVE_MCP_CONTINUATION_SENTENCE =
   "The tools from earlier in this conversation stay available directly as workspace tools, with no need to list them again.";
 
-/** Appended to the continuation sentence on a turn the proxy opened itself
- *  (rollover / cap backstop) when M365_NATIVE_ROLLOVER_RECAP=1: models re-read
- *  4–7 files after each rollover (Dec 24, 250-file runs). Under test. */
-export const NATIVE_MCP_ROLLOVER_SENTENCE =
-  "This turn carries on the same task from the previous turn, and the results of the tool calls made earlier in this conversation are still above, so the work picks up with the next step rather than repeating calls that already returned.";
-
 /** The priming turn's whole message (native-mcp.ts, nativePrimeApplies): a
  *  tool-free opener so the real request runs as the thread's second turn.
  *  Descriptive and soft (disengage guard). */
@@ -98,7 +92,6 @@ export const NATIVE_MCP_PROMPT_STRINGS = [
   NATIVE_MCP_FIRST_TURN_TEMPLATE,
   NATIVE_MCP_CONTINUATION_SENTENCE,
   NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE,
-  NATIVE_MCP_ROLLOVER_SENTENCE,
   NATIVE_MCP_PRIME_MESSAGE,
   NATIVE_MCP_HANDOVER_NOTE_TEMPLATE,
   NATIVE_HANDOVER_PLACEHOLDER,
@@ -175,9 +168,7 @@ export function formatNativeMcpPrompt(
       ? `${firstTurnSentence(tools)} ${NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE}`
       : firstTurnSentence(tools)
     : alwaysHint
-      ? envFlag("M365_NATIVE_ROLLOVER_RECAP", false)
-        ? `${NATIVE_MCP_CONTINUATION_SENTENCE} ${NATIVE_MCP_ROLLOVER_SENTENCE}`
-        : NATIVE_MCP_CONTINUATION_SENTENCE
+      ? NATIVE_MCP_CONTINUATION_SENTENCE
       : nativeSettings(model, transport).continuationHint
         ? NATIVE_MCP_CONTINUATION_SENTENCE
         : null;

@@ -337,7 +337,7 @@ Some models are cut off at 20 calls instead (Dec 24, 250-file read runs):
 
 | Transport | Model | Cut-off | Shipped setting |
 |---|---|---|---|
-| Chathub | GPT-6 Sol, Opus 5.5, Sonnet 5.5, GPT-6.1 Sol, GPT-6 Think Deeper | 20, every turn | `turnCallLimit: 19` |
+| Chathub | GPT-6 Sol, Opus 5.5, Sonnet 5.5, GPT-6.1 Sol | 20, every turn | `turnCallLimit: 19` |
 | StreamHub | claude-auto, GPT-6 Sol | 20, first turn of a conversation | `firstTurnCallLimit: 19`, `firstTurnStrategy: prime` |
 | StreamHub | Sonnet 5.5 | 20, first turn of a conversation | `firstTurnCallLimit: 19` (rollover) |
 | either | everything else (GPT-6.2 Sol, StreamHub Opus 5.5 / GPT-6.1 Sol) | 100 | default 99 |

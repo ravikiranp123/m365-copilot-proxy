@@ -13,7 +13,6 @@
     "gpt-6-sol": { "turnCallLimit": 19 },
     "claude-opus-5.5": { "turnCallLimit": 19 },
     "claude-sonnet-5.5": { "turnCallLimit": 19 },
-    "gpt-6.1-sol": { "turnCallLimit": 19 },
-    "gpt-6-think-deeper": { "turnCallLimit": 19 }
+    "gpt-6.1-sol": { "turnCallLimit": 19 }
   }
 }

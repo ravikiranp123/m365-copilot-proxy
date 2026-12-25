@@ -332,7 +332,7 @@ function envCallLimit(value: string | undefined): number | undefined {
  *
  * The cut-off depends on the model and the transport (config/native-models.json
  * `turnCallLimit` / `firstTurnCallLimit`): 100 by default, 20 on every Chathub
- * turn for Opus 5.5, Sonnet 5.5, GPT-6.1 Sol and GPT-6 Think Deeper, and 20 on
+ * turn for Opus 5.5, Sonnet 5.5 and GPT-6.1 Sol, and 20 on
  * the first StreamHub turn for claude-auto and Sonnet 5.5 (Dec 24). A
  * rolled-over turn isn't a first turn. M365_NATIVE_TURN_CALL_LIMIT and
  * M365_NATIVE_FIRST_TURN_CALL_LIMIT override the config for every model; 0

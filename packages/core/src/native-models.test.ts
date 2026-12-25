@@ -51,7 +51,7 @@ describe("nativeSettings — shipped defaults, per transport", () => {
   });
 
   it("rolls Chathub's 20-call models over at 19 on every turn", () => {
-    for (const m of ["claude-opus-5.5", "claude-sonnet-5.5", "gpt-6.1-sol", "gpt-6-think-deeper"]) {
+    for (const m of ["claude-opus-5.5", "claude-sonnet-5.5", "gpt-6.1-sol", "gpt-6-sol"]) {
       expect(nativeSettings(m, "chathub", opts)).toMatchObject({ turnCallLimit: 19, firstTurnCallLimit: 19 });
     }
     expect(nativeSettings("gpt-6.2-sol", "chathub", opts)).toMatchObject({ turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });

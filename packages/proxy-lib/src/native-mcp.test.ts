@@ -1061,7 +1061,7 @@ describe("nativeCallLimit — per model and transport", () => {
   const env = {};
 
   it("rolls Chathub's 20-call models over at 19 on every turn", () => {
-    for (const m of ["claude-opus-5.5", "claude-sonnet-5.5", "gpt-6.1-sol", "gpt-6-think-deeper", "gpt-6-sol"]) {
+    for (const m of ["claude-opus-5.5", "claude-sonnet-5.5", "gpt-6.1-sol", "gpt-6-sol"]) {
       expect(nativeCallLimit(m, "chathub", true, env)).toBe(19);
       expect(nativeCallLimit(m, "chathub", false, env)).toBe(19);
     }
