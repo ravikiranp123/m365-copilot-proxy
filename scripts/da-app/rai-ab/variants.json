@@ -36,7 +36,7 @@
       "actionId": "raiTestR2Tools",
       "expectedChars": 3216,
       "note": "base + whole PRECEDENCE paragraph",
-      "namespace": "raiTestR2",
+      "namespace": "workspace",
       "nameForHuman": "Workspace Tools",
       "version": "1.0.1"
     },

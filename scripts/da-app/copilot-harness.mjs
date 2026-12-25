@@ -23,7 +23,7 @@ export function hostOf(origin) {
 
 /** The display name a build uses for an env when `--name` is not given. */
 export function defaultHarnessName(env) {
-  return `Workspace Assistant ${env === "prod" ? "" : "Dev"}`.trim();
+  return `Workspace Assistant ${env === "prod" ? "US" : "Dev"}`;
 }
 
 /** The per-env app-id state directory, under the given (or real) HOME. */
