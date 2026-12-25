@@ -280,7 +280,8 @@ export async function launchLoginContext(chromium: any, headless: boolean): Prom
   return context;
 }
 
-async function capture(page: any, label: string): Promise<void> {
+/** Saves the page's screenshot, HTML and URL under LOGIN_DEBUG_DIR. Exported for tests. */
+export async function capture(page: any, label: string): Promise<void> {
   try {
     mkdirSync(LOGIN_DEBUG_DIR, { recursive: true });
     await page.screenshot({
