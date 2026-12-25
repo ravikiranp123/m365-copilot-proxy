@@ -1,0 +1,22 @@
+[16:22:28Z] start: models=['claude-auto', 'claude-opus-5.5', 'gpt-6.1-sol', 'gpt-6-sol'] arms=['A0', 'B3'] cap_min=90.0 task=mips
+[16:22:28Z] plan: 4 group(s): A0:['claude-auto', 'claude-opus-5.5']; B3:['gpt-6.1-sol', 'gpt-6-sol']; B3:['claude-auto', 'claude-opus-5.5']; A0:['gpt-6.1-sol', 'gpt-6-sol']
+[16:22:28Z] === GROUP 1/4 arm=A0 : launching 2 in parallel: ['claude-auto', 'claude-opus-5.5'] ===
+[16:33:58Z] 01-mips-claude-opus-5.5-A0: solved=True partial=3/3 {'boots': True, 'frame_saved': True, 'frame_matches': True} wall=688.0s timeout=False replies=21 calls=20 node=6 inspect=7 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=0
+[16:35:32Z] 00-mips-claude-auto-A0: solved=True partial=3/3 {'boots': True, 'frame_saved': True, 'frame_matches': True} wall=783.6s timeout=False replies=21 calls=20 node=6 inspect=5 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[16:36:32Z] === GROUP 2/4 arm=B3 : launching 2 in parallel: ['gpt-6.1-sol', 'gpt-6-sol'] ===
+[16:39:43Z] 02-mips-gpt-6.1-sol-B3: hand-back detected, sending one nudge (budget 5210s)
+[16:42:32Z] 03-mips-gpt-6-sol-B3: hand-back detected, sending one nudge (budget 5043s)
+[16:47:01Z] 02-mips-gpt-6.1-sol-B3: solved=True partial=3/3 {'boots': True, 'frame_saved': True, 'frame_matches': True} wall=628.7s timeout=False replies=58 calls=56 node=19 inspect=9 todo=3 handback=False nudged=True toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[16:59:11Z] start: models=['claude-auto', 'claude-opus-5.5', 'gpt-6.1-sol', 'gpt-6-sol'] arms=['A0', 'B3'] cap_min=90.0 task=mips
+[16:59:11Z] plan: 2 group(s): B3:['claude-auto', 'claude-opus-5.5', 'gpt-6-sol']; A0:['gpt-6.1-sol', 'gpt-6-sol']
+[16:59:11Z] === GROUP 1/2 arm=B3 : launching 3 in parallel: ['claude-auto', 'claude-opus-5.5', 'gpt-6-sol'] ===
+[17:02:23Z] 12-mips-gpt-6-sol-B3: hand-back detected, sending one nudge (budget 5213s)
+[17:08:53Z] 11-mips-claude-opus-5.5-B3: solved=True partial=3/3 {'boots': True, 'frame_saved': True, 'frame_matches': True} wall=578.9s timeout=False replies=21 calls=20 node=8 inspect=5 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=0
+[17:09:42Z] 12-mips-gpt-6-sol-B3: solved=True partial=3/3 {'boots': True, 'frame_saved': True, 'frame_matches': True} wall=626.8s timeout=False replies=76 calls=73 node=20 inspect=16 todo=0 handback=False nudged=True toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[17:15:05Z] 10-mips-claude-auto-B3: solved=True partial=3/3 {'boots': True, 'frame_saved': True, 'frame_matches': True} wall=953.2s timeout=False replies=21 calls=20 node=11 inspect=7 todo=0 handback=False nudged=False toolloss=True diseng=0 throttled=False licence=False opus_units=None
+[17:16:05Z] === GROUP 2/2 arm=A0 : launching 2 in parallel: ['gpt-6.1-sol', 'gpt-6-sol'] ===
+[17:20:58Z] 14-mips-gpt-6-sol-A0: hand-back detected, sending one nudge (budget 5109s)
+[17:22:53Z] 13-mips-gpt-6.1-sol-A0: hand-back detected, sending one nudge (budget 4993s)
+[17:27:09Z] 14-mips-gpt-6-sol-A0: solved=False partial=0/3 {'boots': False, 'frame_saved': False, 'frame_matches': False} wall=662.3s timeout=False replies=59 calls=57 node=20 inspect=10 todo=3 handback=True nudged=True toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[17:50:16Z] 13-mips-gpt-6.1-sol-A0: solved=True partial=3/3 {'boots': True, 'frame_saved': True, 'frame_matches': True} wall=2050.8s timeout=False replies=157 calls=154 node=55 inspect=35 todo=3 handback=False nudged=True toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[17:50:16Z] done: runs=15 dropped=[]

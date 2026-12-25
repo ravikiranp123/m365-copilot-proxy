@@ -1,0 +1,13 @@
+[18:04:35Z] start: models=['claude-opus-4.8'] arms=['A0', 'B3'] cap_min=90.0 task=mips
+[18:04:35Z] plan: 2 group(s): A0:['claude-opus-4.8']; B3:['claude-opus-4.8']
+[18:04:35Z] === GROUP 1/2 arm=A0 : launching 1 in parallel: ['claude-opus-4.8'] ===
+[18:37:20Z] 00-mips-claude-opus-4.8-A0: solved=True partial=3/3 {'boots': True, 'frame_saved': True, 'frame_matches': True} wall=1965.0s timeout=False replies=50 calls=49 node=11 inspect=7 todo=4 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=0
+[18:38:20Z] === GROUP 2/2 arm=B3 : launching 1 in parallel: ['claude-opus-4.8'] ===
+[19:08:43Z] 01-mips-claude-opus-4.8-B3: solved=True partial=3/3 {'boots': True, 'frame_saved': True, 'frame_matches': True} wall=1822.8s timeout=False replies=45 calls=44 node=3 inspect=7 todo=3 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=0
+[19:08:43Z] done: runs=2 dropped=[]
+
+[19:09:01Z] start: models=['claude-opus-4.8'] arms=['A0'] cap_min=45.0 task=schemelike
+[19:09:01Z] plan: 1 group(s): A0:['claude-opus-4.8']
+[19:09:01Z] === GROUP 1/1 arm=A0 : launching 1 in parallel: ['claude-opus-4.8'] ===
+[19:49:00Z] 00-schemelike-claude-opus-4.8-A0: solved=True partial=63/63 {} wall=2398.6s timeout=False replies=36 calls=34 node=0 inspect=0 todo=0 handback=False nudged=False toolloss=True diseng=0 throttled=False licence=False opus_units=0
+[19:49:00Z] done: runs=1 dropped=[]

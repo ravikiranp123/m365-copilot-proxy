@@ -1,0 +1,102 @@
+providers:
+  dev4241:
+    baseUrl: http://127.0.0.1:4241/v1
+    api: openai-completions
+    apiKey: M365_DEV_KEY
+    models:
+    - id: testuser10001/claude-auto
+      name: testuser10001/claude-auto
+      input: [text]
+      reasoning: false
+    - id: testuser10001/claude-opus-5.5
+      name: testuser10001/claude-opus-5.5
+      input: [text]
+      reasoning: false
+    - id: testuser10001/gpt-6.1-sol
+      name: testuser10001/gpt-6.1-sol
+      input: [text]
+      reasoning: false
+    - id: testuser10001/gpt-6-sol
+      name: testuser10001/gpt-6-sol
+      input: [text]
+      reasoning: false
+    - id: testuser10002/claude-auto
+      name: testuser10002/claude-auto
+      input: [text]
+      reasoning: false
+    - id: testuser10002/claude-opus-5.5
+      name: testuser10002/claude-opus-5.5
+      input: [text]
+      reasoning: false
+    - id: testuser10002/gpt-6.1-sol
+      name: testuser10002/gpt-6.1-sol
+      input: [text]
+      reasoning: false
+    - id: testuser10002/gpt-6-sol
+      name: testuser10002/gpt-6-sol
+      input: [text]
+      reasoning: false
+    - id: testuser10003/claude-auto
+      name: testuser10003/claude-auto
+      input: [text]
+      reasoning: false
+    - id: testuser10003/claude-opus-5.5
+      name: testuser10003/claude-opus-5.5
+      input: [text]
+      reasoning: false
+    - id: testuser10003/gpt-6.1-sol
+      name: testuser10003/gpt-6.1-sol
+      input: [text]
+      reasoning: false
+    - id: testuser10003/gpt-6-sol
+      name: testuser10003/gpt-6-sol
+      input: [text]
+      reasoning: false
+    - id: testuser10004/claude-auto
+      name: testuser10004/claude-auto
+      input: [text]
+      reasoning: false
+    - id: testuser10004/claude-opus-5.5
+      name: testuser10004/claude-opus-5.5
+      input: [text]
+      reasoning: false
+    - id: testuser10004/gpt-6.1-sol
+      name: testuser10004/gpt-6.1-sol
+      input: [text]
+      reasoning: false
+    - id: testuser10004/gpt-6-sol
+      name: testuser10004/gpt-6-sol
+      input: [text]
+      reasoning: false
+    - id: testuser10005/claude-auto
+      name: testuser10005/claude-auto
+      input: [text]
+      reasoning: false
+    - id: testuser10005/claude-opus-5.5
+      name: testuser10005/claude-opus-5.5
+      input: [text]
+      reasoning: false
+    - id: testuser10005/gpt-6.1-sol
+      name: testuser10005/gpt-6.1-sol
+      input: [text]
+      reasoning: false
+    - id: testuser10005/gpt-6-sol
+      name: testuser10005/gpt-6-sol
+      input: [text]
+      reasoning: false
+    - id: testuser10006/claude-auto
+      name: testuser10006/claude-auto
+      input: [text]
+      reasoning: false
+    - id: testuser10006/claude-opus-5.5
+      name: testuser10006/claude-opus-5.5
+      input: [text]
+      reasoning: false
+    - id: testuser10006/gpt-6.1-sol
+      name: testuser10006/gpt-6.1-sol
+      input: [text]
+      reasoning: false
+    - id: testuser10006/gpt-6-sol
+      name: testuser10006/gpt-6-sol
+      input: [text]
+      reasoning: false

@@ -1,0 +1,23 @@
+#!/bin/bash
+# Generic container tool shim for the hard-task harness. Symlinked as node,
+# python3, objdump, readelf, gcc, make, ... -- routes that one tool into the
+# per-run task container ($HT_CID), mapping the host work dir ($HT_WORKDIR,
+# bind-mounted to /app) to the container path so relative args resolve.
+# Host-side shell plumbing (pipes, redirects, cat/ls/grep) stays on the shared
+# /app mount; only these task binaries execute inside the container, which is
+# what makes the agent's `node vm.js` match the grader's in-container run.
+tool="$(basename "$0")"
+if [ -z "$HT_CID" ]; then
+  real="$(PATH=/usr/bin:/bin:/usr/local/bin command -v "$tool" 2>/dev/null)"
+  [ -n "$real" ] && exec "$real" "$@"
+  echo "ctool: $tool: no container (HT_CID unset) and no host fallback" >&2
+  exit 127
+fi
+cwd="$(pwd)"
+cdir="/app"
+if [ "$cwd" = "$HT_WORKDIR" ]; then
+  cdir="/app"
+elif [ -n "$HT_WORKDIR" ] && [ "${cwd#$HT_WORKDIR/}" != "$cwd" ]; then
+  cdir="/app/${cwd#$HT_WORKDIR/}"
+fi
+exec docker exec -i -e HOME=/tmp -w "$cdir" "$HT_CID" "$tool" "$@"
