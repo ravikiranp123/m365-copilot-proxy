@@ -16,6 +16,7 @@ import {
   ProfileRegistry,
   TOOL_PROFILE_BUSY_TYPE,
   loadProfilesConfig,
+  nativeToolProfile,
   saveProfilesConfig,
   withProfile,
   type ProfilesConfig,
@@ -428,6 +429,30 @@ describe("withProfile routes native tool requests by tool profile", () => {
       const res = (await withProfile(reg, "hermes-1", hermes(), servedOn(), { isNativeCallParked: () => true })) as Response;
       expect(Date.now() - started).toBeLessThan(1000);
       expect(res.status).toBe(200);
+    });
+  });
+
+  describe("a request without a model (the Responses and Messages schemas make it optional)", () => {
+    const bare = () => ({ model: undefined, tools: [tool("read")] });
+
+    it("routes as the default chat model and leaves the body's model unset", () => {
+      writeConfig({ default: "ato", profiles: agents });
+      const reg = registry();
+      expect(nativeToolProfile(reg, bare())).toBe(nativeToolProfile(reg, { ...bare(), model: "gpt-5.5-think-deeper" }));
+      expect(nativeToolProfile(reg, bare())).not.toBeNull();
+      const body = bare();
+      expect(withProfile(reg, "bare-1", body, serve)).toMatchObject({ profile: "ato", route: { profile: "ato" } });
+      expect(body.model).toBeUndefined();
+    });
+
+    it("wait mode: routes it to its own profile", async () => {
+      vi.stubEnv("M365_TOOL_PROFILE_NONE_FREE", "wait");
+      writeConfig({ default: "ato", profiles: agents });
+      const reg = registry();
+      const body = bare();
+      const res = (await withProfile(reg, "bare-2", body, async () => new Response(JSON.stringify(serve())))) as Response;
+      expect(await res.json()).toMatchObject({ profile: "ato", route: { profile: "ato" } });
+      expect(body.model).toBeUndefined();
     });
   });
 
