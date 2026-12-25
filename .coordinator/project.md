@@ -21,7 +21,7 @@
   C ctx_3e3889351f06 fix/bugplan-c-wam-per-account; D ctx_316a3d2e6599 fix/bugplan-d-incomplete-stream;
   E ctx_655321d6d9a7 fix/bugplan-e-login-debug-perms; F ctx_2707dae1f935 fix/bugplan-f-typecheck-node20.
 - Merge order A, B, C, F, D, E (rebase C/E auth.ts, B/F aux-pool.ts). Each test reviewed by a non-author before merge. Keep slice branches until deletion is approved.
-- After merges: tell PR worker ctx_eec38470140c which fixes apply single-account (A? B D F; C only if single-account affected). Then mark plan done in the archive with merge SHAs.
+- DONE: merged A f02d94a, B af59f60, C 7cbc5e9, F 565af06, D 6c00596, E 2ff0b3d. test:unit 2097/6 skipped; tsc proxy-lib 0, core 0. Workers stopped, worktrees removed, slice branches kept pending deletion approval. PR worker ctx_eec38470140c told: carry B, D, E, F (+ A's try/catch only).
 
 ## Current state (2026-12-24)
 - Single worktree: main checkout on `staging`; `fork/staging` = 3aef571 plus later notes-only commits.
