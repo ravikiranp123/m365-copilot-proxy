@@ -70,8 +70,13 @@ MODEL_PROFILE = {
     "claude-opus-5.5": "testuser10002",
     "gpt-6.1-sol": "testuser10003",
     "gpt-6-sol": "testuser10004",
+    # Opus 4.8 (premium-only) runs on a SPARE account; HT_OPUS48_PROFILE swaps
+    # testuser10005 -> testuser10006 on a licence refusal without an edit.
+    "claude-opus-4.8": os.environ.get("HT_OPUS48_PROFILE", "testuser10005"),
 }
-OPUS_MODEL = "claude-opus-5.5"
+# Any Opus tone is metered-trackable; opus_weekly reads each profile's ledger.
+def is_opus(model):
+    return "opus" in model.lower()
 
 ASKS = re.compile(r"\b(should I|shall I|would you like|do you want|want me to|let me know if|let me know whether|would you like me to|shall we|do you want me to)\b", re.I)
 RUN_IT = re.compile(r"\byou (can |could |should )?run\b|run (it|this|the tests?|them) (yourself|on your)|on your (machine|end)|in your (terminal|shell)|paste (this|the)", re.I)
@@ -291,7 +296,7 @@ class Driver:
         session_dir = rdir / "session"
         rdir.mkdir(parents=True, exist_ok=True)
         shutil.copytree(self.tpl, workdir)
-        opus_before = opus_weekly(profile) if model == OPUS_MODEL else None
+        opus_before = opus_weekly(profile) if is_opus(model) else None
         started = time.time()
         cid = self.start_container(workdir)
         nudged = False
@@ -348,7 +353,7 @@ class Driver:
         ended_no_call = bool(asst) and not self.tcalls(asst[-1])
         asked_perm = bool(ASKS.search(last_txt))
         asked_run = bool(RUN_IT.search(last_txt))
-        opus_after = opus_weekly(profile) if model == OPUS_MODEL else None
+        opus_after = opus_weekly(profile) if is_opus(model) else None
         opus_units = (opus_before - opus_after) if (opus_before is not None and opus_after is not None) else None
         rec = {
             "run": rid, "task": self.task_name, "model": model, "profile": profile, "arm": arm,

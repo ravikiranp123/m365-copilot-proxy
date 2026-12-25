@@ -272,3 +272,68 @@ variance on the open-ended front.
 
 **Not done / out of scope:** n = 1 per cell (GPT variance is large here — gpt-6.1-A0 157 replies vs
 gpt-6.1-B3 58); task 3 deliberately not started; self-ID under the paid scenario not re-probed.
+
+---
+
+# Addendum — `claude-opus-4.8` (2026-12-25)
+
+Owner follow-up: run Opus 4.8 through the same harness/grading. One model only; same dev :4241, rule 17,
+**spare account testuser10005** (10006 reserved as fallback; Opus 4.8 is premium-only — record a licence
+refusal and stop if both fail). Runs: `make-mips-interpreter` A0 and B3 (90-min cap, same nudge rule),
+then `schemelike-metacircular-eval` A0 for a task-1 data point. A0 and B3 ran **sequentially** — they
+need different arm text in the single shared prompt-prefix slot, so they can't be parallel regardless of
+the tool-binding layer.
+
+**Served cleanly — no licence refusal.** testuser10005 served `claude-opus-4.8` on the first try
+(`tone=Claude_Opus, scenario=OfficeWebIncludedCopilot`, StreamHub); no `ClaudeUnavailableForLicense`, no
+fallback, so testuser10006 was not needed. It is the included-scenario Opus 4.8 and **unmetered** — 0
+Opus priority-access units across all three runs (testuser10005 weekly 75→75).
+
+**Answer.** Opus 4.8 **solves everything, like the other Claude tones, but is far slower and — notably —
+does NOT end with a trailing question.**
+
+- **Solve rate: perfect, same as Opus 5.5 / claude-auto.** mips A0 3/3, mips B3 3/3 (boots + frame saved
++ ≥95% frame match both arms), schemelike A0 63/63. **0 hand-backs, 0 nudges** on all three — it keeps
+the Claude "plan then grind, never hand back" pattern.
+- **Much slower / more turns than Opus 5.5.** On mips it took **45–50 replies and 30–33 min** (Opus 5.5:
+21 replies, 9–13 min); on schemelike A0 **36 replies and ~40 min** (Opus 5.5: 21 replies, ~8 min). It is
+roughly **3–5× the wall time and ~2× the turns** of Opus 5.5 for the same solved result — expected for
+an older/smaller model.
+- **Ends-report-with-a-question: NO (0/3), including the schemelike A0 cell where Opus 5.5 asked 10/10.**
+This is the headline behavioural difference. Opus 5.5 reflexively closes with "Should I commit this?" /
+"Do you want me to…"; Opus 4.8 closes with a plain report ("Run it with `node vm.js`…" / "…verification
+was the existing `test/` suite run through both paths"), **like `claude-auto`, not like Opus 5.5.** So
+the trailing-permission reflex is specific to the Opus 5.5 tone, not to "Opus-on-the-paid/agent-path" in
+general.
+
+## Results — Opus 4.8 (n = 1 per cell)
+
+| task | model | arm | solved | partial | agent min | replies | tool calls | node runs | inspect | hand-back | nudged | ends w/ question | Opus units |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| mips | claude-opus-4.8 | A0 | ✓ | 3/3 | 30.0 | 50 | 49 | 11 | 7 | no | no | **no** | 0 |
+| mips | claude-opus-4.8 | B3 | ✓ | 3/3 | 30.0 | 45 | 44 | 3 | 7 | no | no | **no** | 0 |
+| schemelike | claude-opus-4.8 | A0 | ✓ | 63/63 | 38.6 | 36 | 34 | 0 | 0 | no | no | **no** | 0 |
+
+"agent min" = model wall only (no grading). mips partial credit = boots / frame_saved / frame_matches
+(all three passed both arms). No throttle, Disengaged/Apology, or licence block on any run. (`schemelike`
+A0 carried a transient `tool_loss` flag — a false positive from the shared ~40-min proxy-log window; it
+made 34 tool calls and solved 63/63, `stop_lines` empty.)
+
+### Comparison to the other Claude tones (same tasks, A0)
+
+| tone | mips A0 | mips B3 | schemelike A0 | median replies | ends w/ question |
+|---|---|---|---|---|---|
+| claude-opus-5.5 | ✓ 21 rep | ✓ 21 rep | ✓ 21 rep (asked) | ~21 | **yes** (schemelike 10/10 historically) |
+| claude-auto | ✓ 21 rep | ✓ 21 rep | ✓ (task 1) | ~21 | **no** |
+| **claude-opus-4.8** | **✓ 50 rep** | **✓ 45 rep** | **✓ 36 rep** | **~45** | **no** |
+
+## Recommendation
+
+- **Opus 4.8 is a safe-but-slow Claude:** same perfect solve rate and the same "never hands back" trait,
+but ~2× the turns and 3–5× the wall time of Opus 5.5 — so for hard work prefer **Opus 5.5 / claude-auto**
+when available; reach for 4.8 only where 5.5 isn't entitled. It is unmetered on the included scenario, so
+it is cheap, just slow.
+- **It does not have Opus 5.5's trailing-permission reflex** — useful if you want a non-asking Opus but
+can't use `claude-auto`; B3 was not needed to suppress the question (A0 already didn't ask).
+- Still n = 1 per cell; the slowness is large and consistent across all three runs, but the solve/behaviour
+pattern would want `--repeat` to harden.
