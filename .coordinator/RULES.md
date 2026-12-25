@@ -3,11 +3,7 @@
 Shared rules: /Users/ravi/projects/.coordinator/RULES.md (read first; they win over this file).
 
 ## Orca messages
-- Act on each message by its type (shared rule 13). A go-ahead or plan change from a
-  coordinator is the approval for the steps it names: run them now, including :4241 live
-  tests it names, and reply with the results. Don't end the turn asking whether to start.
-- Decide per message. Owner prompts in this tab earlier in the session don't turn later Orca
-  messages into requests for owner approval, and the reverse holds too.
+- Shared rule 13 applies. A coordinator go-ahead that names :4241 live tests covers running them.
 
 ## Branches and remotes
 - `origin` = cramt/m365-copilot-proxy (upstream). Never push to it.
