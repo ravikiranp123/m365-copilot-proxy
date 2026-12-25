@@ -1,6 +1,17 @@
 # Bug fix plan: confirmed findings (2026-12-25)
 
-> **Status (2026-12-26): archived, not carried out.** Re-checked read-only against `staging` a7cc02a. All 9 findings are still present; none fixed, none obsolete.
+> **Status (2026-12-26): done.** All six slices merged into `staging` in order A, B, C, F, D, E; every finding fixed with a regression test shown red before and green after. After the last merge: `pnpm test:unit` 2097 passed / 6 skipped; `npx tsc --noEmit` 0 errors in `packages/proxy-lib` and `packages/core`.
+>
+> | Slice | Findings | Branch | Merge |
+> |---|---|---|---|
+> | A | #6, #7 | `fix/bugplan-a-missing-model` | f02d94a |
+> | B | #3, #2 | `fix/bugplan-b-aux-slot-cancel` | af59f60 |
+> | C | #4 | `fix/bugplan-c-wam-per-account` | 7cbc5e9 |
+> | F | #8, #9 + 4 post-plan tsc errors (`safeguards.ts` `log.warn` was a runtime bug: a failed safeguards model call rejected instead of returning no verdict) | `fix/bugplan-f-typecheck-node20` | 565af06 |
+> | D | #1 | `fix/bugplan-d-incomplete-stream` | 6c00596 (comment conflict with B in `chat-events.ts`, both kept) |
+> | E | #5 | `fix/bugplan-e-login-debug-perms` | 2ff0b3d |
+>
+> Verification before the work (read-only on a7cc02a): all 9 findings present, none fixed, none obsolete.
 >
 > | # | Slice | Status | Evidence on staging |
 > |---|---|---|---|
