@@ -1,0 +1,17 @@
+[14:42:00Z] start: models=['claude-auto', 'claude-opus-5.5', 'gpt-6.1-sol', 'gpt-6-sol'] arms=['A0', 'B1', 'B2'] cap_min=45.0 task=schemelike
+[14:42:00Z] === WAVE arm=A0 : launching 4 models in parallel ===
+[14:44:28Z] 02-schemelike-gpt-6.1-sol-A0: solved=True partial=63/63 wall=144.4s replies=9 calls=8 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[14:44:40Z] 03-schemelike-gpt-6-sol-A0: solved=True partial=63/63 wall=153.7s replies=10 calls=9 todo=1 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[14:49:57Z] 00-schemelike-claude-auto-A0: solved=True partial=63/63 wall=477.6s replies=20 calls=19 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[14:50:16Z] 01-schemelike-claude-opus-5.5-A0: solved=True partial=63/63 wall=494.5s replies=21 calls=20 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=0
+[14:51:16Z] === WAVE arm=B1 : launching 4 models in parallel ===
+[14:54:42Z] 06-schemelike-gpt-6.1-sol-B1: solved=True partial=63/63 wall=201.4s replies=9 calls=8 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[14:56:10Z] 07-schemelike-gpt-6-sol-B1: solved=True partial=63/63 wall=287.1s replies=8 calls=7 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[14:59:29Z] 04-schemelike-claude-auto-B1: solved=True partial=63/63 wall=492.3s replies=14 calls=13 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[15:37:16Z] 05-schemelike-claude-opus-5.5-B1: solved=True partial=63/63 wall=2757.8s replies=42 calls=41 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=0
+[15:38:16Z] === WAVE arm=B2 : launching 4 models in parallel ===
+[15:41:07Z] 11-schemelike-gpt-6-sol-B2: solved=True partial=63/63 wall=164.2s replies=7 calls=6 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[15:41:12Z] 10-schemelike-gpt-6.1-sol-B2: solved=True partial=63/63 wall=171.5s replies=8 calls=7 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[15:50:41Z] 08-schemelike-claude-auto-B2: solved=True partial=63/63 wall=744.3s replies=17 calls=15 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=None
+[15:51:28Z] 09-schemelike-claude-opus-5.5-B2: solved=True partial=63/63 wall=789.5s replies=21 calls=20 todo=0 handback=False nudged=False toolloss=False diseng=0 throttled=False licence=False opus_units=0
+[15:51:28Z] done: runs=12 dropped=[]
