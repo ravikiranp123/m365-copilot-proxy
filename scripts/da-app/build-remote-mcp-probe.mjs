@@ -26,9 +26,9 @@ const environments = {
     name: 'Workspace Assistant Dev', agentId: 'copilotHarnessAgent', actionId: 'workspaceTools', namespace: 'workspace',
     directory: 'pkg-remote-mcp-dev', zipName: 'copilot-harness-dev.zip',
   },
-  // Shares the dev origin, so it is chosen by name, never by origin.
+  // Shares the production origin (and its key), so it is chosen by name, never by origin.
   agentic: {
-    origin: 'https://copilot-harness-dev.ravimakes.com',
+    origin: 'https://copilot-harness.ravimakes.com',
     appId: 'd3f3f9b5-52f2-45d6-85c0-113399c5e209',
     name: 'Workspace Assistant Tasks', agentId: 'copilotHarnessAgenticAgent', actionId: 'workspaceToolsAgentic', namespace: 'workspace',
     directory: 'pkg-remote-mcp-agentic', zipName: 'copilot-harness-agentic.zip',
@@ -85,7 +85,7 @@ export function buildRemoteMcpPackage({ environment, origin = environments.produ
   agent.name = config.name;
   agent.actions = [{ id: config.actionId, file: 'ai-plugin.json' }];
   const plugin = JSON.parse(readFileSync(join(reference, 'plugin.json'), 'utf8'));
-  plugin.name_for_human = 'Workspace Connector';
+  plugin.name_for_human = 'Workspace Tools';
   plugin.namespace = config.namespace;
   plugin.runtimes[0].spec.url = `${origin}/${key}/mcp`;
 
@@ -132,7 +132,7 @@ const RAI_TEST_METADATA = {
 
 // `namespace` / `nameForHuman` default to the shared harness values; a variant can
 // override them so its action doesn't clash with another agent's "workspace" plugin.
-export function buildRaiTestPackage({ variant, appId, agentId, actionId, instructions, origin = environments.agentic.origin, version = '1.0.0', keyFile = process.env.M365_PROXY_KEY_FILE, outputDir, namespace = RAI_TEST_METADATA.namespace, nameForHuman = 'Workspace Connector' } = {}) {
+export function buildRaiTestPackage({ variant, appId, agentId, actionId, instructions, origin = environments.agentic.origin, version = '1.0.0', keyFile = process.env.M365_PROXY_KEY_FILE, outputDir, namespace = RAI_TEST_METADATA.namespace, nameForHuman = 'Workspace Tools' } = {}) {
   if (!variant || !/^R\d+$/.test(variant)) throw new Error('Pass a variant label like "R0".');
   if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Pass the variant instructions text.');
   if (instructions.length > 8000) throw new Error(`Instructions for ${variant} exceed 8000 characters (${instructions.length}).`);

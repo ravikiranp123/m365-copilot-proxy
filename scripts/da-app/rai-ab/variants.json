@@ -37,7 +37,7 @@
       "expectedChars": 3216,
       "note": "base + whole PRECEDENCE paragraph",
       "namespace": "raiTestR2",
-      "nameForHuman": "Workspace Connector A",
+      "nameForHuman": "Workspace Tools",
       "version": "1.0.1"
     },
     "R3": {
