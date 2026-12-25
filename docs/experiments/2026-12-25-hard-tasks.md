@@ -1,4 +1,55 @@
-# Hard-task agenticness by model × instruction arm — task 1 (2026-12-25)
+# Hard-task agenticness by model × instruction arm (2026-12-25)
+
+Three owner-dispatched tasks, run one at a time with stop-and-decide after each. This doc is the full
+campaign report: the consolidated summary below, then one section per task — Task 1
+(`schemelike-metacircular-eval`), Task 2 (`make-mips-interpreter`), and the `claude-opus-4.8` addendum.
+
+## Consolidated summary — all tasks
+
+**What ran.** 23 graded runs on Terminal-Bench 2.1 tasks, each agent driven by the real omp client through
+a guarded dev proxy (`:4241`, `M365_PROFILES=1`, one M365 account per model; rule 17 — prod `:4141` never
+touched). Every agent tool call executed **inside the task's own Docker container** (`--network none`,
+`/app` bind-mounted, task binaries routed in via a PATH shim); grading always ran in a **fresh** container
+with the task's own `test.sh`. Grading was proven before each sweep (oracle solution → reward 1, empty
+`/app` → reward 0).
+
+- **Task 1 — `schemelike-metacircular-eval`** (4 models × arms A0/B1/B2 = 12 runs): **all 12 solved 63/63
+— ceiling.** GPT-6.x Sol 3–4× faster (7–10 turns) than either Claude (14–21). Arms inert: B2's todo /
+NOTES.md scaffolding was ignored (0 todo calls, no NOTES.md written), B1 only *added* turns (drove
+Opus 5.5 to the 45-min cap).
+- **Task 2 — `make-mips-interpreter`** (4 models × arms A0/B3 = 8 runs; the hardest, open-ended):
+**discriminates.** Both Claudes **4/4 solved, 0 hand-backs, a steady 21 turns**. Both GPT-6.x Sol
+**handed back unsolved on all 4 runs** (needed the one nudge each) then thrashed 58–157 turns;
+**gpt-6-sol failed A0 0/3 and confabulated a fake "all pass" report**. B3 suppressed trailing questions
+but did not cure GPT's premature-completion.
+- **Addendum — `claude-opus-4.8`** (spare account testuser10005; mips A0/B3 + schemelike A0 = 3 runs):
+served with **no licence refusal**; **solves all 3, 0 hand-backs**, but ~2× the turns and 3–5× the wall
+of Opus 5.5, and **ends its report with no trailing question (0/3)** — behaves like `claude-auto`, not
+Opus 5.5.
+
+**Cross-cutting findings.**
+- **Model routing:** GPT-6.x Sol for **well-specified / mechanical** work (fast, efficient); **Claude** for
+**ambiguous / open-ended / reverse-engineering** work. On open-ended work GPT-6.x is a liability — it
+declares premature victory, hands back, and can confabulate success — so **never let GPT-6.x self-certify
+a hard task; keep verification external** (as this harness does).
+- **The trailing-permission reflex is Opus-5.5-specific:** Opus 5.5 closes ~every solved run asking
+permission; `claude-auto` and Opus 4.8 do not.
+- **Prompt arms barely move the needle:** no arm changed a solve; B1 is harmful (adds turns), B2 is inert,
+B3 is a mild free win (suppresses trailing questions only).
+- **Metered cost across the whole campaign: 0 Opus priority-access units** — StreamHub transport does not
+charge the Opus budget, and Opus 4.8 on the included scenario is unmetered.
+
+**Default recommendation:** `claude-auto` as the general default (unmetered, solves, doesn't ask
+permission); GPT-6.x Sol where requirements are crisp and speed matters; Opus 5.5 over Opus 4.8 when both
+are entitled (same result, far fewer turns). **Caveat:** n = 1 per cell and GPT variance on open-ended work
+is large (gpt-6.1 mips A0 157 replies vs B3 58) — harden any close call with `--repeat`.
+
+**Artifacts.** Branch `exp/hard-tasks`; commits `0fdb5af` (harness), `6eefc03` (task 1), `45fece5` +
+`ebf1719` (task 2 + container shim), `964fd0c` (Opus 4.8). Driver + container shim live in
+`scripts/experiments/hard-tasks/`; per-run metrics (JSONL) + driver logs + metering snapshots in
+`docs/experiments/data/2026-12-25-hard-tasks-{mips,opus48}/`. No push, no merge.
+
+# Task 1 — schemelike-metacircular-eval (2026-12-25)
 
 Question (owner, task `m365: hard-task agenticness, one task at a time, models in parallel`): on a
 **hard** coding/reasoning task, which of our models, and which way of instructing them, does best when
