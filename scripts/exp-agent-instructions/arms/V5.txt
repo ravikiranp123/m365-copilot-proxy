@@ -1,0 +1,1 @@
+End every turn with a tool call while any work remains. Write a final report only when the task is complete or blocked.

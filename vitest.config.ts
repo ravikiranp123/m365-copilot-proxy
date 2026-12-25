@@ -3,7 +3,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     projects: [
-      { test: { name: "unit", setupFiles: ["./vitest.setup.ts"], exclude: ["**/node_modules/**", "**/.test-tmp/**", "**/settlement-native.test.ts", "**/.probe-runtime/**"] } },
+      { test: { name: "unit", setupFiles: ["./vitest.setup.ts"], exclude: ["**/node_modules/**", "**/.test-tmp/**", "**/settlement-native.test.ts", "**/.probe-runtime/**", "scripts/exp-agent-instructions/**"] } },
       {
         test: {
           name: "settlement-native",
