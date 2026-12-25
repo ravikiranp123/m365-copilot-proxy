@@ -56,6 +56,23 @@ export const NATIVE_MCP_ROLLOVER_SENTENCE =
 export const NATIVE_MCP_PRIME_MESSAGE =
   "This message opens the conversation, and the request itself follows in the next message. A one-word reply, ready, is all this one needs.";
 
+/** The marker on both sides of a rollover (M365_NATIVE_HANDOVER_NOTE): in the
+ *  prompt's note, in the held call's placeholder, and on the real result that
+ *  opens the next turn. */
+export const NATIVE_HANDOVER_MARKER = "[turn-handover]";
+
+/** The note telling the model when the proxy hands a long run of tool calls to
+ *  a fresh turn, for this model and transport (`{n}` = the call limit). Soft
+ *  and descriptive (disengage guard). Under test. */
+export const NATIVE_MCP_HANDOVER_NOTE_TEMPLATE =
+  `On this connection a long run of tool calls continues across turns: after {n} tool calls in one turn, the conversation moves to a fresh turn. The {n}th call's result in the old turn then reads ${NATIVE_HANDOVER_MARKER} instead of its output, and the fresh turn opens with that same call's real output, marked ${NATIVE_HANDOVER_MARKER}. The call ran exactly once and succeeded or failed as that output says; the earlier calls' results stand as they were, so the work carries on from the next step without checking or redoing earlier calls.`;
+
+/** The handover note for a turn whose rollover comes after `n` calls, or null
+ *  when the note is off or the turn never rolls over. */
+export function nativeHandoverNote(n: number, env: Record<string, string | undefined> = process.env): string | null {
+  return n > 0 && envFlag("M365_NATIVE_HANDOVER_NOTE", false, env) ? NATIVE_MCP_HANDOVER_NOTE_TEMPLATE.replaceAll("{n}", String(n)) : null;
+}
+
 /** Turn-0 sentence appended on a thread that replays earlier history, where the
  *  model otherwise calls a workspace tool before M365 has loaded it. Descriptive,
  *  appended to the first-turn sentence rather than replacing it. */
@@ -69,6 +86,7 @@ export const NATIVE_MCP_PROMPT_STRINGS = [
   NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE,
   NATIVE_MCP_ROLLOVER_SENTENCE,
   NATIVE_MCP_PRIME_MESSAGE,
+  NATIVE_MCP_HANDOVER_NOTE_TEMPLATE,
 ];
 
 /** Whether turn 0 gets the replay discovery sentence: the flag is on, the turn
@@ -115,6 +133,8 @@ export function formatNativeMcpPrompt(
    *  arguments); defaults to `messages`. A rollover replays results whose
    *  calls are in the client's request, not in the messages sent. */
   history: Message[] = messages,
+  /** This turn's rollover point (tool calls), for the handover note; 0 = none. */
+  rolloverAt = 0,
 ): string {
   // Native formatting sends no fenced tool contract (the tools reach the model
   // through M365's own discovery), so the only thing the framing variant changes
@@ -134,7 +154,7 @@ export function formatNativeMcpPrompt(
   const framing = envFlag("M365_NATIVE_MODEL_FRAMING", false)
     ? currentFramingVariant(defaultFramingForModel(model))
     : undefined;
-  const sentence = isFirstTurn
+  const base = isFirstTurn
     ? replayDiscovery
       ? `${firstTurnSentence(tools)} ${NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE}`
       : firstTurnSentence(tools)
@@ -145,6 +165,8 @@ export function formatNativeMcpPrompt(
       : nativeSettings(model, transport).continuationHint
         ? NATIVE_MCP_CONTINUATION_SENTENCE
         : null;
+  const handover = nativeHandoverNote(rolloverAt);
+  const sentence = base && handover ? `${base} ${handover}` : base ?? handover;
 
   if (!sentence) return formatMessages(messages, undefined, "none", undefined, framing);
 

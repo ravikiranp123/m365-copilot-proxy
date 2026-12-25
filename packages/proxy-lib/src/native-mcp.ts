@@ -19,7 +19,7 @@
 import { type CopilotStream, type Message, type NativeTransport, DEFAULT_TURN_CALL_LIMIT, getTransportForModel, nativeSettings, ModelSession, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
 import { nativeToolOutcome } from "./resolve-trace.js";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
-import { NATIVE_MCP_PRIME_MESSAGE, formatNativeMcpPrompt, nativeToolNamespace, replayDiscoveryApplies } from "./mcp-prompt.js";
+import { NATIVE_HANDOVER_MARKER, NATIVE_MCP_PRIME_MESSAGE, formatNativeMcpPrompt, nativeHandoverNote, nativeToolNamespace, replayDiscoveryApplies } from "./mcp-prompt.js";
 import { paidTurnDirective } from "./native-turn-directive.js";
 import { streamErrorsAsText, streamErrorText } from "./harness.js";
 import { joinInterjections, shouldReleaseOpenTurn, steerResendGraceMs, type SteerState } from "./native-steer.js";
@@ -259,8 +259,8 @@ export function trailingToolResults(messages: Message[]): Message[] {
  *  (`getTransportForModel`, matching `nativeTurnRouting`) decides the
  *  continuation hint (per-transport config overlay); a paid/metered model gets
  *  the turn-budget directive when M365_PAID_TURN_PROMPT is on (off by default). */
-export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string, alwaysHint = false, replayDiscovery = false, history?: Message[]): string {
-  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransportForModel(model), alwaysHint, replayDiscovery, history ?? messages);
+export function nativeTurnPrompt(messages: Message[], tools: NativeTool[], isFirstTurn: boolean, model: string, alwaysHint = false, replayDiscovery = false, history?: Message[], rolloverAt = 0): string {
+  const base = formatNativeMcpPrompt(messages, tools, isFirstTurn, model, getTransportForModel(model), alwaysHint, replayDiscovery, history ?? messages, rolloverAt);
   const directive = paidTurnDirective(model, tools);
   return directive ? `${base}\n\n${directive}` : base;
 }
@@ -659,9 +659,19 @@ export async function handleNativeMcpCompletion(
     let rolled: Message[] | null = null;
     if (rollover && held && toolMatch && held.pendingCall) {
       const call = held.pendingCall;
-      held.resolvePending([{ type: "text", text: ROLLOVER_PLACEHOLDER }]);
+      // With the handover note on, both sides of the rollover carry its marker:
+      // the placeholder here and the real result that opens the next turn.
+      const marked = nativeHandoverNote(callLimit) !== null;
+      held.resolvePending([{ type: "text", text: marked ? `${NATIVE_HANDOVER_MARKER} ${ROLLOVER_PLACEHOLDER}` : ROLLOVER_PLACEHOLDER }]);
       const earlier = rolloverReplay(body.messages, held.firstMessageIndex, toolMatch.index);
-      rolled = [...earlier, { ...toolMatch.message, name: `${nativeToolNamespace()}_${call.name}` }, ...trailingUserInterjections(body.messages, toolMatch.index)];
+      const result: Message = { ...toolMatch.message, name: `${nativeToolNamespace()}_${call.name}` };
+      if (marked) {
+        const output = typeof result.content === "string"
+          ? result.content
+          : Array.isArray(result.content) ? result.content.map((p) => (typeof p === "string" ? p : p.text ?? "")).join("") : "";
+        result.content = `${NATIVE_HANDOVER_MARKER} This is the output of the call that was running at the handover; it ran once.\n${output}`;
+      }
+      rolled = [...earlier, result, ...trailingUserInterjections(body.messages, toolMatch.index)];
       rolloverNotice = `Started a fresh M365 turn after ${held.toolCallsCompleted} tool calls in one turn (M365 stops tool calls at ${callLimit + 1} in this turn)${earlier.length ? `, replaying ${earlier.length} earlier results` : ""}.`;
     }
     // Fresh turn. Stop any turn still held for this conversation first, so its
@@ -703,8 +713,8 @@ export async function handleNativeMcpCompletion(
     const replayDiscovery = replayDiscoveryApplies(firstTurn, conv.freshReason);
     // A rolled-over turn's replayed results name their calls from the client's
     // request (path / command attributes), which holds the assistant tool calls.
-    const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled, replayDiscovery, rolled ? [...toSend, ...body.messages] : undefined);
     const turnCallLimit = nativeCallLimit(model, transport, firstTurn && !primed);
+    const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled, replayDiscovery, rolled ? [...toSend, ...body.messages] : undefined, turnCallLimit);
     log.info(`native turn start cid=${cid} turn=${conv.session.nativeTurnCount ?? 0} isFirst=${firstTurn}${primed ? " primed" : ""} fresh=${firstTurn ? conv.freshReason ?? "unknown" : "no"} transport=${transport} callLimit=${turnCallLimit} discoverySentence=${firstTurn ? "injected" : "no"} continuationHint=${continuationHint ? "on" : "off"} replayDiscovery=${replayDiscovery ? "on" : "off"} tools=${tools.length} sending=${toSend.length}/${body.messages.length}${rolled ? " rollover" : ""}${carried.length ? ` carried=${carried.length}` : ""}`);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;

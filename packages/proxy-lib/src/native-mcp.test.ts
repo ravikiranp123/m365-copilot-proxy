@@ -603,6 +603,34 @@ describe("native MCP steering (queued interjections)", () => {
     }
   });
 
+  it("marks both sides of a rollover and states the limit, with M365_NATIVE_HANDOVER_NOTE=1", async () => {
+    vi.stubEnv("M365_NATIVE_FIRST_TURN_CALL_LIMIT", "3");
+    vi.stubEnv("M365_NATIVE_HANDOVER_NOTE", "1");
+    try {
+      const bridge = new McpToolBridge({ timeoutMs: 5000 });
+      const { state, run } = await openHeld(bridge);
+      const firstPrompt = run.mock.calls[0][0] as string;
+      expect(firstPrompt).toContain("after 3 tool calls in one turn");
+      expect(firstPrompt).toContain("[turn-handover]");
+      const held = state.nativeTurn!;
+      held.toolCallsCompleted = 2;
+      const resolveSpy = vi.spyOn(held, "resolvePending");
+      run.mockImplementation(async () => (async function* () { yield "next"; })() as unknown as CopilotStream);
+      const res2 = await handleNativeMcpCompletion({
+        messages: [userMsg("read the file"), { role: "assistant", content: "", tool_calls: [{ id: "call_held", function: { name: "read", arguments: "{}" } }] }, toolResult("call_held", "the contents")],
+        tools: [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }],
+      }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
+      await readSse(res2);
+      expect(JSON.stringify(resolveSpy.mock.calls[0][0])).toContain("[turn-handover]");
+      const prompt = run.mock.calls[1][0] as string;
+      expect(prompt).toMatch(/\[turn-handover\] This is the output of the call that was running at the handover; it ran once\.\nthe contents/);
+      // The rolled-over turn states its own limit (99 after the first turn).
+      expect(prompt).toContain("after 99 tool calls in one turn");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("keeps the held turn below the limit", async () => {
     const bridge = new McpToolBridge({ timeoutMs: 5000 });
     const { state, release, run } = await openHeld(bridge, "call_held", "claude-auto");
