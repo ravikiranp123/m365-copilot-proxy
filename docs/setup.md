@@ -116,7 +116,8 @@ node packages\proxy\bin\m365-proxy.mjs 4143
 WAM uses the existing Microsoft client ID and Sydney scopes through the Windows
 account picker, without Playwright or a stored password. With multiple accounts,
 select the work account in the picker, or set `M365_LOGIN_HINT` to its sign-in
-name. The selection is saved in `~/.config/opencode-m365/wam-account.json`; tokens
+name. The selection is saved in `~/.config/opencode-m365/wam-account.json` (with
+`M365_PROFILES=1`, each profile keeps its own in `profiles/<name>/`); tokens
 remain broker-managed. `M365_NO_INTERACTIVE=1` disables the picker as well as browser
 prompts. Browser authentication remains the default when `M365_AUTH_MODE` is unset.
 
