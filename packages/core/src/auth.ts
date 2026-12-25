@@ -4,6 +4,7 @@ import {
   writeFileSync,
   existsSync,
   mkdirSync,
+  chmodSync,
 } from "node:fs";
 import { execSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -312,16 +313,23 @@ export async function launchLoginContext(chromium: any, headless: boolean): Prom
   return context;
 }
 
-async function capture(page: any, label: string): Promise<void> {
+/** Saves the page's screenshot, HTML and URL under LOGIN_DEBUG_DIR. Exported for tests. */
+export async function capture(page: any, label: string): Promise<void> {
   try {
-    mkdirSync(LOGIN_DEBUG_DIR, { recursive: true });
-    await page.screenshot({
-      path: join(LOGIN_DEBUG_DIR, `${label}.png`),
-      fullPage: true,
-    });
-    writeFileSync(join(LOGIN_DEBUG_DIR, `${label}.html`), await page.content());
+    // Login pages hold the account name, tokens in URLs and session state: owner-only.
+    // mkdir and writeFile apply `mode` only on create, so chmod covers existing entries.
+    mkdirSync(LOGIN_DEBUG_DIR, { recursive: true, mode: 0o700 });
+    chmodSync(LOGIN_DEBUG_DIR, 0o700);
+    const png = join(LOGIN_DEBUG_DIR, `${label}.png`);
+    await page.screenshot({ path: png, fullPage: true });
+    chmodSync(png, 0o600);
+    const html = join(LOGIN_DEBUG_DIR, `${label}.html`);
+    writeFileSync(html, await page.content(), { mode: 0o600 });
+    chmodSync(html, 0o600);
     // Write the URL unconditionally (independent of the debug-log flag).
-    writeFileSync(join(LOGIN_DEBUG_DIR, `${label}.url.txt`), page.url());
+    const url = join(LOGIN_DEBUG_DIR, `${label}.url.txt`);
+    writeFileSync(url, page.url(), { mode: 0o600 });
+    chmodSync(url, 0o600);
     log.info(`Captured ${label} — url: ${page.url()}`);
   } catch (e: any) {
     log.error(`Failed to capture ${label}: ${e?.message}`);
