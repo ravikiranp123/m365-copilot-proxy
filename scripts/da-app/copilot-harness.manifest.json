@@ -4,7 +4,7 @@
   "version": "{{VERSION}}",
   "id": "{{APP_ID}}",
   "developer": {
-    "name": "Copilot Harness",
+    "name": "Workspace Assistant",
     "websiteUrl": "https://{{HOST}}",
     "privacyUrl": "https://{{HOST}}/privacy",
     "termsOfUseUrl": "https://{{HOST}}/terms"
@@ -14,8 +14,8 @@
     "full": "{{NAME}}"
   },
   "description": {
-    "short": "Run connected workspace tools.",
-    "full": "Connects Microsoft 365 Copilot to a workspace tool service over MCP."
+    "short": "Helps with files and commands in a connected workspace.",
+    "full": "Connects to a workspace service to read files and run commands for everyday coding tasks."
   },
   "icons": {
     "color": "color.png",

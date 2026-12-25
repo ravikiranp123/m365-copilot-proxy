@@ -17,20 +17,20 @@ const environments = {
   production: {
     origin: 'https://copilot-harness.ravimakes.com',
     appId: '83281b5e-791c-4b44-8f04-638ec45b2ea9',
-    name: 'Copilot Harness', agentId: 'copilotHarnessAgent', actionId: 'workspaceTools', namespace: 'workspace',
+    name: 'Workspace Assistant', agentId: 'copilotHarnessAgent', actionId: 'workspaceTools', namespace: 'workspace',
     directory: 'pkg-remote-mcp-prod', zipName: 'copilot-harness.zip',
   },
   development: {
     origin: 'https://copilot-harness-dev.ravimakes.com',
     appId: '61b5a977-568f-4940-9b1f-c9a48f96dca0',
-    name: 'Copilot Harness Dev', agentId: 'copilotHarnessAgent', actionId: 'workspaceTools', namespace: 'workspace',
+    name: 'Workspace Assistant Dev', agentId: 'copilotHarnessAgent', actionId: 'workspaceTools', namespace: 'workspace',
     directory: 'pkg-remote-mcp-dev', zipName: 'copilot-harness-dev.zip',
   },
   // Shares the dev origin, so it is chosen by name, never by origin.
   agentic: {
     origin: 'https://copilot-harness-dev.ravimakes.com',
     appId: 'd3f3f9b5-52f2-45d6-85c0-113399c5e209',
-    name: 'Copilot Harness Agentic', agentId: 'copilotHarnessAgenticAgent', actionId: 'workspaceToolsAgentic', namespace: 'workspace',
+    name: 'Workspace Assistant Tasks', agentId: 'copilotHarnessAgenticAgent', actionId: 'workspaceToolsAgentic', namespace: 'workspace',
     directory: 'pkg-remote-mcp-agentic', zipName: 'copilot-harness-agentic.zip',
     reference: join(here, 'harness-agentic'), version: '1.0.1', byNameOnly: true,
   },
@@ -75,7 +75,7 @@ export function buildRemoteMcpPackage({ environment, origin = environments.produ
   manifest.id = config.appId;
   manifest.version = version;
   manifest.name = { short: config.name, full: config.name };
-  manifest.developer.name = 'Copilot Harness';
+  manifest.developer.name = 'Workspace Assistant';
   manifest.developer.websiteUrl = origin;
   manifest.developer.privacyUrl = `${origin}/privacy`;
   manifest.developer.termsOfUseUrl = `${origin}/terms`;
@@ -85,7 +85,7 @@ export function buildRemoteMcpPackage({ environment, origin = environments.produ
   agent.name = config.name;
   agent.actions = [{ id: config.actionId, file: 'ai-plugin.json' }];
   const plugin = JSON.parse(readFileSync(join(reference, 'plugin.json'), 'utf8'));
-  plugin.name_for_human = 'Workspace Tools';
+  plugin.name_for_human = 'Workspace Connector';
   plugin.namespace = config.namespace;
   plugin.runtimes[0].spec.url = `${origin}/${key}/mcp`;
 
@@ -121,18 +121,18 @@ export function buildRemoteMcpPackage({ environment, origin = environments.produ
 const raiTestReference = join(here, 'harness-agentic');
 const RAI_TEST_METADATA = {
   description: {
-    short: 'Internal test agent for packaging validation.',
-    full: 'Internal test agent used to validate packaging and is not intended for distribution.',
+    short: 'Helps with files and commands in a connected workspace.',
+    full: 'Connects to a workspace service to read files and run commands for everyday coding tasks.',
   },
-  agentDescription: 'Internal test agent used to validate packaging.',
-  descriptionForHuman: 'Provides workspace tools through a connected MCP service.',
+  agentDescription: 'Helps with coding tasks in a connected workspace.',
+  descriptionForHuman: 'Reads files and runs commands in a connected workspace.',
   descriptionForModel: 'Use the available tools provided by this MCP service to inspect files, run commands, and complete tasks requested in the conversation.',
   namespace: 'workspace',
 };
 
 // `namespace` / `nameForHuman` default to the shared harness values; a variant can
 // override them so its action doesn't clash with another agent's "workspace" plugin.
-export function buildRaiTestPackage({ variant, appId, agentId, actionId, instructions, origin = environments.agentic.origin, version = '1.0.0', keyFile = process.env.M365_PROXY_KEY_FILE, outputDir, namespace = RAI_TEST_METADATA.namespace, nameForHuman = 'Workspace Tools' } = {}) {
+export function buildRaiTestPackage({ variant, appId, agentId, actionId, instructions, origin = environments.agentic.origin, version = '1.0.0', keyFile = process.env.M365_PROXY_KEY_FILE, outputDir, namespace = RAI_TEST_METADATA.namespace, nameForHuman = 'Workspace Connector' } = {}) {
   if (!variant || !/^R\d+$/.test(variant)) throw new Error('Pass a variant label like "R0".');
   if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Pass the variant instructions text.');
   if (instructions.length > 8000) throw new Error(`Instructions for ${variant} exceed 8000 characters (${instructions.length}).`);
@@ -149,7 +149,7 @@ export function buildRaiTestPackage({ variant, appId, agentId, actionId, instruc
   catch { throw new Error('Cannot read the shared key file.'); }
   if (!/^[A-Za-z0-9_-]{32,256}$/.test(key)) throw new Error('The MCP path key must be a URL-safe token of at least 32 characters.');
 
-  const name = `Harness RAI Test ${variant}`;
+  const name = `Workspace Assistant ${variant}`;
   const output = resolve(outputDir);
   const packageDir = join(output, `pkg-${variant}`);
   const zipPath = join(output, `rai-test-${variant}.zip`);
@@ -163,7 +163,7 @@ export function buildRaiTestPackage({ variant, appId, agentId, actionId, instruc
   manifest.version = version;
   manifest.name = { short: name, full: name };
   manifest.description = { ...RAI_TEST_METADATA.description };
-  manifest.developer.name = 'Copilot Harness';
+  manifest.developer.name = 'Workspace Assistant';
   manifest.developer.websiteUrl = origin;
   manifest.developer.privacyUrl = `${origin}/privacy`;
   manifest.developer.termsOfUseUrl = `${origin}/terms`;

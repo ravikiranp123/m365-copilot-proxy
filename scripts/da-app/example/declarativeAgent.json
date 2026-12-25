@@ -1,8 +1,8 @@
 {
   "$schema": "https://developer.microsoft.com/json-schemas/copilot/declarative-agent/v1.2/schema.json",
   "version": "v1.2",
-  "name": "Copilot Harness",
-  "description": "Helps users complete tasks using connected workspace tools.",
+  "name": "Workspace Assistant",
+  "description": "Helps with coding tasks in a connected workspace.",
   "instructions": "Use the available connected tools to complete the user request, following the task instructions provided in the conversation. Call tools directly when information or actions are needed, and present concise, accurate results based on tool outputs.",
   "conversation_starters": [
     {

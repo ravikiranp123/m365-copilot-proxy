@@ -97,7 +97,7 @@ describe("buildHarnessManifest", () => {
     appId: "app-guid",
     version: "1.0.3",
     origin: "https://copilot-harness-dev.ravimakes.com",
-    name: "Copilot Harness Dev",
+    name: "Workspace Assistant Dev",
   });
   it("carries the id, version and the declarative agent", () => {
     expect(manifest.id).toBe("app-guid");
@@ -108,7 +108,7 @@ describe("buildHarnessManifest", () => {
     expect(manifest.validDomains).toEqual(["copilot-harness-dev.ravimakes.com"]);
   });
   it("uses the display name", () => {
-    expect(manifest.name.short).toBe("Copilot Harness Dev");
+    expect(manifest.name.short).toBe("Workspace Assistant Dev");
   });
   it("escapes a name with quotes/backslashes so the JSON stays valid (F26)", () => {
     const m = buildHarnessManifest({
@@ -131,8 +131,8 @@ describe("buildHarnessPlugin", () => {
     expect(plugin.runtimes[0].run_for_functions).toEqual(["*"]);
     expect(plugin.runtimes[0].auth).toEqual({ type: "None" });
   });
-  it("names the plugin \"Workspace Tools\" so the wildcard permission row is * (Workspace Tools)", () => {
-    expect(plugin.name_for_human).toBe("Workspace Tools");
+  it("names the plugin \"Workspace Connector\" so the wildcard permission row is * (Workspace Connector)", () => {
+    expect(plugin.name_for_human).toBe("Workspace Connector");
   });
   it("injects the keyed /mcp url", () => {
     expect(plugin.runtimes[0].spec.url).toBe("https://copilot-harness-dev.ravimakes.com/s3cret/mcp");
@@ -140,7 +140,7 @@ describe("buildHarnessPlugin", () => {
 });
 
 describe("buildHarnessAgent", () => {
-  const agent = buildHarnessAgent({ name: "Copilot Harness Dev" });
+  const agent = buildHarnessAgent({ name: "Workspace Assistant Dev" });
   it("names the workspaceTools action and makes no read-only claim", () => {
     expect(agent.actions[0]).toEqual({ id: "workspaceTools", file: "ai-plugin.json" });
     expect(JSON.stringify(agent).toLowerCase()).not.toContain("read-only");

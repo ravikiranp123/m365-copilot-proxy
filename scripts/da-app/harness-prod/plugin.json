@@ -1,8 +1,8 @@
 {
   "$schema": "https://developer.microsoft.com/json-schemas/copilot/plugin/v2.4/schema.json",
   "schema_version": "v2.4",
-  "name_for_human": "Workspace Tools",
-  "description_for_human": "Provides workspace tools through a connected MCP service.",
+  "name_for_human": "Workspace Connector",
+  "description_for_human": "Reads files and runs commands in a connected workspace.",
   "description_for_model": "Use the available tools provided by this MCP service to inspect files, run commands, and complete tasks requested in the conversation.",
   "namespace": "workspace",
   "functions": [],

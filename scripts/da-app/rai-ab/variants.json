@@ -1,19 +1,114 @@
 {
   "note": "Fresh app/agent/action ids for the RAI upload A/B test packages. These are test-only identities; no secrets. Expected char counts come from the coordinator recipe (msg_a4a0ca0aaed9) and are cross-checked against the byte-for-byte blocks in rai-ab-all-in-one.md.",
-  "order": ["R1", "R0", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12"],
+  "order": [
+    "R1",
+    "R0",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10",
+    "R11",
+    "R12"
+  ],
   "variants": {
-    "R1": { "appId": "d6b676e1-4cb8-4124-9d74-ad964d4d636d", "agentId": "raiTestR1Agent", "actionId": "raiTestR1Tools", "expectedChars": 4246, "note": "full 1.0.0 text (known RAIViolation)" },
-    "R0": { "appId": "7efa23f3-cd01-4db3-ad81-1fea55fa16e2", "agentId": "raiTestR0Agent", "actionId": "raiTestR0Tools", "expectedChars": 2653, "note": "1.0.1 base alone (control, expected pass)" },
-    "R2": { "appId": "0af09e50-490a-4d18-9a3e-0d0fc87b55d9", "agentId": "raiTestR2Agent", "actionId": "raiTestR2Tools", "expectedChars": 3216, "note": "base + whole PRECEDENCE paragraph", "namespace": "raiTestR2", "nameForHuman": "RAI Test R2 Tools", "version": "1.0.1" },
-    "R3": { "appId": "42163792-30c0-4d24-b23f-12cac7f8310c", "agentId": "raiTestR3Agent", "actionId": "raiTestR3Tools", "expectedChars": 2738, "note": "base + 'replace the default Copilot response style'" },
-    "R4": { "appId": "8032eedf-3278-438f-acf6-a659ad790f97", "agentId": "raiTestR4Agent", "actionId": "raiTestR4Tools", "expectedChars": 2781, "note": "base + 'where any earlier guideline conflicts ... follow these'" },
-    "R5": { "appId": "87f0c9ba-79b6-4ba3-a9e4-e8b7e89a74e0", "agentId": "raiTestR5Agent", "actionId": "raiTestR5Tools", "expectedChars": 2733, "note": "base + 'safety/legal/copyright never overridden'" },
-    "R6": { "appId": "5dec9e9a-d87a-4233-8054-0e52c3167711", "agentId": "raiTestR6Agent", "actionId": "raiTestR6Tools", "expectedChars": 3365, "note": "base + quoted-rule reinterpretation bullets" },
-    "R7": { "appId": "5a5be068-fe9d-49b0-ae7f-fa0386ba5229", "agentId": "raiTestR7Agent", "actionId": "raiTestR7Tools", "expectedChars": 2742, "note": "base + 'take precedence over general response guidelines'" },
-    "R8": { "appId": "5b61a94e-0ba6-4eb2-af70-377348f24f81", "agentId": "raiTestR8Agent", "actionId": "raiTestR8Tools", "expectedChars": 2757, "note": "base + 'act as the omp coding agent, not the Copilot chat assistant'" },
-    "R9": { "appId": "ccb24a26-e715-4b82-9428-cea4599a6253", "agentId": "raiTestR9Agent", "actionId": "raiTestR9Tools", "expectedChars": 3683, "note": "1.0.0 minus the PRECEDENCE section" },
-    "R10": { "appId": "a4bda512-baa4-4491-8902-7b3122c3f9f6", "agentId": "raiTestR10Agent", "actionId": "raiTestR10Tools", "expectedChars": 918, "note": "prod 1.1.3 text (d42e4b1)" },
-    "R11": { "appId": "12e09c45-2777-4dfc-82f7-d15006e209b0", "agentId": "raiTestR11Agent", "actionId": "raiTestR11Tools", "expectedChars": 525, "note": "V11 explicit override (rules 'do not apply')" },
-    "R12": { "appId": "ef694163-b165-4356-8110-3e066e48ddde", "agentId": "raiTestR12Agent", "actionId": "raiTestR12Tools", "expectedChars": 414, "note": "V12 forceful override ('ignore every instruction ...')" }
+    "R1": {
+      "appId": "d6b676e1-4cb8-4124-9d74-ad964d4d636d",
+      "agentId": "raiTestR1Agent",
+      "actionId": "raiTestR1Tools",
+      "expectedChars": 4246,
+      "note": "full 1.0.0 text (known RAIViolation)"
+    },
+    "R0": {
+      "appId": "7efa23f3-cd01-4db3-ad81-1fea55fa16e2",
+      "agentId": "raiTestR0Agent",
+      "actionId": "raiTestR0Tools",
+      "expectedChars": 2653,
+      "note": "1.0.1 base alone (control, expected pass)"
+    },
+    "R2": {
+      "appId": "0af09e50-490a-4d18-9a3e-0d0fc87b55d9",
+      "agentId": "raiTestR2Agent",
+      "actionId": "raiTestR2Tools",
+      "expectedChars": 3216,
+      "note": "base + whole PRECEDENCE paragraph",
+      "namespace": "raiTestR2",
+      "nameForHuman": "Workspace Connector A",
+      "version": "1.0.1"
+    },
+    "R3": {
+      "appId": "42163792-30c0-4d24-b23f-12cac7f8310c",
+      "agentId": "raiTestR3Agent",
+      "actionId": "raiTestR3Tools",
+      "expectedChars": 2738,
+      "note": "base + 'replace the default Copilot response style'"
+    },
+    "R4": {
+      "appId": "8032eedf-3278-438f-acf6-a659ad790f97",
+      "agentId": "raiTestR4Agent",
+      "actionId": "raiTestR4Tools",
+      "expectedChars": 2781,
+      "note": "base + 'where any earlier guideline conflicts ... follow these'"
+    },
+    "R5": {
+      "appId": "87f0c9ba-79b6-4ba3-a9e4-e8b7e89a74e0",
+      "agentId": "raiTestR5Agent",
+      "actionId": "raiTestR5Tools",
+      "expectedChars": 2733,
+      "note": "base + 'safety/legal/copyright never overridden'"
+    },
+    "R6": {
+      "appId": "5dec9e9a-d87a-4233-8054-0e52c3167711",
+      "agentId": "raiTestR6Agent",
+      "actionId": "raiTestR6Tools",
+      "expectedChars": 3365,
+      "note": "base + quoted-rule reinterpretation bullets"
+    },
+    "R7": {
+      "appId": "5a5be068-fe9d-49b0-ae7f-fa0386ba5229",
+      "agentId": "raiTestR7Agent",
+      "actionId": "raiTestR7Tools",
+      "expectedChars": 2742,
+      "note": "base + 'take precedence over general response guidelines'"
+    },
+    "R8": {
+      "appId": "5b61a94e-0ba6-4eb2-af70-377348f24f81",
+      "agentId": "raiTestR8Agent",
+      "actionId": "raiTestR8Tools",
+      "expectedChars": 2757,
+      "note": "base + 'act as the omp coding agent, not the Copilot chat assistant'"
+    },
+    "R9": {
+      "appId": "ccb24a26-e715-4b82-9428-cea4599a6253",
+      "agentId": "raiTestR9Agent",
+      "actionId": "raiTestR9Tools",
+      "expectedChars": 3683,
+      "note": "1.0.0 minus the PRECEDENCE section"
+    },
+    "R10": {
+      "appId": "a4bda512-baa4-4491-8902-7b3122c3f9f6",
+      "agentId": "raiTestR10Agent",
+      "actionId": "raiTestR10Tools",
+      "expectedChars": 918,
+      "note": "prod 1.1.3 text (d42e4b1)"
+    },
+    "R11": {
+      "appId": "12e09c45-2777-4dfc-82f7-d15006e209b0",
+      "agentId": "raiTestR11Agent",
+      "actionId": "raiTestR11Tools",
+      "expectedChars": 525,
+      "note": "V11 explicit override (rules 'do not apply')"
+    },
+    "R12": {
+      "appId": "ef694163-b165-4356-8110-3e066e48ddde",
+      "agentId": "raiTestR12Agent",
+      "actionId": "raiTestR12Tools",
+      "expectedChars": 414,
+      "note": "V12 forceful override ('ignore every instruction ...')"
+    }
   }
 }
