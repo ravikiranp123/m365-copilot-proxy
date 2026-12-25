@@ -20,9 +20,10 @@ export type ChatEvent =
   // `code` its code, or the type when it has none; `retryAfter` is in seconds.
   | { kind: "error"; message: string; code?: string; type?: string; status?: number; retryAfter?: number };
 
-/** The `data:` JSON chunks of an SSE body, until `[DONE]` or its end. A consumer that stops early
- *  (the client hung up) cancels the body, so the chat handler's stream doesn't run on unread. */
-export async function* sseJsonChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Record<string, any>> {
+/** The `data:` JSON chunks of an SSE body, until `[DONE]` or its end; returns whether `[DONE]` came, so a
+ *  body cut off mid-turn isn't read as a finished one. A consumer that stops early (the client hung up)
+ *  cancels the body, so the chat handler's stream doesn't run on unread. */
+export async function* sseJsonChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Record<string, any>, boolean> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
@@ -32,7 +33,7 @@ export async function* sseJsonChunks(body: ReadableStream<Uint8Array>): AsyncGen
       const { value, done } = await reader.read();
       if (done) {
         ended = true;
-        break;
+        return false;
       }
       buf = (buf + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
       let end: number;
@@ -44,7 +45,7 @@ export async function* sseJsonChunks(body: ReadableStream<Uint8Array>): AsyncGen
           const data = line.slice(5).trim();
           if (data === "[DONE]") {
             ended = true;
-            return;
+            return true;
           }
           try {
             yield JSON.parse(data);
@@ -107,44 +108,62 @@ export async function* chatEvents(res: Response): AsyncGenerator<ChatEvent> {
   }
   const started = new Set<number>();
   let finish: { reason: string; usage?: ChatUsage } | null = null;
-  for await (const chunk of sseJsonChunks(res.body)) {
-    if (chunk.error) {
-      const retryAfter = Number(chunk.error.retry_after);
-      yield {
-        kind: "error",
-        message: chunk.error.message ?? "M365 request failed",
-        code: chunk.error.code ?? chunk.error.type,
-        type: chunk.error.type,
-        ...(retryAfter > 0 ? { retryAfter } : {}),
-      };
-      return;
-    }
-    const choice = chunk.choices?.[0];
-    if (!choice) {
-      if (chunk.usage && finish) finish.usage = chunk.usage;
-      continue;
-    }
-    const delta = choice.delta ?? {};
-    let carried = false;
-    if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
-      carried = true;
-      yield { kind: "reasoning", text: delta.reasoning_content };
-    }
-    if (typeof delta.content === "string" && delta.content) {
-      carried = true;
-      yield { kind: "text", text: delta.content };
-    }
-    for (const tc of delta.tool_calls ?? []) {
-      carried = true;
-      const index = typeof tc.index === "number" ? tc.index : 0;
-      if (!started.has(index)) {
-        started.add(index);
-        yield { kind: "tool_start", index, id: tc.id ?? `call_${index}`, name: tc.function?.name ?? "" };
+  const chunks = sseJsonChunks(res.body);
+  let sawDone = false;
+  try {
+    for (;;) {
+      const next = await chunks.next();
+      if (next.done) {
+        sawDone = next.value;
+        break;
       }
-      if (tc.function?.arguments) yield { kind: "tool_args", index, text: tc.function.arguments };
+      const chunk = next.value;
+      if (chunk.error) {
+        const retryAfter = Number(chunk.error.retry_after);
+        yield {
+          kind: "error",
+          message: chunk.error.message ?? "M365 request failed",
+          code: chunk.error.code ?? chunk.error.type,
+          type: chunk.error.type,
+          ...(retryAfter > 0 ? { retryAfter } : {}),
+        };
+        return;
+      }
+      const choice = chunk.choices?.[0];
+      if (!choice) {
+        if (chunk.usage && finish) finish.usage = chunk.usage;
+        continue;
+      }
+      const delta = choice.delta ?? {};
+      let carried = false;
+      if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
+        carried = true;
+        yield { kind: "reasoning", text: delta.reasoning_content };
+      }
+      if (typeof delta.content === "string" && delta.content) {
+        carried = true;
+        yield { kind: "text", text: delta.content };
+      }
+      for (const tc of delta.tool_calls ?? []) {
+        carried = true;
+        const index = typeof tc.index === "number" ? tc.index : 0;
+        if (!started.has(index)) {
+          started.add(index);
+          yield { kind: "tool_start", index, id: tc.id ?? `call_${index}`, name: tc.function?.name ?? "" };
+        }
+        if (tc.function?.arguments) yield { kind: "tool_args", index, text: tc.function.arguments };
+      }
+      if (choice.finish_reason) finish = { reason: choice.finish_reason, usage: chunk.usage ?? undefined };
+      else if (!carried) yield { kind: "ping" };
     }
-    if (choice.finish_reason) finish = { reason: choice.finish_reason, usage: chunk.usage ?? undefined };
-    else if (!carried) yield { kind: "ping" };
+  } finally {
+    // An early return (an error chunk, or the consumer stopping) cancels the body.
+    await chunks.return(false);
+  }
+  // A body that closed with neither [DONE] nor a finish_reason was cut off: the turn didn't finish.
+  if (!finish && !sawDone) {
+    yield { kind: "error", message: "upstream stream ended before completion", code: "incomplete_stream", type: "upstream_error" };
+    return;
   }
   yield { kind: "finish", reason: finish?.reason ?? "stop", usage: finish?.usage };
 }
