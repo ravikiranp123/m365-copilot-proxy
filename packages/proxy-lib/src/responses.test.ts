@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CODEX_BRIEF, ResponsesRequest, codexCatalog, isCodexClient, responsesEvents, responsesToChat } from "./responses.js";
 
 // The chat handler's stream, as handleChatCompletion sends it: a role chunk, deltas, the finish chunk with usage.
-function chatStream(chunks: unknown[]): Response {
-  const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
+function chatStream(chunks: unknown[], done = true): Response {
+  const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + (done ? "data: [DONE]\n\n" : "");
   return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
 const chunk = (delta: Record<string, unknown>, finish: string | null = null, usage?: unknown) => ({
@@ -178,6 +178,13 @@ describe("responsesEvents", () => {
     const res = chatStream([chunk({ role: "assistant" }), { error: { message: "M365 disengaged", code: "m365_disengaged" } }]);
     const events = await collect(responsesEvents(res, { model: "m", refs: new Map(), inputTokens: 1 }));
     expect(events.at(-1)).toMatchObject({ type: "response.failed", response: { status: "failed", error: { code: "m365_disengaged", message: "M365 disengaged" } } });
+  });
+
+  it("ends a stream cut off before [DONE] in response.failed, not response.completed", async () => {
+    const res = chatStream([chunk({ content: "Part" })], false);
+    const events = await collect(responsesEvents(res, { model: "m", refs: new Map(), inputTokens: 1 }));
+    expect(events.map((e) => e.type)).not.toContain("response.completed");
+    expect(events.at(-1)).toMatchObject({ type: "response.failed", response: { status: "failed", error: { message: "upstream stream ended before completion" } } });
   });
 
   it("marks a reply cut at the length limit incomplete", async () => {
