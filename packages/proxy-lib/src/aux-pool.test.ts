@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import { auxConfig, auxBody, AuxPool, DEFAULT_AUX_OPENER, type AuxConfig } from "./aux-pool.js";
 import type { Message } from "@m365-copilot/core";
 
@@ -229,5 +229,34 @@ describe("AuxPool", () => {
     const b = await pool.acquire(cfg);
     expect(b!.conv.sentMessageCount).toBe(0);
     pool.release(b!);
+  });
+
+  describe("on Node 20, which has no Promise.withResolvers", () => {
+    const original = Object.getOwnPropertyDescriptor(Promise, "withResolvers");
+    beforeEach(() => {
+      Reflect.deleteProperty(Promise, "withResolvers");
+    });
+    afterEach(() => {
+      if (original) Object.defineProperty(Promise, "withResolvers", original);
+    });
+
+    it("a waiter gets the slot after a release", async () => {
+      const pool = new AuxPool();
+      const cfg = { ...baseCfg, threads: 1, waitMs: 1000 };
+      const a = await pool.acquire(cfg);
+      const pending = pool.acquire(cfg);
+      pool.release(a!);
+      const b = await pending;
+      expect(b?.key).toBe("aux:0");
+      pool.release(b!);
+    });
+
+    it("a waiter times out to null", async () => {
+      const pool = new AuxPool();
+      const cfg = { ...baseCfg, threads: 1, waitMs: 20 };
+      const a = await pool.acquire(cfg);
+      expect(await pool.acquire(cfg)).toBeNull();
+      pool.release(a!);
+    });
   });
 });

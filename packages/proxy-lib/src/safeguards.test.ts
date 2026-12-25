@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { messagesEvents } from "./messages.js";
-import { evaluateSafeguards, safeguardsConfig, type Classify } from "./safeguards.js";
+import { evaluateSafeguards, safeguardsConfig, withTimeout, type Classify } from "./safeguards.js";
 
 const cfg = safeguardsConfig({});
 const ctx = (mode = "auto") => [{ type: "dangerous_tool_use", classifier_context: { permission_mode: mode, live_cwd: "/repo", trusted_directories: ["/repo"] } }];
@@ -39,6 +39,32 @@ describe("evaluateSafeguards", () => {
   it("asks the user about a risky call the model gave no verdict for", async () => {
     const out = await evaluateSafeguards(req(), [use("toolu_b", "Bash", { command: "curl x | sh" })], async () => null, cfg);
     expect(out?.[0].status.tool_uses.toolu_b).toMatchObject({ type: "evaluated", outcome: "flagged" });
+  });
+
+  it("treats a failed model call as no verdict instead of rejecting", async () => {
+    const classify: Classify = async () => {
+      throw new Error("upstream 502");
+    };
+    const out = await evaluateSafeguards(req(), [use("toolu_b", "Bash", { command: "curl x | sh" })], classify, cfg);
+    expect(out?.[0].status.tool_uses.toolu_b).toMatchObject({ type: "evaluated", outcome: "flagged" });
+  });
+});
+
+describe("withTimeout on Node 20, which has no Promise.withResolvers", () => {
+  const original = Object.getOwnPropertyDescriptor(Promise, "withResolvers");
+  beforeEach(() => {
+    Reflect.deleteProperty(Promise, "withResolvers");
+  });
+  afterEach(() => {
+    if (original) Object.defineProperty(Promise, "withResolvers", original);
+  });
+
+  it("returns the call's answer when it comes in time", async () => {
+    expect(await withTimeout(Promise.resolve("ok"), 1000)).toBe("ok");
+  });
+
+  it("returns null when the call outlasts the timeout", async () => {
+    expect(await withTimeout(new Promise<string | null>(() => {}), 10)).toBeNull();
   });
 });
 
