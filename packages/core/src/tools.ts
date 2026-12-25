@@ -55,6 +55,7 @@ export interface Message {
   content?: string | Array<{ type: string; text?: string; image_url?: { url: string }; file?: { filename?: string; file_data?: string } }> | null;
   tool_calls?: Array<{
     id: string;
+    type?: "function";
     function: { name: string; arguments: string };
   }>;
   tool_call_id?: string;

@@ -947,8 +947,14 @@ describe("native MCP steering (queued interjections)", () => {
   it("gives a sub-turn parked on a call the resend grace window on client abort", async () => {
     const bridge = new McpToolBridge({ timeoutMs: 5000 });
     const ac = new AbortController();
-    const mainEnd = Promise.withResolvers<void>();
-    const subIdle = Promise.withResolvers<void>(); // never resolved: the sub-turn idles, parked
+    // Executor form: the target lib (ES2022) and Node 20 have no Promise.withResolvers.
+    const gate = (): { promise: Promise<void>; resolve: () => void } => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((r) => { resolve = r; });
+      return { promise, resolve };
+    };
+    const mainEnd = gate();
+    const subIdle = gate(); // never resolved: the sub-turn idles, parked
     // Main turn: "working " (consumed on the first response), then — once released —
     // "done" and end, so its `done` with a queued interjection opens a sub-turn.
     const mainStream = (async function* () { yield "working "; await mainEnd.promise; yield "done"; })() as unknown as CopilotStream;
@@ -957,7 +963,7 @@ describe("native MCP steering (queued interjections)", () => {
     const subStream = (async function* () { yield "sub"; await subIdle.promise; })() as unknown as CopilotStream;
     (subStream as { result?: { value?: string } }).result = { value: "Success" };
     let call = 0;
-    const subOpened = Promise.withResolvers<void>(); // resolved when the sub-turn's runNative is called (after its startTurn)
+    const subOpened = gate(); // resolved when the sub-turn's runNative is called (after its startTurn)
     const run = vi.fn(async () => {
       if (call++ === 0) return mainStream;
       subOpened.resolve();

@@ -209,19 +209,19 @@ export class AuxPool {
   }
 
   private waitForSlot(waitMs: number): Promise<AuxSlot | null> {
-    const { promise, resolve } = Promise.withResolvers<AuxSlot | null>();
-    const onSlot = (slot: AuxSlot): void => {
-      clearTimeout(timer);
-      resolve(slot);
-    };
-    const timer = setTimeout(() => {
-      const i = this.waiters.indexOf(onSlot);
-      if (i >= 0) this.waiters.splice(i, 1);
-      resolve(null);
-    }, waitMs);
-    timer.unref?.();
-    this.waiters.push(onSlot);
-    return promise;
+    return new Promise<AuxSlot | null>((resolve) => {
+      const onSlot = (slot: AuxSlot): void => {
+        clearTimeout(timer);
+        resolve(slot);
+      };
+      const timer = setTimeout(() => {
+        const i = this.waiters.indexOf(onSlot);
+        if (i >= 0) this.waiters.splice(i, 1);
+        resolve(null);
+      }, waitMs);
+      timer.unref?.();
+      this.waiters.push(onSlot);
+    });
   }
 
   /** For tests: drop every slot and waiter. */
