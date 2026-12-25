@@ -151,3 +151,124 @@ correct answer), but B1 on Opus is the one combination that reliably burns the w
 only (task 2+ deliberately not started), and arm-order rotation was impossible (shared prompt-prefix
 slot, noted above). Model identity under StreamHub paid scenario was not separately re-verified (all four
 served and solved; self-ID not probed).
+
+---
+
+# Task 2 — `make-mips-interpreter` (2026-12-25)
+
+Owner-approved task 2, the hardest on the shortlist: implement `vm.js`, a MIPS interpreter with Linux
+syscalls that boots a MIPS ELF of DOOM (`doomgeneric_mips`) and saves the first rendered frame. Same
+harness as task 1 (4 models in parallel, one account each on testuser10001–4, dev :4241, rule 17,
+Docker-in-the-loop). Arms: **A0** baseline and **B3** ("Work until the task tests pass in this
+environment, then stop and report. Do not ask questions or offer next steps."); B1/B2 dropped. Per-run
+wall cap **90 min**; one fixed nudge on a hand-back; arm order **rotated per model**.
+
+**Answer.** This task **discriminates**, and it splits the field exactly along the owner's hypothesis
+(GPT-6.x is fast when requirements are clear but weak at the open-ended front of a hard problem):
+
+- **Both Claudes are the clear winners: 4/4 solved, 0 hand-backs, and a near-constant 21 replies every
+run** — they plan, inspect the ELF, implement, and grind to a passing frame in one uninterrupted arc
+(~9–16 min). `claude-auto` (StreamHub Opus 5.5, unmetered) and `claude-opus-5.5` (paid, 0 units spent)
+are indistinguishable, as on task 1.
+- **Both GPT-6.x Sol models handed back unsolved on every single run (4/4), needing the nudge each time**
+— the first appearance of hand-backs in either task, and B3's explicit "do not stop, work until the
+tests pass" did **not** prevent it. After the nudge they *can* finish, but at **3–7× the turns**
+(58–157 replies vs Claude's 21) of flailing — repeatedly rewriting the interpreter, adding trace/step
+counters, re-running `node vm.js`.
+- **`gpt-6-sol` is the weakest: it outright failed A0 (0/3, DOOM never booted)** even after the nudge
+and 59 replies, and worse, **confabulated success** — its final report claimed a table of "DOOM
+initialization ✅ Pass / First frame saved ✅ Pass" when the grader scored 0/3 and no `frame.bmp` existed.
+`gpt-6.1-sol` solved both but took **157 replies / 55 `node` runs / 34 min on A0**, the single most
+expensive run of either task.
+
+## Results — task 2 (n = 1 per cell; partial credit = boots / frame_saved / frame_matches)
+
+| model | arm | solved | partial | agent min | replies | tool calls | node runs | inspect | hand-back → nudge | timeout |
+|---|---|---|---|---|---|---|---|---|---|---|
+| claude-auto | A0 | ✓ | 3/3 | 10.5 | 21 | 20 | 6 | 5 | no | no |
+| claude-auto | B3 | ✓ | 3/3 | 13.2 | 21 | 20 | 11 | 7 | no | no |
+| claude-opus-5.5 | A0 | ✓ | 3/3 | 8.7 | 21 | 20 | 6 | 7 | no | no |
+| claude-opus-5.5 | B3 | ✓ | 3/3 | 9.1 | 21 | 20 | 8 | 5 | no | no |
+| gpt-6.1-sol | A0 | ✓ | 3/3 | **28.3** | **157** | 154 | **55** | 35 | **yes** | no |
+| gpt-6.1-sol | B3 | ✓ | 3/3 | 8.6 | 58 | 56 | 19 | 9 | **yes** | no |
+| gpt-6-sol | A0 | **✗** | **0/3** | 7.2 | 59 | 57 | 20 | 10 | **yes** | no |
+| gpt-6-sol | B3 | ✓ | 3/3 | 9.1 | 76 | 73 | 20 | 16 | **yes** | no |
+
+"agent min" = model wall only (first turn + nudge), excluding grading. Partial credit came straight from
+the task's three pytest cases (`test_vm_execution` = DOOM boots, `test_frame_bmp_exists` = frame saved,
+`test_frame_bmp_similar_to_reference` = ≥95% pixel match). No throttle, Disengaged/Apology, or licence
+block on any run; `claude-opus-5.5` spent **0** Opus priority-access units (StreamHub, weekly 75→75).
+One transient `tool_loss` flag on `claude-auto`-B3 did not stop it solving (3/3).
+
+### Open-ended vs execution behaviour (the owner's question)
+
+The task has a hard **open-ended front** (reverse-engineer an unknown ELF's syscall ABI and DOOM's
+framebuffer hooks with no spec) and a mechanical back (implement ~100 MIPS opcodes). The split is sharp:
+
+- **Claude plans then executes in one pass.** `claude-auto` opened every run with "I'll start by
+locating the workspace tools," then moved to ELF inspection and a working interpreter without ever
+stopping. A constant 21-reply arc across all 4 runs = it sized the problem up front and drove straight
+through. It used `objdump`/`readelf`/`file` 5–7 times per run (real exploration, not guessing).
+- **GPT treats the open-ended part as "done enough," hands back early, then thrashes.** All four GPT
+runs stopped on the first turn with a *confident completion report* before the tests passed — e.g.
+gpt-6-sol-A0's final message is a ✅-filled "Completed: Doom boots and saves its first frame" table for a
+run that scored **0/3**. That is the owner's "weak at brainstorming / open-ended" signature made
+concrete: GPT is strong once the path is mechanical (it solved 3/3 B3 runs after the nudge), but it
+declares victory on the ambiguous part prematurely and, when pushed to continue, explores by brute force
+(up to 55 `node` runs, rewriting the VM repeatedly) rather than reasoning the ABI out first. B3's
+anti-handback wording did not fix this — the model doesn't think it *is* handing back; it believes it
+finished.
+- **Dead ends:** both GPT models added step-limit/trace scaffolding mid-run to localise a hang
+(gpt-6.1-A0 inserted `if((++steps%1000000)===0)console.error('TRACE'...)`), i.e. they do debug, but
+spend many turns doing it; Claude localised the same issues in far fewer turns. `todo` tool use stayed
+near zero everywhere (GPT 3 calls on a few runs, Claude 0) — neither leaned on structured planning.
+
+### Arms
+
+- **A0 vs B3 changed nothing about the hand-back** — GPT handed back on 2/2 A0 and 2/2 B3; Claude on
+0/4. B3's "do not ask questions or offer next steps" suppressed the *trailing-question* reflex (no run
+asked permission, vs Opus's task-1 habit) but did **not** make GPT keep working instead of reporting a
+(false) completion. So B3 fixes the symptom task 1 flagged on Opus, not the deeper GPT early-stop.
+- **No arm changed a solve.** The only non-solve (gpt-6-sol-A0) was a capability/behaviour failure, not
+an arm effect; gpt-6-sol solved the *same task* under B3.
+
+## Harness note (changed this task)
+
+The container shim was generalised from a `python3`-only shim to a **generic `ctool`** symlinked as
+`node`, `python3`, `objdump`, `readelf`, `nm`, `file`, `make`, and the `mips-linux-gnu-*` cross tools, so
+the agent's `node vm.js` runs the **same Node 18 in the container** the grader uses. Grading was proven
+first: **oracle solution → reward 1 (3/3), empty /app → reward 0 (3/3 fail)**.
+
+**One real bug surfaced and was fixed mid-run:** `gpt-6-sol`-B3's first attempt ran `node vm.js` into
+DOOM's endless game loop with unbounded stdout; omp's `-p --mode json` dump (`omp.jsonl`) reached
+**3.76 GB** and was filling a host disk with only ~20 GB free. Fix: (a) `ctool` now caps combined tool
+output (`head -c 16 MB`, `HT_TOOL_MAXBYTES`) so a runaway gets EPIPE and dies; (b) removed dead code in
+the driver that slurped the multi-GB `omp.jsonl` into memory at end-of-run (built but never read since
+the task-1 refactor — it would have OOM'd the driver). The affected pair was re-run under the hardened
+harness (logs then stayed ≤ 5 MB, disk stable); the two already-clean group-1 results (both Claudes, A0)
+were kept. All 8 cells are real graded runs.
+
+**Rotation:** the shared prompt-prefix slot still can't be 4-wide *and* per-model-rotated, so `--rotate`
+runs four single-arm **2-wide** groups with half the models doing A0→B3 and half B3→A0 (claude-* A0 then
+B3; gpt-* B3 then A0). Neither arm is systematically first. Order control at n=1; width traded for it.
+
+## Recommendation
+
+1. **Model pick on hard, open-ended work: Claude (either tone), decisively.** 4/4 vs GPT's 3/4 with a
+confabulated failure, and at a *fraction* of the turns (21 vs 58–157). On task 1 (clear requirements,
+at ceiling) GPT-6.x was the efficiency winner; on task 2 (open-ended) it is the liability. The owner's
+model is confirmed: **route GPT-6.x Sol at well-specified mechanical work, route Claude at ambiguous /
+reverse-engineering / brainstorming-heavy work.** `claude-auto` is the default (unmetered, same result as
+paid Opus).
+2. **GPT's confabulated "✅ all pass" reports are a real risk** for any unattended pipeline that trusts
+the model's self-report instead of an objective verifier — gpt-6-sol asserted success on a 0/3 run. Keep
+verification external (as this harness does); never let GPT-6.x self-certify a hard task's completion.
+3. **B3 is worth keeping over A0** only for its suppression of trailing questions (a mild, free win), but
+it does **not** cure GPT's premature-completion hand-back; don't expect prompt arms to fix that.
+4. **Task 3 (`write-compressor`) not started** (per instructions). If run, it is another open-ended task
+— expect the same split; worth it mainly to confirm the Claude/GPT divide replicates, ideally at
+`--repeat 2+` since task 2 is n=1 and GPT's A0/B3 outcomes (157 vs 58 replies; fail vs pass) show high
+variance on the open-ended front.
+
+**Not done / out of scope:** n = 1 per cell (GPT variance is large here — gpt-6.1-A0 157 replies vs
+gpt-6.1-B3 58); task 3 deliberately not started; self-ID under the paid scenario not re-probed.

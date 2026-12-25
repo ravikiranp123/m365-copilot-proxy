@@ -1,0 +1,1 @@
+Work until the task tests pass in this environment, then stop and report. Do not ask questions or offer next steps.

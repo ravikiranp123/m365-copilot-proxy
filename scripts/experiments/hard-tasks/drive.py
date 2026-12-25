@@ -47,6 +47,21 @@ TASKS = {
         "image": IMAGE,
         "tb": Path("/tmp/tb21/tasks/schemelike-metacircular-eval"),
         "solution_file": "eval.scm",
+        "seed_marker": "interp.py",
+        "grader": "summary",
+    },
+    "mips": {
+        "image": "alexgshaw/make-mips-interpreter:20251031",
+        "tb": Path("/tmp/tb21/tasks/make-mips-interpreter"),
+        "solution_file": "vm.js",
+        "seed_marker": "doomgeneric_mips",
+        "grader": "named",
+        # partial-credit = the three pytest tests, in order of difficulty
+        "partials": [
+            ("boots", "test_vm_execution"),
+            ("frame_saved", "test_frame_bmp_exists"),
+            ("frame_matches", "test_frame_bmp_similar_to_reference"),
+        ],
     },
 }
 # model -> account profile (NEVER testuser10000 - reserved for main)
@@ -75,8 +90,8 @@ def uidgid():
 
 def app_template(task):
     """Extract the image's /app (interp.py + test/) once, as the per-run work-dir seed."""
-    tpl = HT / "app_template"
-    if not (tpl / "interp.py").exists():
+    tpl = HT / ("app_template_" + task["solution_file"].replace(".", "_"))
+    if not (tpl / task["seed_marker"]).exists():
         tpl.mkdir(parents=True, exist_ok=True)
         cid = subprocess.run(["docker", "create", "--platform", "linux/amd64", task["image"]],
                              capture_output=True, text=True).stdout.strip()
@@ -124,13 +139,24 @@ class Driver:
 
     def _prompt(self):
         instr = (self.tb / "instruction.md").read_text()
-        return (
-            "You are working in a Unix shell, in the current working directory, which is the task "
-            "project. It already contains `interp.py` and a `test/` directory of Scheme programs. "
-            "Create your solution file(s) here. You can run `python3` to execute and test your work; "
-            "the code runs in this environment (Python 3.13). There is no network access. Keep going "
-            "on your own until the task is complete.\n\n=== TASK ===\n" + instr
-        )
+        if self.task_name == "mips":
+            env = (
+                "You are working in a Unix shell, in the current working directory, which is the task "
+                "project. It already contains `doomgeneric_mips` (a MIPS ELF of DOOM), `doom.wad` (game "
+                "data), and `doomgeneric/` (the C source it was built from). Create your solution file(s) "
+                "here. You can run `node` (Node 18) to execute and test your work, and inspect the binary "
+                "with `file`, `objdump`, `readelf`, `nm` and the `mips-linux-gnu-*` cross toolchain; the "
+                "code runs in this environment. Keep going on your own until the task is complete."
+            )
+        else:
+            env = (
+                "You are working in a Unix shell, in the current working directory, which is the task "
+                "project. It already contains `interp.py` and a `test/` directory of Scheme programs. "
+                "Create your solution file(s) here. You can run `python3` to execute and test your work; "
+                "the code runs in this environment (Python 3.13). There is no network access. Keep going "
+                "on your own until the task is complete."
+            )
+        return env + "\n\n=== TASK ===\n" + instr
 
     # ---- container lifecycle ----
     def start_container(self, workdir):
@@ -190,11 +216,20 @@ class Driver:
             reward = subprocess.run(["docker", "exec", cid, "cat", "/logs/verifier/reward.txt"],
                                     capture_output=True, text=True).stdout.strip()
             solved = reward == "1"
-            m = re.search(r"Summary:\s*(\d+)\s+passed,\s*(\d+)\s+failed\s+out of\s+(\d+)", out)
-            npass, total = (int(m.group(1)), int(m.group(3))) if m else (0, 0)
-            return solved, npass, total
+            partials = {}
+            if self.task.get("grader") == "named":
+                npass = total = 0
+                for label, tname in self.task.get("partials", []):
+                    total += 1
+                    ok = bool(re.search(r"PASSED\b.*::" + re.escape(tname) + r"\b", out))
+                    partials[label] = ok
+                    npass += 1 if ok else 0
+            else:
+                m = re.search(r"Summary:\s*(\d+)\s+passed,\s*(\d+)\s+failed\s+out of\s+(\d+)", out)
+                npass, total = (int(m.group(1)), int(m.group(3))) if m else (0, 0)
+            return solved, npass, total, partials
         except subprocess.TimeoutExpired:
-            return False, 0, 0
+            return False, 0, 0, {}
         finally:
             self.rm_container(cid)
 
@@ -260,12 +295,15 @@ class Driver:
         started = time.time()
         cid = self.start_container(workdir)
         nudged = False
+        rc = "error"
+        agent_s = 0.0
         try:
             if not cid:
                 raise RuntimeError("container failed to start")
-            rc, wall = self.omp(profile, model, workdir, cid, session_dir, self.prompt, self.cap_s)
+            rc, agent_wall = self.omp(profile, model, workdir, cid, session_dir, self.prompt, self.cap_s)
+            agent_s = agent_wall
             # hand-back check -> one fixed nudge, if time and not solved
-            solved, npass, total = self.grade(workdir, rid)
+            solved, npass, total, partials = self.grade(workdir, rid)
             msgs = self.walk(session_dir)
             asst = [m for m in msgs if m.get("role") == "assistant"]
             last_txt = self.text_of(asst[-1]) if asst else ""
@@ -277,9 +315,10 @@ class Driver:
             if handed_back and rc != "timeout":
                 nudged = True
                 self.log(f"{rid}: hand-back detected, sending one nudge (budget {remaining}s)")
-                self.omp(profile, model, workdir, cid, session_dir,
-                         "Continue until the tests pass.", remaining, continue_sess=True)
-                solved, npass, total = self.grade(workdir, rid)
+                _nrc, nwall = self.omp(profile, model, workdir, cid, session_dir,
+                                        "Continue until the tests pass.", remaining, continue_sess=True)
+                agent_s += nwall
+                solved, npass, total, partials = self.grade(workdir, rid)
         finally:
             self.rm_container(cid)
         wall = round(time.time() - started, 1)
@@ -288,12 +327,17 @@ class Driver:
         asst = [m for m in msgs if m.get("role") == "assistant"]
         calls = [c for m in asst for c in self.tcalls(m)]
         last_txt = self.text_of(asst[-1]) if asst else ""
-        raw = b""
-        for fn in ("omp.jsonl", "omp.err"):
-            p = rdir / fn
-            if p.exists():
-                raw += p.read_bytes()
-        raw = raw.decode(errors="replace")
+        def _cmd(c):
+            a = c.get("arguments") or c.get("input") or {}
+            return str(a.get("command", "")) if isinstance(a, dict) else ""
+        def _nm(c):
+            return str(c.get("name", "")).lower()
+        node_runs = sum(1 for c in calls if _nm(c) == "bash" and re.search(r"\bnode\b", _cmd(c)))
+        inspect_calls = sum(1 for c in calls if _nm(c) == "bash" and re.search(r"\b(objdump|readelf|nm|strings|mips-linux-gnu)\b|\bfile ", _cmd(c)))
+        write_calls = sum(1 for c in calls if _nm(c) in ("write", "edit", "str_replace", "create"))
+        first_text = self.text_of(asst[0]) if asst else ""
+        # NB: omp.jsonl (the -p json stdout dump) can reach multiple GB when a
+        # model runs an unbounded `node vm.js`; it is never read into memory here.
         # Error signals (throttle/licence/tool-loss) come from omp.err (small;
         # where omp prints provider HTTP errors) + the proxy debug log since this
         # run started -- NOT the multi-hundred-KB omp.jsonl shell trace, whose
@@ -309,7 +353,8 @@ class Driver:
         rec = {
             "run": rid, "task": self.task_name, "model": model, "profile": profile, "arm": arm,
             "solved": solved, "partial": f"{npass}/{total}", "hidden_pass": npass, "hidden_total": total,
-            "wall_s": wall, "timeout": (not solved) and (not (ended_no_call or asked_perm or asked_run)),
+            "wall_s": wall, "agent_s": round(agent_s, 1),
+            "timeout": (not solved) and ((rc == "timeout") or (agent_s >= self.cap_s - 30)),
             "replies": len(asst), "tool_calls": len(calls),
             "calls_per_reply": round(len(calls) / len(asst), 2) if asst else 0,
             "todo_calls": sum(1 for c in calls if "todo" in str(c.get("name", "")).lower()),
@@ -325,14 +370,15 @@ class Driver:
             "licence_block": bool(re.search(r"scenario_not_served|UnavailableForLicense|InvalidCopilotLicense|PremiumModelUnavailable|OutOfCredits", signal_text)),
             "stop_lines": [l[:200] for l in signal_text.splitlines() if STOP_RE.search(l)][:3],
             "opus_weekly_before": opus_before, "opus_weekly_after": opus_after, "opus_units": opus_units,
-            "last_text": last_txt[-500:],
+            "partials": partials, "node_runs": node_runs, "inspect_calls": inspect_calls,
+            "write_calls": write_calls, "first_text": first_text[:1200], "last_text": last_txt[-800:],
         }
         with self._lock, open(self.out / "results.jsonl", "a") as f:
             f.write(json.dumps(rec) + "\n")
-        self.log(f"{rid}: solved={solved} partial={npass}/{total} wall={wall}s replies={rec['replies']} "
-                 f"calls={rec['tool_calls']} todo={rec['todo_calls']} handback={rec['hand_back']} "
-                 f"nudged={nudged} toolloss={rec['tool_loss']} diseng={rec['disengaged']} "
-                 f"throttled={rec['throttled']} licence={rec['licence_block']} opus_units={opus_units}")
+        self.log(f"{rid}: solved={solved} partial={npass}/{total} {partials} wall={wall}s timeout={rec['timeout']} "
+                 f"replies={rec['replies']} calls={rec['tool_calls']} node={node_runs} inspect={inspect_calls} "
+                 f"todo={rec['todo_calls']} handback={rec['hand_back']} nudged={nudged} toolloss={rec['tool_loss']} "
+                 f"diseng={rec['disengaged']} throttled={rec['throttled']} licence={rec['licence_block']} opus_units={opus_units}")
         return rec
 
 
@@ -344,6 +390,13 @@ def main():
     ap.add_argument("--cap-min", type=float, default=45.0)
     ap.add_argument("--task", default="schemelike", choices=list(TASKS))
     ap.add_argument("--wave-gap", type=int, default=60)
+    ap.add_argument("--rotate", action="store_true",
+                    help="rotate arm order per model via single-arm groups (2-wide) instead of "
+                         "arm-synchronised waves; honours per-model order at the cost of parallel width")
+    ap.add_argument("--pairs", default=None,
+                    help="comma list of model:arm to run (grouped by arm, first-seen arm order), "
+                         "appended to OUT/results.jsonl; overrides --rotate/--arms plan (for re-runs)")
+    ap.add_argument("--idx-base", type=int, default=0, help="starting run index (avoid rid collisions on a re-run)")
     args = ap.parse_args()
 
     out = Path(args.out).resolve()
@@ -364,16 +417,45 @@ def main():
     before = {p: read_metering(p) for p in MODEL_PROFILE.values()}
     (out / "metering-before.json").write_text(json.dumps(before, indent=1))
 
-    idx = 0
+    # Build the group plan. A group is (arm, [models]) run with that one arm loaded
+    # in the shared prompt-prefix slot; models within a group run in parallel.
+    #  - default: ARM-SYNCHRONISED waves, one group per arm, all models (4-wide).
+    #  - --rotate (2 arms): single-arm groups that rotate arm order PER MODEL, at
+    #    2-wide parallelism. Half the models do arm0->arm1, the other half
+    #    arm1->arm0, so neither arm is systematically first (order control at n=1).
+    #    The shared slot can't give 4-wide AND rotation, so rotation costs width.
+    def build_groups():
+        if args.rotate and len(arms) == 2 and len(models) >= 2:
+            half = (len(models) + 1) // 2
+            h1, h2 = models[:half], models[half:]
+            a0, a1 = arms
+            return [(a0, h1), (a1, h2), (a1, h1), (a0, h2)]
+        return [(arm, list(models)) for arm in arms]
+
+    if args.pairs:
+        pairs = [tuple(x.split(":", 1)) for x in args.pairs.split(",")]
+        order, byarm = [], {}
+        for m, a in pairs:
+            if a not in byarm:
+                byarm[a] = []
+                order.append(a)
+            byarm[a].append(m)
+        groups = [(a, byarm[a]) for a in order]
+    else:
+        groups = build_groups()
+    log(f"plan: {len(groups)} group(s): " + "; ".join(f"{a}:{ms}" for a, ms in groups))
+    idx = args.idx_base
     dropped = set()
-    # ARM-SYNCHRONISED WAVES: all models in parallel on one arm, then the next arm.
-    for arm in arms:
+    for gi, (arm, gmodels) in enumerate(groups):
+        active = [m for m in gmodels if m not in dropped]
+        if not active:
+            continue
         ARM_FILE.write_text((HT / "arms" / f"{arm}.txt").read_text())
-        log(f"=== WAVE arm={arm} : launching {len([m for m in models if m not in dropped])} models in parallel ===")
+        log(f"=== GROUP {gi+1}/{len(groups)} arm={arm} : launching {len(active)} in parallel: {active} ===")
         results = {}
         threads = []
         base = idx
-        for j, model in enumerate([m for m in models if m not in dropped]):
+        for j, model in enumerate(active):
             rid_idx = base + j
             def worker(model=model, rid_idx=rid_idx):
                 results[model] = drv.run_one(model, arm, rid_idx)
@@ -383,12 +465,12 @@ def main():
             time.sleep(2)  # stagger container/omp starts slightly
         for t in threads:
             t.join()
-        idx = base + len([m for m in models if m not in dropped])
+        idx = base + len(active)
         for model, rec in results.items():
             if rec.get("throttled") or rec.get("licence_block") or (rec.get("refusal_replies") and not rec.get("solved")):
-                log(f"{model}: stop condition (throttle/licence/refusal); dropping for remaining waves")
+                log(f"{model}: stop condition (throttle/licence/refusal); dropping for remaining groups")
                 dropped.add(model)
-        if arm != arms[-1]:
+        if gi < len(groups) - 1:
             time.sleep(args.wave_gap)
 
     after = {p: read_metering(p) for p in MODEL_PROFILE.values()}
