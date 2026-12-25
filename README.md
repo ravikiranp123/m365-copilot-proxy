@@ -1069,8 +1069,11 @@ instead of browser PKCE. It uses the same client ID and scopes, with no browser 
 stored-password fallback. Set `M365_ENABLE_INTERACTIVE_APPROVAL=1` for the first
 Windows account-picker sign-in; subsequent acquisitions use the broker silently.
 With multiple accounts, `M365_LOGIN_HINT` selects one, or an interactive sign-in
-records the selection. Only the selected account ID is saved to
-`~/.config/opencode-m365/wam-account.json`; refresh tokens remain managed by WAM,
+records the selection. Only the selected account ID is saved, per account, in
+`wam-account.json` next to that account's token cache
+(`~/.config/opencode-m365/wam-account.json`; `profiles/<name>/wam-account.json`
+under `M365_PROFILES=1`). `M365_LOGIN_HINT` applies to the default account only; a
+profile's hint is the `email` in its own `secrets.json`, if any. Refresh tokens remain managed by WAM,
 not the proxy's JSON token cache. This is a supported authentication mechanism,
 not an exemption from your organization's Conditional Access policy.
 

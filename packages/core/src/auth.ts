@@ -9,11 +9,11 @@ import { execSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { envFlag } from "./env-flags.js";
-import { createWamAuth } from "./wam-auth.js";
+import { createWamAuth, type WamAuth } from "./wam-auth.js";
 import { atomicWritePrivate, CachePersistenceError } from "./storage.js";
 import { clientCertificatesFrom, type ClientCertificate } from "./client-cert.js";
 import { nativeclientRedirectCode, traceLoginPage } from "./login-page.js";
-import { currentAccount } from "./account-scope.js";
+import { currentAccount, defaultAccount, type AccountScope } from "./account-scope.js";
 
 const CLIENT_ID = "c0ab8ce9-e9a0-42e7-b064-33d422df41f1";
 const AUTHORITY = "https://login.microsoftonline.com/common";
@@ -62,11 +62,43 @@ const SECRETS_FILE = resolveFile("M365_SECRETS_FILE", "secrets.json");
 // consts above, so the default account's paths are byte-for-byte unchanged.
 const cacheFile = () => currentAccount().cacheFile;
 const secretsFile = () => currentAccount().secretsFile;
-const wamAuth = createWamAuth({
-  clientId: CLIENT_ID,
-  authority: AUTHORITY,
-  accountFile: join(CONFIG_DIR, "wam-account.json"),
-});
+
+// One WAM broker selection per account, keyed like the MSAL apps: two profiles
+// on one Windows broker must never pick up each other's remembered account.
+// The selection lives next to the account's token cache; the default account
+// alone takes M365_LOGIN_HINT and the pre-profile global selection.
+const WAM_ACCOUNT_FILE = "wam-account.json";
+const LEGACY_WAM_ACCOUNT_FILE = join(CONFIG_DIR, WAM_ACCOUNT_FILE);
+const _wamAuths = new Map<string, WamAuth>();
+
+function wamAuth(): WamAuth {
+  const account = currentAccount();
+  let auth = _wamAuths.get(account.cacheFile);
+  if (!auth) {
+    const accountFile = join(dirname(account.cacheFile), WAM_ACCOUNT_FILE);
+    const isDefault = account.cacheFile === defaultAccount().cacheFile;
+    auth = createWamAuth({
+      clientId: CLIENT_ID,
+      authority: AUTHORITY,
+      accountFile,
+      legacyAccountFile:
+        isDefault && accountFile !== LEGACY_WAM_ACCOUNT_FILE ? LEGACY_WAM_ACCOUNT_FILE : undefined,
+      loginHint: isDefault ? () => process.env.M365_LOGIN_HINT : () => secretsEmail(account),
+    });
+    _wamAuths.set(account.cacheFile, auth);
+  }
+  return auth;
+}
+
+/** A profile's sign-in name: the `email` in its secrets.json, when it has one. */
+function secretsEmail(account: AccountScope): string | undefined {
+  try {
+    const { email } = JSON.parse(readFileSync(account.secretsFile, "utf-8"));
+    return typeof email === "string" ? email : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export function useWam(): boolean {
   return process.env.M365_AUTH_MODE === "wam";
@@ -678,7 +710,7 @@ async function runBrowserLogin(
 // --- Token acquisition methods ---
 
 export async function getTokenSilent(): Promise<string | null> {
-  if (useWam()) return wamAuth.getToken(SCOPES, false);
+  if (useWam()) return wamAuth().getToken(SCOPES, false);
   const app = getApp();
   const accounts = await app.getTokenCache().getAllAccounts();
   if (accounts.length === 0) return null;
@@ -884,7 +916,7 @@ export function loadSecrets(): {
 
 export async function getTokenForScope(scopes: string[]): Promise<string | null> {
   if (useWam()) {
-    return wamAuth.getToken(scopes, interactiveApprovalEnabled() && interactiveAllowed());
+    return wamAuth().getToken(scopes, interactiveApprovalEnabled() && interactiveAllowed());
   }
   const app = getApp();
   const accounts = await app.getTokenCache().getAllAccounts();
