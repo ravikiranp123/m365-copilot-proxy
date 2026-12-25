@@ -13,7 +13,7 @@ import {
   trailingToolResults,
   type NativeConvState,
 } from "./native-mcp.js";
-import { NATIVE_MCP_CONTINUATION_SENTENCE } from "./mcp-prompt.js";
+import { NATIVE_MCP_CONTINUATION_SENTENCE, nativeHandoverNote } from "./mcp-prompt.js";
 import { ChainOfThoughtComposer, type CopilotStream } from "@m365-copilot/core";
 import type { Message } from "@m365-copilot/core";
 
@@ -342,8 +342,8 @@ describe("handleNativeMcpCompletion", () => {
     const res = await handleNativeMcpCompletion({ messages: msgs, tools: [] }, state, { bridge, model: "claude-opus-4.8", responseModel: "claude-opus-4.8" });
     await readSse(res);
     const prompt = run.mock.calls[0][0] as string;
-    expect(prompt).toContain("two");
-    expect(prompt).not.toContain("one");
+    expect(prompt).toContain("<user>\ntwo\n</user>");
+    expect(prompt).not.toContain("<user>\none\n</user>");
   });
 
   it("replays the whole history on the first turn of a conversation", async () => {
@@ -603,9 +603,8 @@ describe("native MCP steering (queued interjections)", () => {
     }
   });
 
-  it("marks both sides of a rollover and states the limit, with M365_NATIVE_HANDOVER_NOTE=1", async () => {
+  it("marks both sides of a rollover and states the limit (handover note, on by default)", async () => {
     vi.stubEnv("M365_NATIVE_FIRST_TURN_CALL_LIMIT", "3");
-    vi.stubEnv("M365_NATIVE_HANDOVER_NOTE", "1");
     try {
       const bridge = new McpToolBridge({ timeoutMs: 5000 });
       const { state, run } = await openHeld(bridge);
@@ -1091,6 +1090,15 @@ describe("nativeCallLimit — per model and transport", () => {
   });
 });
 
+describe("nativeHandoverNote", () => {
+  it("is on by default with the turn's limit, off per env or for a turn that never rolls over", () => {
+    expect(nativeHandoverNote(19, "claude-sonnet-5.5", "chathub", {})).toContain("after 19 tool calls in one turn");
+    expect(nativeHandoverNote(99, "claude-auto", "streamhub", {})).toContain("[turn-handover]");
+    expect(nativeHandoverNote(19, "claude-sonnet-5.5", "chathub", { M365_NATIVE_HANDOVER_NOTE: "0" })).toBeNull();
+    expect(nativeHandoverNote(0, "claude-sonnet-5.5", "chathub", {})).toBeNull();
+  });
+});
+
 describe("rolloverReplay", () => {
   const call = (id: string, path: string): Message => ({ role: "assistant", content: "", tool_calls: [{ id, function: { name: "read", arguments: JSON.stringify({ path }) } }] });
   const result = (id: string, content: string): Message => ({ role: "tool", tool_call_id: id, content });
@@ -1192,10 +1200,11 @@ describe("native MCP cap backstop", () => {
 describe("native MCP priming", () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
-  it("primes the models whose first turn M365 cuts off sooner", () => {
+  it("primes the models set to prime whose first turn M365 cuts off sooner", () => {
     const env = {};
     expect(nativePrimeApplies("claude-auto", "streamhub", env)).toBe(true);
-    expect(nativePrimeApplies("claude-sonnet-5.5", "streamhub", env)).toBe(true);
+    // Sonnet 5.5 is turn-budgeted: firstTurnStrategy rollover, no priming turn.
+    expect(nativePrimeApplies("claude-sonnet-5.5", "streamhub", env)).toBe(false);
     // Same cut-off every turn (Chathub 20s) or none sooner: nothing to gain.
     expect(nativePrimeApplies("claude-sonnet-5.5", "chathub", env)).toBe(false);
     expect(nativePrimeApplies("claude-opus-5.5", "streamhub", env)).toBe(false);

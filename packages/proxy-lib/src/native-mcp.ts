@@ -417,10 +417,12 @@ export function rolloverReplay(
 }
 
 /**
- * Whether a new M365 conversation gets a priming turn: when the model's first
- * turn is cut off sooner than its later ones (`firstTurnCallLimit` below
- * `turnCallLimit` for this transport: claude-auto and Sonnet 5.5 on StreamHub).
- * M365_NATIVE_PRIME_FIRST_TURN=0 turns it off, =1 primes every model.
+ * Whether a new M365 conversation gets a priming turn: the model's
+ * `firstTurnStrategy` is `prime` and its first turn is cut off sooner than its
+ * later ones (`firstTurnCallLimit` below `turnCallLimit` for this transport).
+ * Shipped: claude-auto on StreamHub, which spends no turn budget; Sonnet 5.5
+ * there keeps `rollover`. M365_NATIVE_PRIME_FIRST_TURN=0 turns it off, =1
+ * primes every model.
  *
  * Why priming and not an early rollover: a first turn rolled over early loses
  * its tool results (claude-auto re-read 18–19 of 19 files, Dec 25, n=5), and a
@@ -433,7 +435,7 @@ export function nativePrimeApplies(model: string, transport: NativeTransport, en
   if (raw === "0" || raw === "false") return false;
   if (raw === "1" || raw === "true") return true;
   const s = nativeSettings(model, transport);
-  return s.firstTurnCallLimit > 0 && (s.turnCallLimit === 0 || s.firstTurnCallLimit < s.turnCallLimit);
+  return s.firstTurnStrategy === "prime" && s.firstTurnCallLimit > 0 && (s.turnCallLimit === 0 || s.firstTurnCallLimit < s.turnCallLimit);
 }
 
 /** How long the priming turn may take before the real request goes ahead anyway. */
@@ -661,7 +663,7 @@ export async function handleNativeMcpCompletion(
       const call = held.pendingCall;
       // With the handover note on, both sides of the rollover carry its marker:
       // the placeholder here and the real result that opens the next turn.
-      const marked = nativeHandoverNote(callLimit) !== null;
+      const marked = nativeHandoverNote(callLimit, model, getTransportForModel(model)) !== null;
       held.resolvePending([{ type: "text", text: marked ? `${NATIVE_HANDOVER_MARKER} ${ROLLOVER_PLACEHOLDER}` : ROLLOVER_PLACEHOLDER }]);
       const earlier = rolloverReplay(body.messages, held.firstMessageIndex, toolMatch.index);
       const result: Message = { ...toolMatch.message, name: `${nativeToolNamespace()}_${call.name}` };

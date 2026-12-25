@@ -371,12 +371,26 @@ conversation for such a model gets a short tool-free priming turn first
 the thread's second turn under `turnCallLimit`. After a tool-free first turn,
 claude-auto's second turn ran 40 of 40 calls (n=2).
 
-It applies when the model's `firstTurnCallLimit` is below its `turnCallLimit` on
-that transport; `M365_NATIVE_PRIME_FIRST_TURN=0` turns it off, `=1` primes every
+It applies when the model's `firstTurnStrategy` is `prime` and its
+`firstTurnCallLimit` is below its `turnCallLimit` on that transport. Shipped:
+claude-auto on StreamHub, which spends no turn budget. Sonnet 5.5 there is
+turn-budgeted and keeps the default `rollover`: its request stays first and
+rolls over at `firstTurnCallLimit` (19), with no extra turn; `M365_NATIVE_PRIME_FIRST_TURN=0` turns it off, `=1` primes every
 model. It costs one extra M365 turn per conversation (a paid one on a paid
 model). If the priming turn fails or takes over 90 s, the request goes ahead
 unprimed under `firstTurnCallLimit`. A replayed (restarted) conversation is a new
 M365 conversation and is primed too.
+
+### Handover note
+
+With `handoverNote` (per model, default on; `M365_NATIVE_HANDOVER_NOTE=0/1`
+overrides every model), the prompt says when this model and transport hand a long
+run of tool calls to a fresh turn ("after N tool calls in one turn", from the
+turn's own limit), and both sides of the handover call carry `[turn-handover]`:
+the placeholder in the old turn and the real result that opens the new one, which
+says the call ran once. Without it, Sonnet 5.5 on Chathub read the handover call
+as having "reported both a failure and a success" (1 of 6 rollovers, n=2); with
+it, 0 of 7 (n=2). Parallel tool calls after a rollover are a separate issue.
 
 ### Backstop
 

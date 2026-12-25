@@ -27,21 +27,21 @@ describe("nativeSettings — shipped defaults, per transport", () => {
   const opts = { env: {}, overridePath: "/nonexistent/override.json" } as const;
 
   it("adds the FluxV4 variant to the GPT-6 Sol family only on streamhub", () => {
-    expect(nativeSettings("gpt-6-sol", "streamhub", opts)).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99 });
+    expect(nativeSettings("gpt-6-sol", "streamhub", opts)).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
     expect(nativeSettings("gpt-6.2-sol-substrate", "streamhub", opts).streamHubVariants).toEqual(["feature.enableFluxV4"]);
     // chathub overlay is empty — the model gets the code default.
-    expect(nativeSettings("gpt-6-sol", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99 });
+    expect(nativeSettings("gpt-6-sol", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
   });
 
   it("gives the Opus rows the continuation hint on streamhub, nothing on chathub", () => {
-    expect(nativeSettings("claude-opus-4.8", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 99 });
+    expect(nativeSettings("claude-opus-4.8", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
     expect(nativeSettings("claude-opus-5.5", "streamhub", opts).continuationHint).toBe(true);
-    expect(nativeSettings("claude-opus-4.8", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99 });
+    expect(nativeSettings("claude-opus-4.8", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
   });
 
   it("gives an unlisted model the code default on both transports", () => {
-    expect(nativeSettings("some-model", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99 });
-    expect(nativeSettings("some-model", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99 });
+    expect(nativeSettings("some-model", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
+    expect(nativeSettings("some-model", "chathub", opts)).toEqual({ streamHubVariants: [], continuationHint: false, turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
   });
 
   it("the chathub overlay sets only call limits, no variants or hint", () => {
@@ -54,13 +54,13 @@ describe("nativeSettings — shipped defaults, per transport", () => {
     for (const m of ["claude-opus-5.5", "claude-sonnet-5.5", "gpt-6.1-sol", "gpt-6-think-deeper"]) {
       expect(nativeSettings(m, "chathub", opts)).toMatchObject({ turnCallLimit: 19, firstTurnCallLimit: 19 });
     }
-    expect(nativeSettings("gpt-6.2-sol", "chathub", opts)).toMatchObject({ turnCallLimit: 99, firstTurnCallLimit: 99 });
+    expect(nativeSettings("gpt-6.2-sol", "chathub", opts)).toMatchObject({ turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
   });
 
   it("rolls claude-auto and Sonnet 5.5 over at 19 on their first StreamHub turn only", () => {
-    expect(nativeSettings("claude-auto", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 19 });
+    expect(nativeSettings("claude-auto", "streamhub", opts)).toEqual({ streamHubVariants: [], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 19, firstTurnStrategy: "prime", handoverNote: true });
     expect(nativeSettings("claude-sonnet-5.5", "streamhub", opts)).toMatchObject({ turnCallLimit: 99, firstTurnCallLimit: 19 });
-    expect(nativeSettings("claude-opus-5.5", "streamhub", opts)).toMatchObject({ turnCallLimit: 99, firstTurnCallLimit: 99 });
+    expect(nativeSettings("claude-opus-5.5", "streamhub", opts)).toMatchObject({ turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
   });
 });
 
@@ -75,7 +75,7 @@ describe("nativeSettings — precedence (code default < shipped < user), per tra
   it("merges user overlay field-by-field over the shipped overlay", () => {
     const user = tmpFile(JSON.stringify({ streamhub: { "gpt-6-sol": { continuationHint: true } } }));
     // continuationHint from user, streamHubVariants from shipped.
-    expect(nativeSettings("gpt-6-sol", "streamhub", { env: {}, overridePath: user })).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 99 });
+    expect(nativeSettings("gpt-6-sol", "streamhub", { env: {}, overridePath: user })).toEqual({ streamHubVariants: ["feature.enableFluxV4"], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
   });
 
   it("applies a user overlay only to the transport it names", () => {
@@ -88,6 +88,23 @@ describe("nativeSettings — precedence (code default < shipped < user), per tra
   it("reads the override path from M365_NATIVE_MODELS_FILE", () => {
     const user = tmpFile(JSON.stringify({ streamhub: { "claude-opus-4.8": { continuationHint: false } } }));
     expect(nativeSettings("claude-opus-4.8", "streamhub", { env: { M365_NATIVE_MODELS_FILE: user } }).continuationHint).toBe(false);
+  });
+});
+
+describe("first-turn strategy and handover note", () => {
+  const opts = { env: {}, overridePath: "/nonexistent/override.json" } as const;
+
+  it("primes claude-auto (no turn budget) and rolls Sonnet 5.5 over on StreamHub", () => {
+    expect(nativeSettings("claude-auto", "streamhub", opts).firstTurnStrategy).toBe("prime");
+    expect(nativeSettings("claude-sonnet-5.5", "streamhub", opts).firstTurnStrategy).toBe("rollover");
+    expect(nativeSettings("some-model", "chathub", opts)).toMatchObject({ firstTurnStrategy: "rollover", handoverNote: true });
+  });
+
+  it("takes both from a user overlay, and rejects an unknown strategy", () => {
+    const user = tmpFile(JSON.stringify({ streamhub: { "claude-auto": { firstTurnStrategy: "rollover", handoverNote: false } } }));
+    expect(nativeSettings("claude-auto", "streamhub", { env: {}, overridePath: user })).toMatchObject({ firstTurnStrategy: "rollover", handoverNote: false, firstTurnCallLimit: 19 });
+    const bad = tmpFile(JSON.stringify({ chathub: { "m-a": { firstTurnStrategy: "drain" } } }));
+    expect(() => loadNativeModels({ env: {}, overridePath: bad })).toThrow(/user\.json.*firstTurnStrategy/);
   });
 });
 
@@ -148,7 +165,7 @@ describe("embedded shipped defaults (bundle-safe)", () => {
     // embedded constant, so this works even when no config/ file is reachable
     // (the Nitro bundle stubs import.meta.url to file:///_entry.js).
     const models = loadNativeModels({ env: {}, overridePath: "/definitely/not/here.json" });
-    expect(models.streamhub.get("claude-opus-4.8")).toEqual({ streamHubVariants: [], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 99 });
+    expect(models.streamhub.get("claude-opus-4.8")).toEqual({ streamHubVariants: [], continuationHint: true, turnCallLimit: 99, firstTurnCallLimit: 99, firstTurnStrategy: "rollover", handoverNote: true });
     expect(models.streamhub.get("gpt-6-sol")?.streamHubVariants).toEqual(["feature.enableFluxV4"]);
   });
 

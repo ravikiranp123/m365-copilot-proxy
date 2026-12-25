@@ -36,6 +36,7 @@ export {
   validateNativeModels,
   type LoadNativeModelsOptions,
   type LoadedNativeModels,
+  type NativeFirstTurnStrategy,
   type NativeSettings,
   type NativeTransport,
 } from "../native-models.js";

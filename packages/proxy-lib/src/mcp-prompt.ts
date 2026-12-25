@@ -26,6 +26,7 @@ import {
   currentFramingVariant,
   defaultFramingForModel,
   envFlag,
+  optionalEnvFlag,
   formatMessages,
   nativeSettings,
   type Message,
@@ -68,9 +69,14 @@ export const NATIVE_MCP_HANDOVER_NOTE_TEMPLATE =
   `On this connection a long run of tool calls continues across turns: after {n} tool calls in one turn, the conversation moves to a fresh turn. The {n}th call's result in the old turn then reads ${NATIVE_HANDOVER_MARKER} instead of its output, and the fresh turn opens with that same call's real output, marked ${NATIVE_HANDOVER_MARKER}. The call ran exactly once and succeeded or failed as that output says; the earlier calls' results stand as they were, so the work carries on from the next step without checking or redoing earlier calls.`;
 
 /** The handover note for a turn whose rollover comes after `n` calls, or null
- *  when the note is off or the turn never rolls over. */
-export function nativeHandoverNote(n: number, env: Record<string, string | undefined> = process.env): string | null {
-  return n > 0 && envFlag("M365_NATIVE_HANDOVER_NOTE", false, env) ? NATIVE_MCP_HANDOVER_NOTE_TEMPLATE.replaceAll("{n}", String(n)) : null;
+ *  when the note is off or the turn never rolls over. On per model
+ *  (`handoverNote`, default true); M365_NATIVE_HANDOVER_NOTE=0/1 overrides
+ *  every model. With the note, Sonnet 5.5 on Chathub never read the handover
+ *  call as failed (0 of 7 rollovers, n=2), against 1 of 6 without (Dec 25). */
+export function nativeHandoverNote(n: number, model: string, transport: NativeTransport, env: Record<string, string | undefined> = process.env): string | null {
+  if (n <= 0) return null;
+  const on = optionalEnvFlag("M365_NATIVE_HANDOVER_NOTE", env) ?? nativeSettings(model, transport).handoverNote;
+  return on ? NATIVE_MCP_HANDOVER_NOTE_TEMPLATE.replaceAll("{n}", String(n)) : null;
 }
 
 /** Turn-0 sentence appended on a thread that replays earlier history, where the
@@ -165,7 +171,7 @@ export function formatNativeMcpPrompt(
       : nativeSettings(model, transport).continuationHint
         ? NATIVE_MCP_CONTINUATION_SENTENCE
         : null;
-  const handover = nativeHandoverNote(rolloverAt);
+  const handover = nativeHandoverNote(rolloverAt, model, transport);
   const sentence = base && handover ? `${base} ${handover}` : base ?? handover;
 
   if (!sentence) return formatMessages(messages, undefined, "none", undefined, framing);

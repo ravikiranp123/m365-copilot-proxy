@@ -41,7 +41,18 @@ export interface NativeSettings {
   /** The same for a conversation's first native turn; defaults to the row's
    *  `turnCallLimit` when unset. */
   firstTurnCallLimit: number;
+  /** How a first turn with a lower limit is handled: `prime` opens the M365
+   *  conversation with a short tool-free turn so the request runs under
+   *  `turnCallLimit` (costs one turn; for models with no turn budget), and
+   *  `rollover` keeps the request first and rolls it over at
+   *  `firstTurnCallLimit` (no extra turn). */
+  firstTurnStrategy: NativeFirstTurnStrategy;
+  /** The prompt says when the proxy hands a long run of tool calls to a fresh
+   *  turn, and both sides of the handover call carry a marker. */
+  handoverNote: boolean;
 }
+
+export type NativeFirstTurnStrategy = "prime" | "rollover";
 
 /** M365 serves 100 tool calls in one turn by default; roll over at the 99th. */
 export const DEFAULT_TURN_CALL_LIMIT = 99;
@@ -52,6 +63,8 @@ const CODE_DEFAULT: NativeSettings = {
   continuationHint: false,
   turnCallLimit: DEFAULT_TURN_CALL_LIMIT,
   firstTurnCallLimit: DEFAULT_TURN_CALL_LIMIT,
+  firstTurnStrategy: "rollover",
+  handoverNote: true,
 };
 
 const CallLimitSchema = z.number().int().min(0);
@@ -63,6 +76,8 @@ const OverlayRowSchema = z.strictObject({
   continuationHint: z.boolean().optional(),
   turnCallLimit: CallLimitSchema.optional(),
   firstTurnCallLimit: CallLimitSchema.optional(),
+  firstTurnStrategy: z.enum(["prime", "rollover"]).optional(),
+  handoverNote: z.boolean().optional(),
 });
 
 const OverlaySchema = z.record(z.string(), OverlayRowSchema);
@@ -92,7 +107,9 @@ export const SHIPPED_NATIVE_MODELS: ConfigFile = {
     // claude-auto and Sonnet 5.5 stopped at 20 calls on a conversation's first
     // StreamHub turn and ran 80–230 on the next (Dec 24). Opus 5.5's 20 there was
     // the model pausing, and GPT-6.1 Sol hit the usual 100.
-    "claude-auto": { continuationHint: true, firstTurnCallLimit: 19 },
+    // claude-auto spends no turn budget, so it gets the priming turn; Sonnet
+    // 5.5 is budgeted, so it rolls its first turn over at 19 instead.
+    "claude-auto": { continuationHint: true, firstTurnCallLimit: 19, firstTurnStrategy: "prime" },
     "claude-sonnet-5.5": { firstTurnCallLimit: 19 },
   },
   // Chathub cut these models off at 20 tool calls on every turn (Dec 24, 4 of 4
@@ -205,6 +222,8 @@ function mergeOverlay(shipped: z.infer<typeof OverlaySchema> = {}, user: z.infer
       continuationHint: row.continuationHint ?? CODE_DEFAULT.continuationHint,
       turnCallLimit,
       firstTurnCallLimit: row.firstTurnCallLimit ?? turnCallLimit,
+      firstTurnStrategy: row.firstTurnStrategy ?? CODE_DEFAULT.firstTurnStrategy,
+      handoverNote: row.handoverNote ?? CODE_DEFAULT.handoverNote,
     });
   }
   return out;
