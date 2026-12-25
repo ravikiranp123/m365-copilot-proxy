@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { MessagesRequest, countTokens, messagesEvents, messagesToChat } from "./messages.js";
 
-function chatStream(chunks: unknown[]): Response {
-  const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
+function chatStream(chunks: unknown[], done = true): Response {
+  const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + (done ? "data: [DONE]\n\n" : "");
   return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
 const chunk = (delta: Record<string, unknown>, finish: string | null = null, usage?: unknown) => ({
@@ -132,6 +132,15 @@ describe("messagesEvents", () => {
       { type: "text", text: "Checking." },
       { type: "tool_use", id: "toolu_x", name: "Bash", input: { command: "ls" } },
     ]);
+  });
+
+  it("ends a stream cut off before [DONE] with an error event, not end_turn", async () => {
+    const res = chatStream([chunk({ content: "Part" })], false);
+    const events = await collect(messagesEvents(res, { model: "m", inputTokens: 1 }));
+    const names = events.map((e) => e.event);
+    expect(names).not.toContain("message_stop");
+    expect(names).not.toContain("message_delta");
+    expect(events.at(-1)).toEqual({ event: "error", data: { type: "error", error: { type: "api_error", message: "upstream stream ended before completion" } } });
   });
 
   it("ends a failed stream with an error event", async () => {
