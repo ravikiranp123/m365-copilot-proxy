@@ -415,7 +415,7 @@ describe("GPT-6.2 (§71)", () => {
     expect(getScenarioForModel("gpt-6.2")).toEqual(PAID);
     expect(getScenarioForTone("Gpt_62_Chat")).toEqual(PAID);
     expect(meteredBudgetOf("gpt-6.2")).toBeNull();
-    expect(priorityAccessFallbackModel("gpt-6.2")).toBeNull();
+    expect(gatingBudgetOf("gpt-6.2")).toBeNull();
     // The other GPT-6.2 tones (§72) and GPT-6.3 Astra (§73) also route on the paid scenario.
     expect(getScenarioForModel("gpt-6.2-sol")).toEqual(PAID);
     expect(getScenarioForModel("gpt-6.2-astra")).toEqual(PAID);
@@ -455,7 +455,7 @@ describe("MAI Flash (§76)", () => {
     expect(getScenarioForModel("mai-auto")).toEqual(INCLUDED);
     expect(getScenarioForTone("Mai_Auto")).toEqual(INCLUDED);
     expect(meteredBudgetOf("mai-flash")).toBeNull();
-    expect(priorityAccessFallbackModel("mai-flash")).toBeNull();
+    expect(gatingBudgetOf("mai-flash")).toBeNull();
   });
 
   it("sends its tool requests with the agent on Chathub and agent-less on StreamHub", () => {
