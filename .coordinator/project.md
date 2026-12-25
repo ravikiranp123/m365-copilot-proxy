@@ -14,6 +14,15 @@
 - (3) worker m365-native-mcp-v2-worker ctx_eec38470140c (omp, opus-4.8), worktree m365-wt-native-mcp-v2 off fork/feat/native-mcp-tools, branch feat/native-mcp-tools-v2. Brief /tmp/m365-dev-live/brief-native-mcp-v2.md.
 - Top coordinator is term_c20e36dc (alive; earlier send failure was transient).
 
+## 2026-12-26 bug-fix plan A-F (go-ahead msg_c0d9bf30ced2, replaces verify+archive)
+- Verified: all 9 findings present on a7cc02a; plan archived at docs/archive/plans/2026-12-25-bug-fix-plan.md (47fba83). tsc baseline proxy-lib 9, core 2 (4 post-plan errors assigned to slice F).
+- Workers (omp, claude-auto, worktrees m365-wt-bugfix-a..f off staging, briefs /tmp/m365-dev-live/brief-bugfix-*.md):
+  A ctx_da0b8ead0ffd fix/bugplan-a-missing-model; B ctx_160744bf0e63 fix/bugplan-b-aux-slot-cancel;
+  C ctx_3e3889351f06 fix/bugplan-c-wam-per-account; D ctx_316a3d2e6599 fix/bugplan-d-incomplete-stream;
+  E ctx_655321d6d9a7 fix/bugplan-e-login-debug-perms; F ctx_2707dae1f935 fix/bugplan-f-typecheck-node20.
+- Merge order A, B, C, F, D, E (rebase C/E auth.ts, B/F aux-pool.ts). Each test reviewed by a non-author before merge. Keep slice branches until deletion is approved.
+- After merges: tell PR worker ctx_eec38470140c which fixes apply single-account (A? B D F; C only if single-account affected). Then mark plan done in the archive with merge SHAs.
+
 ## Current state (2026-12-24)
 - Single worktree: main checkout on `staging`; `fork/staging` = 3aef571 plus later notes-only commits.
 - `main` = `origin/main` = ae09c05 (`fork/main` fast-forwarded to it).
