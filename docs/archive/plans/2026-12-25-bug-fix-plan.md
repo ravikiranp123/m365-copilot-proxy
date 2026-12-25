@@ -1,5 +1,21 @@
 # Bug fix plan: confirmed findings (2026-12-25)
 
+> **Status (2026-12-26): archived, not carried out.** Re-checked read-only against `staging` a7cc02a. All 9 findings are still present; none fixed, none obsolete.
+>
+> | # | Slice | Status | Evidence on staging |
+> |---|---|---|---|
+> | 6 | A | present | `index.ts:247` TS2345; `profile-registry.ts:528,558` `body.model.indexOf` unguarded |
+> | 7 | A | present | `index.ts:260` TS2345; `withProfile` still outside try/catch |
+> | 3 | B | present | chat SSE `ReadableStream` (`handler.ts:2766`) has no `cancel()` |
+> | 2 | B | present | `releaseWhenDone` `cancel()` calls `release()` at once (`handler.ts:3057`) |
+> | 4 | C | present | module-level `createWamAuth` singleton (`auth.ts:65`) |
+> | 1 | D | present | `chatEvents` defaults to `reason ?? "stop"` (`chat-events.ts:149`) |
+> | 5 | E | present | `mkdirSync(LOGIN_DEBUG_DIR, { recursive: true })` with no mode (`auth.ts:285`) |
+> | 8 | F | present | `Promise.withResolvers` in `aux-pool.ts:212`, `native-mcp.test.ts:950-960`, and now also `safeguards.ts:315` |
+> | 9 | F | present | `mcp-prompt.test.ts:52` TS2353; `tool_calls` element type still has no `type` |
+>
+> `npx tsc --noEmit`: `packages/proxy-lib` 9 errors (the 7 above plus new `safeguards.ts:290` TS2339 `warn` and `safeguards.ts:315` TS2550); `packages/core` 2 errors (new, `copilot.test.ts:418,458` TS2345 `MeteredBudget`).
+
 Repo: `/Users/ravi/projects/proxies/m365-copilot-proxy` (branch `staging`)
 Source: 9 confirmed findings from the verification workflow.
 
