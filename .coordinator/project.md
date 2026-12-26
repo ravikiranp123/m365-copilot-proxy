@@ -13,6 +13,7 @@
 - (2) 36 merged local branches deleted with -d; kept exp/agent-instructions, exp/max-tools-per-turn (per message), exp/hard-tasks (-d refuses: not merged into its fork/staging upstream).
 - (3) worker m365-native-mcp-v2-worker ctx_eec38470140c (omp, opus-4.8), worktree m365-wt-native-mcp-v2 off fork/feat/native-mcp-tools, branch feat/native-mcp-tools-v2. Brief /tmp/m365-dev-live/brief-native-mcp-v2.md.
 - Top coordinator is term_c20e36dc (alive; earlier send failure was transient).
+- 2026-12-26 08:41 IST: rule 14 changed by owner (msg_712bb0cb90f0): production profiles may be used from :4241 for claude-auto and GPT, paced; :4141 itself still takes no test traffic. Top coordinator moved to run run_00fe627c85ff (send there). runtime-research-v3 (product-os, term_a151a8f5) resumed on testuser10005/10006 via :4241.
 
 ## 2026-12-26 bug-fix plan A-F (go-ahead msg_c0d9bf30ced2, replaces verify+archive)
 - Verified: all 9 findings present on a7cc02a; plan archived at docs/archive/plans/2026-12-25-bug-fix-plan.md (47fba83). tsc baseline proxy-lib 9, core 2 (4 post-plan errors assigned to slice F).
