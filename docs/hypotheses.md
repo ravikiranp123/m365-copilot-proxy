@@ -12636,8 +12636,25 @@ calls at once, 1 to 10 ms apart (two `read`s; an edit and the test run after it;
 them to the client one response at a time, in the order they came, so the test ran after the edit.
 
 On the non-premium account `ClaudeSlot6` and `Opus5` ended every turn in the agent's generic failure
-(`AgentDisengaged`), with the client's tools and without them (5 turns): the account's Excel serves no Opus,
-whatever the contract says.
+(`AgentDisengaged`), with the client's tools and without them (5 turns). F272 has why.
+
+### F272 — Opus on Word's and Excel's agents is refused to an account whose permissions have `isAnthropicDataRetentionAvailable: false` 🟢 (15 accounts)
+
+A plain one-word turn on `Auto`, the Sonnet 5.5 entry, `ClaudeSlot6` (Opus 5.5) and `Opus5` in Excel, on each of
+the 15 profiles (Dec 29, 14:00 to 14:50Z): every turn answered but the two Opus turns of one account, h2564,
+which ended in `AgentDisengaged` after 19 to 21 s. On h2564 every Opus turn failed: Excel's `Opus55`,
+`anthropic-claude-opus-5-5` and `Opus48`, `ClaudeSlot6` in the pane's Chat mode, and Word's Opus 5.5 entry and
+`Opus5` (7 turns), while its `Auto` and Sonnet 5.5 entry answered. Its model contract had every Opus entry
+`available`. The permissions signal (API doc §15) tells it apart: h2564 alone had
+`isAnthropicDataRetentionAvailable: false`, and the 14 others `true`; all 15 had `isAnthropicAvailable: true`.
+On Dec 27 another non-premium account's Excel answered both Opus entries (§82 F255), so it isn't the licence.
+
+**Shipped:** a session keeps the account's permissions, and on an account with the flag `false` an Opus turn
+of either app isn't sent: a 403 (`model_not_served`, `param: anthropic_data_retention_unavailable`), at once or
+after the session's first answer to the permissions signal (a turn waits up to 8 s for it). With profiles on,
+such a model counts as used up on that profile, so a conversation moves to another. The native path reads a
+turn's result now too: a turn without a reply goes out as what its result says (403, 429, or a 502 naming the
+result) and not as the generic empty reply.
 
 ### Open
 

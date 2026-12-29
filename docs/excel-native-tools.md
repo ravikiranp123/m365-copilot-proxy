@@ -27,8 +27,10 @@ profile's account, and each profile's Excel allowances are counted apart.
 | `gpt-5.5(excel)`, `gpt-5.6(excel)`, `gpt-6.1-sol(excel)`, `gpt-6.2-sol(excel)` | prompt | with a harness's system prompt they called none of the listed tools (0 of 24), and said they can't reach the user's machine |
 | every `(word)` model | prompt | Word's agent reads no tool list |
 
-On a non-premium account `claude-opus-5.5(excel)` and `claude-opus-5(excel)` fail every turn, with tools or
-without (`AgentDisengaged`); that is the account's Excel, not this path.
+Opus isn't served to an account whose Office-agent permissions have `isAnthropicDataRetentionAvailable: false`
+(one of 15 accounts tried): every Opus turn there failed with `AgentDisengaged`. The proxy reads the flag and
+answers such a request with a 403 `model_not_served` without a turn; with profiles on, the conversation moves
+to another profile (hypotheses §87 F272).
 
 ## How it works
 
