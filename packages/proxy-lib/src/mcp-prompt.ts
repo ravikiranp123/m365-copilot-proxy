@@ -41,6 +41,15 @@ import type { NativeTool } from "./mcp-bridge.js";
 export const NATIVE_MCP_FIRST_TURN_TEMPLATE =
   "The tools for this request are available as {tools}, and a call returns the tool's real result.";
 
+/** Turn-0 sentence on an Office app's agent (native-mcp.ts, officeNative); `{tools}` is
+ *  replaced with the tool names. The agent has a workspace of its own, where it looks for
+ *  a task's files unless told where they are. Descriptive (disengage guard). */
+export const OFFICE_NATIVE_FIRST_TURN_TEMPLATE =
+  "The files and commands of this task are on the user's machine, which the tools {tools} reach; the agent's own workspace doesn't have them, and a call returns the tool's real result.";
+
+/** Put before the harness's system prompt, which an Office app's agent gets after the conversation. */
+export const OFFICE_NATIVE_INSTRUCTIONS_LEAD = "The coding harness's own instructions, for context:";
+
 /** Turn-≥1 continuation sentence for a model whose hint is on. */
 export const NATIVE_MCP_CONTINUATION_SENTENCE =
   "The tools from earlier in this conversation stay available directly as workspace tools, with no need to list them again.";
@@ -89,6 +98,8 @@ export const NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE =
 
 /** Every exported prompt string, for the disengage-gate guard test. */
 export const NATIVE_MCP_PROMPT_STRINGS = [
+  OFFICE_NATIVE_FIRST_TURN_TEMPLATE,
+  OFFICE_NATIVE_INSTRUCTIONS_LEAD,
   NATIVE_MCP_FIRST_TURN_TEMPLATE,
   NATIVE_MCP_CONTINUATION_SENTENCE,
   NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE,
@@ -144,6 +155,9 @@ export function formatNativeMcpPrompt(
   history: Message[] = messages,
   /** This turn's rollover point (tool calls), for the handover note; 0 = none. */
   rolloverAt = 0,
+  /** An Office app's agent, which lists the tools to the model itself: the first turn says where
+   *  the task's files are (OFFICE_NATIVE_FIRST_TURN_TEMPLATE), and nothing else is added. */
+  office = false,
 ): string {
   // Native formatting sends no fenced tool contract (the tools reach the model
   // through M365's own discovery), so the only thing the framing variant changes
@@ -163,6 +177,18 @@ export function formatNativeMcpPrompt(
   const framing = envFlag("M365_NATIVE_MODEL_FRAMING", false)
     ? currentFramingVariant(defaultFramingForModel(model))
     : undefined;
+  if (office) {
+    // Excel's agent took a turn that opened with the harness's system prompt for an
+    // instruction to work in its own workspace, and called none of the client's tools
+    // (5 prompt shapes of 5, Dec 29); with the request first and that prompt after it,
+    // it called them (2 of 2). So the conversation goes first, the instructions last.
+    const system = messages.filter((m) => m.role === "system");
+    const rest = messages.filter((m) => m.role !== "system");
+    const parts = [formatMessages(rest, undefined, "none", undefined, framing, history)];
+    if (isFirstTurn) parts.push(OFFICE_NATIVE_FIRST_TURN_TEMPLATE.replace("{tools}", tools.map((t) => t.name).join(", ")));
+    if (system.length) parts.push(`${OFFICE_NATIVE_INSTRUCTIONS_LEAD}\n${system.map((m) => (typeof m.content === "string" ? m.content : formatMessages([m], undefined, "none"))).join("\n\n")}`);
+    return parts.join("\n\n");
+  }
   const base = isFirstTurn
     ? replayDiscovery
       ? `${firstTurnSentence(tools)} ${NATIVE_MCP_REPLAY_DISCOVERY_SENTENCE}`

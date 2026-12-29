@@ -7,9 +7,10 @@ import { getToken } from "./auth.js";
 import { type CapturedImage, type CopilotStream } from "./copilot.js";
 import { HISTORY_TIMEOUT_MS, deleteCopilotChats, listCopilotChats, type HistoryList } from "./copilot-history.js";
 import { envFlag } from "./env-flags.js";
+import { currentAccount } from "./account-scope.js";
 import { createLogger, trunc } from "./log.js";
 import { allowancesLeft, noteAllowanceCount, noteMeteredTurn, refreshAllowances } from "./metering.js";
-import type { TurnOptions, TurnSession } from "./model.js";
+import type { ClientTool, ClientTools, TurnOptions, TurnSession } from "./model.js";
 import { activePriorityAccessExhaustion, exhaustionOfAllowance, forgetPriorityAccessExhaustion, meteredAllowance, notePriorityAccessExhausted, type MeteredBudget, type PriorityAccessExhaustion } from "./priority-access.js";
 import { RuntimeLedger, type LedgerEntry } from "./runtime-ledger.js";
 import { readMetering } from "./session.js";
@@ -136,6 +137,12 @@ export interface OfficeAgentApp {
    * function gives for the request's `argumentsJson`.
    */
   functions: Readonly<Record<string, OfficeAgentFunctionResult | ((argumentsJson: string) => OfficeAgentFunctionResult)>>;
+  /**
+   * How a client's own tools reach the agent, on an app whose agent calls them
+   * (Excel's: docs/hypotheses.md §87 F266): the namespace its calls of them come
+   * in, and the fields of the signal's body that list them.
+   */
+  clientTools?: { namespace: string; signalBody(tools: readonly ClientTool[]): Json };
   /** What the app's history pane sends to list and delete its chats. */
   history: { source: string; productThreadType: string; scenario: string };
 }
@@ -213,12 +220,12 @@ export function refreshOfficeAgentAllowance(
   if (!m.budget) return;
   const { budget } = m;
   const read = () => {
-    const entry = todays(contracts.get(app.backend)?.get(m.selectedModel))?.entry;
+    const entry = todays(contracts.get(scoped(app.backend))?.get(m.selectedModel))?.entry;
     if (!entry || contractHasNoAllowances(app) || contractCount(entry) !== null || contractResult(app, entry) !== null) return;
     refreshAllowances(budget, how.read ?? (async () => readMetering(await getToken())), Date.now(), how.spare);
   };
   const key = askKey(app, m);
-  if (todays(contracts.get(app.backend)?.get(m.selectedModel))) read();
+  if (todays(contracts.get(scoped(app.backend))?.get(m.selectedModel))) read();
   else readsWaiting.set(key, (readsWaiting.get(key) ?? new Map()).set(budget, read));
   if (!officeAgentUsedUp(app, model)) return;
   refreshContract(app, m, async () => {
@@ -250,6 +257,10 @@ export function officeAgentUsedUp(app: OfficeAgentApp, model: string, now: Date 
 export function noteOfficeAgentUsedUp(app: OfficeAgentApp, model: string, exhaustion: PriorityAccessExhaustion): void {
   notePriorityAccessExhausted(allowanceKey(app, officeAgentModelFor(app, model)), exhaustion);
 }
+
+/** A key of the account's own (account-scope.ts): what an app's agent says of a model, and the levels its
+ *  turns failed with, are the account's, and with profiles on one process serves several accounts. */
+const scoped = (key: string) => `${currentAccount().name}\u0000${key}`;
 
 /** The levels the OfficeAgent workflow takes as `reasoningEffort`, lowest first. */
 const EFFORTS: readonly string[] = ["none", "low", "medium", "high", "xhigh", "max"];
@@ -289,7 +300,7 @@ export function resetOfficeAgentEfforts(): void {
 }
 
 function effortRefused(app: OfficeAgentApp, model: OfficeAgentModel, level: string): boolean {
-  const key = `${app.backend}:${model.selectedModel}:${level}`;
+  const key = scoped(`${app.backend}:${model.selectedModel}:${level}`);
   const until = refusedEfforts.get(key);
   if (until === undefined) return false;
   if (Date.now() < until) return true;
@@ -329,6 +340,8 @@ export function officeAgentChatSignal(app: OfficeAgentApp, o: {
   webSearch?: boolean;
   /** False sends the turn without the pane's Chat mode (OfficeAgentModel.chatMode). */
   chatMode?: boolean;
+  /** The client's own tools, listed where the app's agent reads them (OfficeAgentApp.clientTools). */
+  clientTools?: readonly ClientTool[];
 }): Json {
   const chat = o.chatMode !== false;
   return {
@@ -364,6 +377,7 @@ export function officeAgentChatSignal(app: OfficeAgentApp, o: {
     capabilities: Object.fromEntries(app.signal.capabilities.map((kind) => [kind, []])),
     isNewConversation: !o.conversationId,
     ...app.signal.body,
+    ...(o.clientTools && app.clientTools ? app.clientTools.signalBody(o.clientTools) : {}),
     isAgentInChatMode: chat,
   };
 }
@@ -538,7 +552,7 @@ const readsWaiting = new Map<string, Map<MeteredBudget, () => void>>();
 
 /** What an ask that names a model is known by: the app's backend for an entry of the picker, which every ask names, and the model's ID too for any other, which only an ask for that model names. */
 function askKey(app: OfficeAgentApp, model: OfficeAgentModel): string {
-  return app.models.some((m) => m.listed && m.selectedModel === model.selectedModel) ? app.backend : `${app.backend}:${model.selectedModel}`;
+  return scoped(app.models.some((m) => m.listed && m.selectedModel === model.selectedModel) ? app.backend : `${app.backend}:${model.selectedModel}`);
 }
 
 /** Forget the contracts' answers (tests). */
@@ -612,9 +626,9 @@ function askContract(app: OfficeAgentApp, c: AugLoopConnection, model: OfficeAge
       const entries = contractEntries(body);
       // An entry an earlier answer had and this one doesn't (another turn's own) stays, with that answer's time. So
       // does one that a later ask has answered already: two conversations' asks can be answered out of order.
-      const kept = contracts.get(app.backend) ?? new Map<string, { at: number; entry: Json }>();
+      const kept = contracts.get(scoped(app.backend)) ?? new Map<string, { at: number; entry: Json }>();
       for (const [id, entry] of entries) if ((kept.get(id)?.at ?? 0) <= asked) kept.set(id, { at: asked, entry });
-      contracts.set(app.backend, kept);
+      contracts.set(scoped(app.backend), kept);
       noteContractCounts(app, entries.values(), asked);
       // An account that can pay with credits is served past a used-up allowance.
       if (paysWithCredits(app)) for (const [id, entry] of entries) if (entry.availabilityState === "available") forgetPriorityAccessExhaustion(allowanceKey(app, officeAgentModelFor(app, id)));
@@ -683,14 +697,14 @@ export async function readOfficeAgentContract(app: OfficeAgentApp, options: { ge
     for (const model of [picker, ...modelsOfOtherAllowances(app)]) {
       const asked = Date.now();
       await askContract(app, c, model);
-      for (const [id, kept] of contracts.get(app.backend) ?? []) if (kept.at >= asked && !answered.includes(id)) answered.push(id);
+      for (const [id, kept] of contracts.get(scoped(app.backend)) ?? []) if (kept.at >= asked && !answered.includes(id)) answered.push(id);
     }
   } finally {
     c.close();
   }
   const out: OfficeAgentContractEntry[] = [];
   for (const modelId of answered) {
-    const entry: Json = contracts.get(app.backend)?.get(modelId)?.entry ?? {};
+    const entry: Json = contracts.get(scoped(app.backend))?.get(modelId)?.entry ?? {};
     const known = officeAgentModelFor(app, modelId);
     const u: Json = entry.usageDetails ?? entry.restriction ?? {};
     const counted = typeof u.usedAllowance === "number" && typeof u.totalAllowance === "number";
@@ -716,7 +730,7 @@ export async function readOfficeAgentContract(app: OfficeAgentApp, options: { ge
  * didn't count the asks of Word's contract (docs/hypotheses.md §78 F239).
  */
 function refreshContract(app: OfficeAgentApp, model: OfficeAgentModel, ask: () => Promise<void>): void {
-  const known = todays(contracts.get(app.backend)?.get(model.selectedModel));
+  const known = todays(contracts.get(scoped(app.backend))?.get(model.selectedModel));
   if (known && Date.now() - known.at < CONTRACT_TTL_MS) return;
   const key = askKey(app, model);
   if (Date.now() < (contractHeld.get(key) ?? 0)) return;
@@ -745,7 +759,7 @@ function refreshContract(app: OfficeAgentApp, model: OfficeAgentModel, ask: () =
  */
 function contractEntryFor(app: OfficeAgentApp, c: AugLoopConnection, model: OfficeAgentModel): Json | undefined {
   if (model.selectedModel === AUTO) return undefined;
-  const known = todays(contracts.get(app.backend)?.get(model.selectedModel));
+  const known = todays(contracts.get(scoped(app.backend))?.get(model.selectedModel));
   refreshContract(app, model, () => askContract(app, c, model));
   return known?.entry;
 }
@@ -757,12 +771,12 @@ function contractEntryFor(app: OfficeAgentApp, c: AugLoopConnection, model: Offi
  */
 export function officeAgentRefuses(app: OfficeAgentApp, model: string): boolean {
   const { selectedModel } = officeAgentModelFor(app, model);
-  return contractResult(app, todays(contracts.get(app.backend)?.get(selectedModel))?.entry) !== null;
+  return contractResult(app, todays(contracts.get(scoped(app.backend))?.get(selectedModel))?.entry) !== null;
 }
 
 /** Whether the account may use a model billed by Copilot credits, by what the contract last said of those. Null when it has said nothing of them. */
 function paysWithCredits(app: OfficeAgentApp): boolean | null {
-  const said = app.models.flatMap((m) => (m.credits && contracts.get(app.backend)?.get(m.selectedModel)?.entry) || []);
+  const said = app.models.flatMap((m) => (m.credits && contracts.get(scoped(app.backend))?.get(m.selectedModel)?.entry) || []);
   return said.length ? said.some((entry) => entry.availabilityState === "available") : null;
 }
 
@@ -774,7 +788,7 @@ function paysWithCredits(app: OfficeAgentApp): boolean | null {
  * without allowances stays without them until an answer has one.
  */
 function contractHasNoAllowances(app: OfficeAgentApp): boolean {
-  const said = app.models.flatMap((m) => (m.listed && m.budget && !m.credits && contracts.get(app.backend)?.get(m.selectedModel)?.entry) || []);
+  const said = app.models.flatMap((m) => (m.listed && m.budget && !m.credits && contracts.get(scoped(app.backend))?.get(m.selectedModel)?.entry) || []);
   return said.length > 0 && said.every((entry) => entry.availabilityState !== "disabled_by_usage" && contractCount(entry) === null);
 }
 
@@ -1363,6 +1377,26 @@ export class OfficeAgentSession implements TurnSession {
     return this.turns;
   }
 
+  /** The native path's count of turns in the conversation: every turn of an Office app's agent is one. */
+  get nativeTurnCount(): number {
+    return this.turns;
+  }
+
+  /**
+   * Whether the app's agent calls a client's own tools on `model`'s turns (OfficeAgentApp.clientTools).
+   * Excel's GPT entries called none in a harness's coding turn and answered that they can't reach the
+   * user's machine (4 entries, 0 of 4 in pi; 0 of 11 more turns of probes with pi's prompt), where the
+   * Claude entries and `Auto` called them (4 of 4): a GPT entry's tool turns stay on the prompt route.
+   */
+  takesClientToolsFor(model: string): boolean {
+    return !!this.app.clientTools && officeAgentModelFor(this.app, model).family === "Claude";
+  }
+
+  /** A turn of the native path: `turn.clientTools` carries the client's tools, whose calls the agent makes. */
+  runNative(text: string, model: string, signal?: AbortSignal, turn: TurnOptions = {}): Promise<CopilotStream> {
+    return this.run(text, model, signal, false, [], undefined, turn);
+  }
+
   /** Whether a conversation is the one the session was given: the session didn't open it, and leaves its chat in the history. */
   private wasGiven(id: string): boolean {
     return [this.opts.conversationId, this.opts.signalFields?.conversationId].some((given) => typeof given === "string" && given.toLowerCase() === id.toLowerCase());
@@ -1477,7 +1511,7 @@ export class OfficeAgentSession implements TurnSession {
     }
 
     const n = this.turns++;
-    log.info(`${app.name} turn ${n}: selectedModel=${model.selectedModel}${effort ? `, reasoningEffort=${effort}` : ""}, cid=${this.serverId || "new"}, text=${JSON.stringify(trunc(text, 200))} (${text.length} chars)`);
+    log.info(`${app.name} turn ${n}: account=${currentAccount().name}, selectedModel=${model.selectedModel}${effort ? `, reasoningEffort=${effort}` : ""}, cid=${this.serverId || "new"}, text=${JSON.stringify(trunc(text, 200))} (${text.length} chars)`);
     recordTurn(); // what that line is to the turn budget (turn-budget.ts)
 
     const out = new OfficeAgentTurn(turn.onReasoning);
@@ -1627,7 +1661,7 @@ export class OfficeAgentSession implements TurnSession {
         const result = why.startsWith("error_") ? resultOfStatus(app, why, message) : { value: "InternalError", errorCode: why || "Disengaged", ...(message ? { message } : {}) };
         // The generic failure of a short turn that named a level of its own: the entry doesn't take the level.
         if (why === GENERIC_FAILURE && effort && effort !== model.effort && !out.hasContent && text.length < OFFICE_AGENT_LONG_TURN_CHARS) {
-          refusedEfforts.set(`${app.backend}:${model.selectedModel}:${effort}`, Date.now() + EFFORT_REFUSAL_MS);
+          refusedEfforts.set(scoped(`${app.backend}:${model.selectedModel}:${effort}`), Date.now() + EFFORT_REFUSAL_MS);
           log.info(`${app.name}'s ${model.selectedModel} failed a turn at reasoningEffort=${effort} (${why}): for ${EFFORT_REFUSAL_MS / 60_000} min its turns go ${model.effort ? `at ${model.effort}` : "without a level"} instead`);
         }
         end(result, result.value === "Disengaged" ? "Disengaged" : null);
@@ -1648,6 +1682,37 @@ export class OfficeAgentSession implements TurnSession {
       else if (status === "failed" || status === "error") end(resultOfStatus(app, typeof content.responseStatus === "string" ? content.responseStatus : status, typeof content.text === "string" ? content.text : undefined));
     };
 
+    /**
+     * Run a call of one of the client's tools and answer it with an MCP
+     * `CallToolResult`, the only answer that reaches the model as the tool's
+     * text (docs/hypotheses.md §87 F266). The result can come long after the
+     * call: the turn waits, as the agent does. A tool the turn didn't list, or a
+     * call that fails, is answered as an error for the model to read.
+     */
+    const answerClientTool = (tools: ClientTools, name: string, argumentsJson: string, callId: string, correlation: Json) => {
+      const reply = (result: { content: unknown; isError?: boolean }) => {
+        if (out.finished || !c.alive) return;
+        const content = JSON.stringify(result.isError ? { content: result.content, isError: true } : { content: result.content, isError: false });
+        c.respond(correlation as { callerMessageId: string; workflowExecutionId: string }, { items: [{ contentType: "application/json", content }], H_: typeHeader(`${AGENT}OfficeAgentInvokeFunctionResultResponse`, []) });
+        lastSent = Date.now();
+      };
+      const fail = (message: string) => reply({ content: [{ type: "text", text: message }], isError: true });
+      if (name === "discover_capabilities" && !tools.tools.some((t) => t.name === name)) {
+        // The list that the signal carries, asked for again: answered as the pane answers it (§82 F251).
+        if (!out.finished && c.alive) c.respond(correlation as { callerMessageId: string; workflowExecutionId: string }, { items: [{ contentType: "application/json", content: JSON.stringify({ tools: tools.tools }) }], H_: typeHeader(`${AGENT}OfficeAgentInvokeFunctionResultResponse`, []) });
+        lastSent = Date.now();
+        return;
+      }
+      if (!tools.tools.some((t) => t.name === name)) {
+        log.info(`${app.name}'s agent called ${name}, which isn't one of the turn's ${tools.tools.length} tools — answered as an error`);
+        fail(`There is no tool named ${name}.`);
+        return;
+      }
+      let args: unknown = {};
+      try { args = argumentsJson ? JSON.parse(argumentsJson) : {}; } catch { args = argumentsJson; }
+      log.info(`${app.name}'s agent called the client's ${name} (${trunc(argumentsJson, 200)})`);
+      tools.call({ callId, name, arguments: args }).then(reply, (err: unknown) => fail(err instanceof Error ? err.message : String(err)));
+    };
     const onMessage = (m: Json) => {
       if (m.H_?.T_ === `${SESSION_PROTOCOL}ErrorResponse` && m.messageId === signalMessage) {
         finish(new Error(`AugLoop refused the chat signal: ${m.code ?? ""} ${m.error ?? ""}`.trim()));
@@ -1693,6 +1758,10 @@ export class OfficeAgentSession implements TurnSession {
           heard();
           follow(b.invokeMetadata.conversationId); // a later turn's first annotation is this one
           const fn = `${b.namespace ?? ""}.${b.functionName ?? ""}`;
+          if (turn.clientTools && app.clientTools && b.namespace === app.clientTools.namespace) {
+            answerClientTool(turn.clientTools, String(b.functionName ?? ""), String(b.argumentsJson ?? ""), String(b.id ?? randomUUID()), correlation);
+            continue;
+          }
           const known = app.functions[fn];
           const result = typeof known === "function" ? known(String(b.argumentsJson ?? "")) : known;
           if (result === undefined) log.info(`${app.name}'s agent asked the client to run ${fn} (${trunc(String(b.argumentsJson ?? ""), 200)}) — answered that no document is open`);
@@ -1747,6 +1816,7 @@ export class OfficeAgentSession implements TurnSession {
           clientConversationId: this.clientId,
           webSearch: this.opts.webSearch,
           chatMode: model.chatMode,
+          clientTools: turn.clientTools && app.clientTools ? turn.clientTools.tools : undefined,
         }),
         ...this.opts.signalFields,
       });

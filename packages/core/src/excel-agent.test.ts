@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ClientToolCall, ClientToolResult } from "./model.js";
 import { fakeAugLoop, fakeOfficeAgent, type FakeAugLoop } from "./augloop-server.fixture.js";
 import { EXCEL_AGENT, EXCEL_CLIENT, EXCEL_EMPTY_WORKBOOK, EXCEL_MODELS, EXCEL_NO_FINANCE_TOOLS, EXCEL_NO_WORKBOOK, excelScriptResult } from "./excel-agent.js";
 import { EXCEL_FLIGHTS } from "./excel-flights.js";
@@ -256,6 +257,36 @@ describe("Excel's turns", () => {
       expect(state.functionResults[0].content.items).toEqual([{ contentType: "application/json", content: '{"tools":[]}' }]);
       // The same list goes with every turn.
       expect(state.chats[0].appMetadata.excel.financeAgentClientTools).toEqual({ tools: [] });
+    });
+
+    it("list the turn's client tools in the signal, hold a call of one until the client's result comes, and answer it as a CallToolResult", async () => {
+      const state = fakeOfficeAgent(fake, [{ pieces: ["The file says alpha."] }], {}, { namespace: "finance_agent_client", functionName: "read_file", argumentsJson: '{"path":"a.txt"}' });
+      const calls: ClientToolCall[] = [];
+      // The lib target has no Promise.withResolvers.
+      let resolveResult!: (r: ClientToolResult) => void;
+      const resultPromise = new Promise<ClientToolResult>((resolve) => { resolveResult = resolve; });
+      const tool = { name: "read_file", description: "Read a file.", inputSchema: { type: "object", properties: { path: { type: "string" } } } };
+      const clientTools = { tools: [tool], call: (c: ClientToolCall) => { calls.push(c); return resultPromise; } };
+      const stream = await session.run("read a.txt", "auto", undefined, false, [], undefined, { clientTools });
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0]).toEqual({ callId: "call-1", name: "read_file", arguments: { path: "a.txt" } });
+      expect(state.chats[0].appMetadata.excel).toMatchObject({ installedAddIns: [], financeAgentClientTools: { tools: [tool] } });
+      // Nothing goes back until the client has run the tool.
+      expect(state.functionResults).toHaveLength(0);
+      resolveResult({ content: [{ type: "text", text: "alpha" }] });
+      let text = "";
+      for await (const delta of stream) text += delta;
+      expect(text).toBe("The file says alpha.");
+      expect(state.functionResults[0].content.items).toEqual([{ contentType: "application/json", content: JSON.stringify({ content: [{ type: "text", text: "alpha" }], isError: false }) }]);
+    });
+
+    it("answer a call of a tool the turn didn't list as an error for the model, without running anything", async () => {
+      const state = fakeOfficeAgent(fake, [{ pieces: ["ok"] }], {}, { namespace: "finance_agent_client", functionName: "delete_all" });
+      const call = vi.fn();
+      const stream = await session.run("hi", "auto", undefined, false, [], undefined, { clientTools: { tools: [{ name: "read_file", inputSchema: {} }], call } });
+      for await (const _ of stream) { /* drain */ }
+      expect(call).not.toHaveBeenCalled();
+      expect(JSON.parse(state.functionResults[0].content.items[0].content)).toEqual({ content: [{ type: "text", text: "There is no tool named delete_all." }], isError: true });
     });
 
     it("answer a function the table doesn't have by saying that no document is open", async () => {

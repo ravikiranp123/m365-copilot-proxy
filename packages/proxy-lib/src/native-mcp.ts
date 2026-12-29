@@ -17,7 +17,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { type CopilotStream, type Message, type NativeTransport, DEFAULT_TURN_CALL_LIMIT, getTransportForModel, nativeSettings, ModelSession, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
+import { type ClientTools, type CopilotStream, type Message, type NativeTransport, DEFAULT_TURN_CALL_LIMIT, getTransportForModel, nativeSettings, ModelSession, OfficeAgentSession, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
 import { nativeToolOutcome } from "./resolve-trace.js";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
 import { NATIVE_HANDOVER_PLACEHOLDER, NATIVE_HANDOVER_RESULT_PREFIX, NATIVE_MCP_PRIME_MESSAGE, formatNativeMcpPrompt, nativeHandoverNote, nativeToolNamespace, replayDiscoveryApplies } from "./mcp-prompt.js";
@@ -37,6 +37,31 @@ export function nativeMcpAgentId(env: Record<string, string | undefined> = proce
 /** Whether the native MCP path is enabled. */
 export function isNativeMcpEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return nativeMcpAgentId(env) !== undefined;
+}
+
+/**
+ * Whether tool requests on an Office app's agent that calls a client's tools
+ * (Excel's, docs/excel-native-tools.md) take the native path: the tools go in
+ * the turn's signal, and the agent's calls of them park on the bridge as
+ * `/mcp` calls do. Off unless M365_EXCEL_NATIVE_TOOLS is on.
+ */
+export function isOfficeNativeEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return envFlag("M365_EXCEL_NATIVE_TOOLS", false, env);
+}
+
+/**
+ * The client's tools as an Office app's agent takes them for a turn: each call
+ * parks on the bridge, as a `/mcp` `tools/call` does, and the client's
+ * `role: tool` result in a later request answers it.
+ */
+function bridgedClientTools(bridge: McpToolBridge, cid: string, tools: NativeTool[]): ClientTools {
+  return {
+    tools,
+    call: (call) => {
+      bridge.noteTraffic(cid, "call");
+      return bridge.parkCall(cid, { callId: call.callId, name: call.name, arguments: call.arguments });
+    },
+  };
 }
 
 /** The OpenAI `tools[]` shape, mapped to the MCP tool the bridge lists. */
@@ -286,8 +311,11 @@ export interface NativeConvState {
     readonly turnCount?: number;
     /** Native turns run since the current conversation opened; 0 = this turn opens it. */
     readonly nativeTurnCount?: number;
-    runNative?(text: string, model: string, signal?: AbortSignal, turn?: { reasoningEffort?: string; onReasoning?: (d: string, messageId?: string) => void }): Promise<CopilotStream>;
+    runNative?(text: string, model: string, signal?: AbortSignal, turn?: { reasoningEffort?: string; onReasoning?: (d: string, messageId?: string) => void; clientTools?: ClientTools }): Promise<CopilotStream>;
   };
+  /** The turns go to an Office app's agent, which calls the client's tools over its own session
+   *  (isOfficeNativeEnabled): no discovery sentence, no rollover, no cap backstop. */
+  officeNative?: boolean;
   nativeTurn?: NativeTurn | null;
   sentMessageCount: number;
   /** Requests in flight: the native path holds this > 0 for the whole streamed
@@ -565,9 +593,12 @@ export interface NativeTurnContext {
  */
 export function tryNativeTurn(ctx: NativeTurnContext): Promise<Response> | null {
   const session = ctx.conv.session;
-  if (!(ctx.bridge && ctx.chat && ctx.hasTools && session instanceof ModelSession && session.nativeMcp)) {
+  const chatNative = ctx.chat && session instanceof ModelSession && session.nativeMcp;
+  const officeNative = !ctx.chat && isOfficeNativeEnabled() && session instanceof OfficeAgentSession && session.takesClientToolsFor(ctx.model);
+  if (!(ctx.bridge && ctx.hasTools && (chatNative || officeNative))) {
     return null;
   }
+  ctx.conv.officeNative = officeNative;
   // The served model routes the conversation; handleNativeMcpCompletion owns
   // activeRequests across the stream and keeps lastReply / sentMessageCount.
   ctx.conv.servedModel = ctx.model;
@@ -715,10 +746,11 @@ export async function handleNativeMcpCompletion(
     // turn sends the held call's result, with the continuation sentence always.
     const toSend = [...carried, ...(rolled ?? (firstTurn ? body.messages : body.messages.slice(conv.sentMessageCount)))];
     const transport = getTransportForModel(model);
+    const office = !!conv.officeNative;
     // Priming: a new M365 conversation whose first turn M365 cuts off sooner
     // gets a short tool-free turn first, so the real request runs as the
     // thread's second turn under the normal limit.
-    const primed = firstTurn && nativePrimeApplies(model, transport) && await primeNativeThread(conv.session.runNative.bind(conv.session), model, cid, signal);
+    const primed = !office && firstTurn && nativePrimeApplies(model, transport) && await primeNativeThread(conv.session.runNative.bind(conv.session), model, cid, signal);
     if (primed) {
       bridge.startTurn(cid);
       clearToolFrames(cid);
@@ -727,9 +759,14 @@ export async function handleNativeMcpCompletion(
     const replayDiscovery = replayDiscoveryApplies(firstTurn, conv.freshReason);
     // A rolled-over turn's replayed results name their calls from the client's
     // request (path / command attributes), which holds the assistant tool calls.
-    const turnCallLimit = nativeCallLimit(model, transport, firstTurn && !primed);
-    const prompt = nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled, replayDiscovery, rolled ? [...toSend, ...body.messages] : undefined, turnCallLimit);
-    log.info(`native turn start cid=${cid} turn=${conv.session.nativeTurnCount ?? 0} isFirst=${firstTurn}${primed ? " primed" : ""} fresh=${firstTurn ? conv.freshReason ?? "unknown" : "no"} transport=${transport} callLimit=${turnCallLimit} discoverySentence=${firstTurn ? "injected" : "no"} continuationHint=${continuationHint ? "on" : "off"} replayDiscovery=${replayDiscovery ? "on" : "off"} tools=${tools.length} sending=${toSend.length}/${body.messages.length}${rolled ? " rollover" : ""}${carried.length ? ` carried=${carried.length}` : ""}`);
+    // An Office app's agent ran 200 calls in one turn (docs/hypotheses.md §87): no rollover.
+    const turnCallLimit = office ? 0 : nativeCallLimit(model, transport, firstTurn && !primed);
+    // An Office app's agent gives the model the tools itself, under their own names: its
+    // first turn says only that the task's files are reached through them (mcp-prompt.ts).
+    const prompt = office
+      ? formatNativeMcpPrompt(toSend, tools, firstTurn, model, transport, false, false, body.messages, 0, true)
+      : nativeTurnPrompt(toSend, tools, firstTurn, model, !!rolled, replayDiscovery, rolled ? [...toSend, ...body.messages] : undefined, turnCallLimit);
+    log.info(`native turn start cid=${cid} turn=${conv.session.nativeTurnCount ?? 0} isFirst=${firstTurn}${primed ? " primed" : ""} fresh=${firstTurn ? conv.freshReason ?? "unknown" : "no"} transport=${office ? "office" : transport} callLimit=${turnCallLimit} discoverySentence=${firstTurn ? (office ? "office" : "injected") : "no"} continuationHint=${continuationHint ? "on" : "off"} replayDiscovery=${replayDiscovery ? "on" : "off"} tools=${tools.length} sending=${toSend.length}/${body.messages.length}${rolled ? " rollover" : ""}${carried.length ? ` carried=${carried.length}` : ""}`);
     const abort = new AbortController();
     const upstreamSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
     // The chain of thought: streamed as reasoning_content and counted for the
@@ -740,6 +777,7 @@ export async function handleNativeMcpCompletion(
       stream = await conv.session.runNative(prompt, model, upstreamSignal, {
         reasoningEffort: body.reasoning_effort,
         onReasoning: reasoning.onReasoning,
+        ...(office ? { clientTools: bridgedClientTools(bridge, cid, tools) } : {}),
       });
     } catch (err) {
       return jsonError(502, err instanceof Error ? err.message : String(err));
@@ -804,19 +842,26 @@ export async function handleNativeMcpCompletion(
       ...interjections,
     ];
     // A backstop turn always says the tools stay available, like a rollover.
-    const prompt = nativeTurnPrompt(subMessages, tools, false, model, !!continuation);
+    const office = !!conv.officeNative;
+    const prompt = office
+      ? formatNativeMcpPrompt(subMessages, tools, false, model, getTransportForModel(model), false, false, body.messages, 0, true)
+      : nativeTurnPrompt(subMessages, tools, false, model, !!continuation);
     log.info(`native sub-turn start cid=${cid} reason=${continuation ? "cap-backstop" : "steer"} interjections=${interjections.length}`);
     const subAbort = new AbortController();
     const subSignal = signal ? AbortSignal.any([signal, subAbort.signal]) : subAbort.signal;
     const reasoning = new TurnReasoning();
     let stream: CopilotStream;
     try {
-      stream = await conv.session.runNative(prompt, model, subSignal, { reasoningEffort: body.reasoning_effort, onReasoning: reasoning.onReasoning });
+      stream = await conv.session.runNative(prompt, model, subSignal, {
+        reasoningEffort: body.reasoning_effort,
+        onReasoning: reasoning.onReasoning,
+        ...(office ? { clientTools: bridgedClientTools(bridge, cid, tools) } : {}),
+      });
     } catch {
       return null;
     }
     const sub = new NativeTurn(stream, bridge, cid, subAbort, reasoning);
-    sub.callLimit = nativeCallLimit(model, getTransportForModel(model), false);
+    sub.callLimit = office ? 0 : nativeCallLimit(model, getTransportForModel(model), false);
     conv.nativeTurn = sub;
     if (signal) signal.addEventListener("abort", makeOnAbort(sub), { once: true });
     return sub;
@@ -916,7 +961,7 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
             noteReply(conv, { callId: outcome.call.callId });
             break;
           }
-          if (outcome.kind === "done" && !backstopUsed && turnHitCallCutoff(capped)) {
+          if (outcome.kind === "done" && !backstopUsed && !conv.officeNative && turnHitCallCutoff(capped)) {
             // M365 cut the turn off (no or a wrong turnCallLimit for this model):
             // carry on in a continuation turn on the same SSE, once per response.
             // Checked before the empty-reply case: a cut-off turn often ends with
@@ -1006,7 +1051,7 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
         const sub = await openSubTurn(text);
         if (sub) { all += text + "\n\n"; current = sub; continue; }
       }
-      if (outcome.kind === "done" && !backstopUsed && turnHitCallCutoff(current.toolCallsCompleted)) {
+      if (outcome.kind === "done" && !backstopUsed && !conv.officeNative && turnHitCallCutoff(current.toolCallsCompleted)) {
         backstopUsed = true;
         noteReply(conv, { text });
         const sub = await openSubTurn(text, capContinuationMessage(current.toolCallsCompleted));

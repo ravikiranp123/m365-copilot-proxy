@@ -33,6 +33,8 @@ import {
   createLogger,
   envFlag,
   gatingBudgetOf,
+  officeAgentFor,
+  officeAgentUsedUp,
   profileAccount,
   resolveModelRoute,
   runInAccount,
@@ -288,6 +290,10 @@ export class ProfileRegistry {
   exhaustedFor(name: string, model: string): boolean {
     return runInAccount(this.scopeFor(name), () => {
       if (activePriorityAccessExhaustion(DAILY_TURN_LIMIT_KEY)) return true;
+      // An Office app's model counts on the app's own allowance (core office-agent.ts).
+      const route = resolveModelRoute(model);
+      const app = route.error ? null : officeAgentFor(route.backend);
+      if (app) return officeAgentUsedUp(app, route.model) !== null;
       return activePriorityAccessExhaustion(gatingBudgetOf(model) ?? model) !== null;
     });
   }

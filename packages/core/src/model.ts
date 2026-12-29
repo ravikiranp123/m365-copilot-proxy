@@ -62,6 +62,37 @@ export interface TurnOptions {
    *  in the turn's first annotation, before its model has answered, so a caller that aborts the
    *  turn here keeps it from being answered without the history. */
   onConversationLost?: () => void;
+  /** A client's own tools for this turn, on a backend whose agent calls them itself (Excel's): the
+   *  turn lists them, and each call the agent makes to one goes to `call`, whose result answers it.
+   *  A backend that can't take them ignores this. */
+  clientTools?: ClientTools;
+}
+
+/** A tool of the client's, in the shape of an MCP `tools/list` entry. */
+export interface ClientTool {
+  name: string;
+  description?: string;
+  inputSchema: Record<string, unknown>;
+}
+
+/** A call of a client tool, made by the agent during a turn. */
+export interface ClientToolCall {
+  /** The agent's ID for the call. */
+  callId: string;
+  name: string;
+  arguments: unknown;
+}
+
+/** What a client tool gave: an MCP `CallToolResult`'s content. */
+export interface ClientToolResult {
+  content: unknown;
+  isError?: boolean;
+}
+
+/** The client's tools for a turn, and how a call of one is run. */
+export interface ClientTools {
+  tools: readonly ClientTool[];
+  call(call: ClientToolCall): Promise<ClientToolResult>;
 }
 
 /**

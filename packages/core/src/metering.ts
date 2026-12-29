@@ -1,3 +1,4 @@
+import { currentAccount } from "./account-scope.js";
 import { createLogger } from "./log.js";
 import { METERED_BUDGETS, exhaustionOfAllowance, forgetPriorityAccessExhaustion, meteredAllowance, type MeteredBudget } from "./priority-access.js";
 import { spareTurn } from "./turn-budget.js";
@@ -58,17 +59,34 @@ const HELD_MS = 60_000;
 const COUNTED_AFTER_MS = 1_000;
 const DAY_MS = 24 * 3_600_000;
 
-/** The last count of each key, and when the turn or the ask that brought it was sent. One process serves one account. */
-const counts = new Map<string, { left: number; at: number }>();
-/** The turns answered this UTC day: on which budget, and from when on every count has each. */
-let turns: Array<{ budget: MeteredBudget; counted: number }> = [];
-/** A reading turn has been asked for and hasn't ended. */
-let reading = false;
-/** When the last reading turn was sent, when the last one that brought a map and the last one that ended without one were, and when the turn budget last had no room for one. */
-let lastSent = 0;
-let lastMap = 0;
-let lastMapless = 0;
-let lastHeld = 0;
+/** What is known of one account's allowances. */
+interface AccountCounts {
+  /** The last count of each key, and when the turn or the ask that brought it was sent. */
+  counts: Map<string, { left: number; at: number }>;
+  /** The turns answered this UTC day: on which budget, and from when on every count has each. */
+  turns: Array<{ budget: MeteredBudget; counted: number }>;
+  /** A reading turn has been asked for and hasn't ended. */
+  reading: boolean;
+  /** When the last reading turn was sent, when the last one that brought a map and the last one that ended without one were, and when the turn budget last had no room for one. */
+  lastSent: number;
+  lastMap: number;
+  lastMapless: number;
+  lastHeld: number;
+}
+
+/** By account (profile): each one's allowances are its own, and with profiles on one process serves several. */
+const accounts = new Map<string, AccountCounts>();
+
+/** The current account's counts (account-scope.ts `currentAccount`). */
+function current(): AccountCounts {
+  const name = currentAccount().name;
+  let a = accounts.get(name);
+  if (!a) {
+    a = { counts: new Map(), turns: [], reading: false, lastSent: 0, lastMap: 0, lastMapless: 0, lastHeld: 0 };
+    accounts.set(name, a);
+  }
+  return a;
+}
 
 const sameUtcDay = (a: number, b: number) => Math.floor(a / DAY_MS) === Math.floor(b / DAY_MS);
 const budgetsOf = (app: string) => (Object.keys(METERED_BUDGETS) as MeteredBudget[]).filter((b) => METERED_BUDGETS[b].app === app);
@@ -79,9 +97,9 @@ const budgetsOf = (app: string) => (Object.keys(METERED_BUDGETS) as MeteredBudge
  * that every count sent for at `by` has. Null without such a count.
  */
 function leftOf(budget: MeteredBudget, key: string, now: number, by = Infinity): number | null {
-  const count = counts.get(key);
+  const count = current().counts.get(key);
   if (!count || !sameUtcDay(count.at, now)) return null;
-  return Math.max(0, count.left - turns.filter((t) => t.budget === budget && t.counted > count.at && t.counted <= by).length);
+  return Math.max(0, count.left - current().turns.filter((t) => t.budget === budget && t.counted > count.at && t.counted <= by).length);
 }
 
 /**
@@ -95,14 +113,14 @@ function leftOf(budget: MeteredBudget, key: string, now: number, by = Infinity):
  */
 function keep(budget: MeteredBudget, key: string, left: number, at: number): number {
   const had = leftOf(budget, key, at, at);
-  const later = turns.filter((t) => t.budget === budget && t.counted > at).length;
+  const later = current().turns.filter((t) => t.budget === budget && t.counted > at).length;
   const kept = had === null || left > had ? left : left >= had - later ? had : left + later;
-  counts.set(key, { left: kept, at });
+  current().counts.set(key, { left: kept, at });
   return kept;
 }
 
 /** Whether a count of one of these keys is known that was sent for after `at`. */
-const knownSince = (at: number, ...keys: string[]) => keys.some((key) => (counts.get(key)?.at ?? 0) > at);
+const knownSince = (at: number, ...keys: string[]) => keys.some((key) => (current().counts.get(key)?.at ?? 0) > at);
 
 /**
  * Take the counts of the apps' allowances from the metering map of a turn sent at
@@ -136,15 +154,16 @@ export function noteAllowanceCount(budget: MeteredBudget, period: "daily" | "wee
   const had = leftOf(budget, key, asked, asked);
   const otherHad = leftOf(budget, other, asked, asked);
   const kept = keep(budget, key, left, asked);
-  if (otherHad !== null) counts.set(other, { left: Math.max(kept, otherHad + (had === null ? 0 : kept - had)), at: asked });
+  if (otherHad !== null) current().counts.set(other, { left: Math.max(kept, otherHad + (had === null ? 0 : kept - had)), at: asked });
   if (had !== null && had !== kept) log.info(`${label}: ${left} turns left for the ${period === "daily" ? "day" : "week"} by the model contract, where the proxy had ${had}`);
   if (left > 0) forgetPriorityAccessExhaustion(budget);
 }
 
 /** Count one answered turn of an app's model on its budget. */
 export function noteMeteredTurn(budget: MeteredBudget, ended = Date.now()): void {
-  turns = turns.filter((t) => sameUtcDay(t.counted, ended));
-  turns.push({ budget, counted: ended + COUNTED_AFTER_MS });
+  const a = current();
+  a.turns = a.turns.filter((t) => sameUtcDay(t.counted, ended));
+  a.turns.push({ budget, counted: ended + COUNTED_AFTER_MS });
 }
 
 /**
@@ -166,6 +185,7 @@ export function allowancesLeft(app: string, now = Date.now()): Record<string, nu
 
 /** Whether a reading turn is to go now for the counts of a budget that the app's model contract has no count of (see the header). */
 function readDue(budget: MeteredBudget, now: number): boolean {
+  const { counts, turns, lastSent, lastHeld, lastMap, lastMapless } = current();
   if (now - lastSent < READ_EVERY_MS || now - lastHeld < HELD_MS || sameUtcDay(lastMapless, now)) return false;
   const { daily, weekly, inMap } = METERED_BUDGETS[budget];
   if (inMap === false) return false; // no map has its keys: a turn would read nothing of it
@@ -186,35 +206,30 @@ function readDue(budget: MeteredBudget, now: number): boolean {
  * by then, or with null when the turn brought none. Returns at once.
  */
 export function refreshAllowances(budget: MeteredBudget, read: () => Promise<Record<string, number> | null>, now = Date.now(), spare: () => boolean = spareTurn): void {
-  if (reading || !readDue(budget, now)) return;
-  reading = true;
+  const a = current();
+  if (a.reading || !readDue(budget, now)) return;
+  a.reading = true;
   // On a later tick: the request that asks goes on first.
   setImmediate(() => {
     void (async () => {
       if (!spare()) {
-        lastHeld = now;
+        a.lastHeld = now;
         log.info("The allowances aren't read now: the account's turn budget is low, or it is throttled");
         return;
       }
-      lastSent = now;
-      if (await read()) lastMap = now;
+      a.lastSent = now;
+      if (await read()) a.lastMap = now;
       else {
-        lastMapless = now;
+        a.lastMapless = now;
         log.info("The turn sent for the allowances brought no metering map: none is sent again this UTC day");
       }
     })()
       .catch((err: Error) => log.info(`The allowances weren't read: ${err?.message ?? err}`))
-      .finally(() => { reading = false; });
+      .finally(() => { a.reading = false; });
   });
 }
 
-/** Forget every count (tests). */
+/** Forget every account's counts (tests). */
 export function resetMetering(): void {
-  counts.clear();
-  turns = [];
-  reading = false;
-  lastSent = 0;
-  lastMap = 0;
-  lastMapless = 0;
-  lastHeld = 0;
+  accounts.clear();
 }

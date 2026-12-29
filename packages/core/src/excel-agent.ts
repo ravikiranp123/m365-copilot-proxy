@@ -181,6 +181,8 @@ export function excelScriptResult(argumentsJson: string): OfficeAgentFunctionRes
  */
 export const EXCEL_NO_FINANCE_TOOLS: OfficeAgentFunctionResult = { contentType: "application/json", content: JSON.stringify({ tools: [] }) };
 
+/** The `appMetadata.excel` fields that the pane sends on every turn, as far as they name no workbook. */
+const EXCEL_APP_METADATA = { installedAddIns: [], registeredFormulas: [], changeHistoryEnabled: true, skillsMenuLabel: "Manage plugins & skills" };
 /** What Excel's pane says its client can show (`clientFeatures`, 2026-12-27). */
 const EXCEL_CLIENT_FEATURES: readonly string[] = ["ChainOfActionsSegmentV1", "ChainOfActionsSearchDetailsV1", "ReviewingChanges"];
 
@@ -197,8 +199,14 @@ export const EXCEL_AGENT: OfficeAgentApp = {
   signal: {
     capabilities: ["skills", "connectors", "plugins"],
     content: { includeCustomSkills: false },
-    body: { appMetadata: { excel: { installedAddIns: [], registeredFormulas: [], changeHistoryEnabled: true, skillsMenuLabel: "Manage plugins & skills", financeAgentClientTools: { tools: [] } } } },
+    body: { appMetadata: { excel: { ...EXCEL_APP_METADATA, financeAgentClientTools: { tools: [] } } } },
   },
   functions: { "excel.executeScript": excelScriptResult, "finance_agent_client.discover_capabilities": EXCEL_NO_FINANCE_TOOLS },
+  // The list the pane sends for the Finance Agent add-in's tools takes a client's own tools, and the
+  // agent calls them in that add-in's namespace (docs/hypotheses.md §87 F266).
+  clientTools: {
+    namespace: "finance_agent_client",
+    signalBody: (tools) => ({ appMetadata: { excel: { ...EXCEL_APP_METADATA, financeAgentClientTools: { tools: tools.map((t) => ({ name: t.name, description: t.description ?? "", inputSchema: t.inputSchema })) } } } }),
+  },
   history: { source: "excel", productThreadType: "Excel", scenario: "ExcelSidepaneWorkCopilot" },
 };

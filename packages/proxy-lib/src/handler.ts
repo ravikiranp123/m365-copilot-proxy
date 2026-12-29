@@ -96,7 +96,7 @@ import { maxTurnParts, planFullPrompt, planText, turnChunkBytes } from "./replay
 import { estimateTokens, reportsUsage } from "./usage.js";
 import { McpToolBridge } from "./mcp-bridge.js";
 import { describeRejection, freshReason, tailSignature, type FreshReason, type PooledConversation } from "./resolve-trace.js";
-import { tryNativeTurn, isNativeMcpEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
+import { tryNativeTurn, isNativeMcpEnabled, isOfficeNativeEnabled, nativeMcpAgentId, type NativeTurn } from "./native-mcp.js";
 import { PRIORITY_ACCESS_EXHAUSTED_HEADER, anyProfileHasNativeAgent, profileRegistryFromEnv, withProfile } from "./profile-registry.js";
 import { conversationTtlMs } from "./conversation-ttl.js";
 import { matchAuxRequest } from "./aux-rules.js";
@@ -435,7 +435,7 @@ export class SessionPool {
     // profile's scope supplies its id per turn (ModelSession.nativeMcp /
     // NativeRunner.run read currentAccount()); the session the pool builds here
     // carries only the env id, which is why profiles-off behaviour is unchanged.
-    this.mcpBridge = agentId || anyProfileHasNativeAgent() ? new McpToolBridge() : null;
+    this.mcpBridge = agentId || anyProfileHasNativeAgent() || isOfficeNativeEnabled() ? new McpToolBridge() : null;
   }
 
   /** Whether any of `callIds` names a native tool call still parked (a held M365

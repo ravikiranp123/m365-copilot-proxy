@@ -163,6 +163,10 @@ export {
   type ModelSessionOptions,
   type TurnSession,
   type TurnOptions,
+  type ClientTool,
+  type ClientToolCall,
+  type ClientToolResult,
+  type ClientTools,
 } from "./model.js";
 
 export {

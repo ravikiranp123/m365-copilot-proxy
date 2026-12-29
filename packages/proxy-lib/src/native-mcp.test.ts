@@ -11,10 +11,11 @@ import {
   rolloverReplay,
   toNativeTools,
   trailingToolResults,
+  tryNativeTurn,
   type NativeConvState,
 } from "./native-mcp.js";
 import { NATIVE_MCP_CONTINUATION_SENTENCE, nativeHandoverNote } from "./mcp-prompt.js";
-import { ChainOfThoughtComposer, type CopilotStream } from "@m365-copilot/core";
+import { ChainOfThoughtComposer, EXCEL_AGENT, OfficeAgentSession, WORD_AGENT, type ClientTools, type CopilotStream } from "@m365-copilot/core";
 import type { Message } from "@m365-copilot/core";
 
 const AGENT = "T_guid.copilotHarnessAgent";
@@ -422,6 +423,54 @@ describe("handleNativeMcpCompletion", () => {
     // No error: the stream finished on stop, not an upstream error.
     expect((chunks[chunks.length - 1].choices as any)[0].finish_reason).toBe("stop");
     expect(state.nativeTurn).toBeNull();
+  });
+});
+
+describe("native tools on an Office app's agent", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  /** A stream that never ends, as a turn held on a tool call doesn't. */
+  const held = () => (async function* () { await new Promise(() => {}); })() as unknown as CopilotStream;
+  const tools = [{ type: "function", function: { name: "read_file", description: "Read a file.", parameters: { type: "object", properties: { path: { type: "string" } } } } }];
+  const body = { messages: [{ role: "user", content: "read a.txt" }] as Message[], tools };
+
+  it("takes an (excel) tool request on a Claude-family entry only with M365_EXCEL_NATIVE_TOOLS on, never a GPT entry's or Word's", () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const ctx = (app: typeof EXCEL_AGENT, model = "auto") => {
+      const session = new OfficeAgentSession(app, { saveHistory: true });
+      session.runNative = vi.fn(async () => held());
+      const conv = { session, sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null } as NativeConvState;
+      return { bridge, chat: false, hasTools: true, conv, body, model, responseModel: `${model}(${app.backend})` };
+    };
+    expect(tryNativeTurn(ctx(EXCEL_AGENT))).toBeNull();
+    vi.stubEnv("M365_EXCEL_NATIVE_TOOLS", "1");
+    const excel = ctx(EXCEL_AGENT);
+    expect(tryNativeTurn(excel)).not.toBeNull();
+    expect(excel.conv.officeNative).toBe(true);
+    expect(tryNativeTurn(ctx(EXCEL_AGENT, "claude-opus-5"))).not.toBeNull();
+    expect(tryNativeTurn(ctx(EXCEL_AGENT, "gpt-5.6"))).toBeNull();
+    expect(tryNativeTurn(ctx(WORD_AGENT))).toBeNull();
+  });
+
+  it("hands the turn the client's tools with no sentence about finding them, and a call of one goes to the client as tool_calls and back as its result", async () => {
+    const bridge = new McpToolBridge({ timeoutMs: 1000 });
+    const runNative = vi.fn(async (_prompt: string, _model: string, _signal?: AbortSignal, _turn?: { clientTools?: ClientTools }) => held());
+    const state: NativeConvState = { session: { conversationId: "cid-x", turnCount: 0, nativeTurnCount: 0, runNative }, officeNative: true, sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null };
+    const res = await handleNativeMcpCompletion(body, state, { bridge, model: "auto", responseModel: "auto(excel)" });
+    const [prompt, , , turn] = runNative.mock.calls[0];
+    expect(prompt).toContain("read a.txt");
+    expect(prompt).not.toContain("workspace_");
+    expect(turn?.clientTools?.tools).toEqual(toNativeTools(tools));
+    const result = turn!.clientTools!.call({ callId: "call-1", name: "read_file", arguments: { path: "a.txt" } });
+    type Chunk = { choices: Array<{ delta: { tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> }; finish_reason?: string | null }> };
+    const chunks = (await readSse(res)) as unknown as Chunk[];
+    const call = chunks.map((c) => c.choices[0].delta.tool_calls).find(Boolean)?.[0];
+    expect(call).toMatchObject({ id: "call-1", function: { name: "read_file", arguments: JSON.stringify({ path: "a.txt" }) } });
+    expect(chunks[chunks.length - 1].choices[0].finish_reason).toBe("tool_calls");
+    expect(state.nativeTurn?.callLimit).toBe(0);
+    // The client's next request carries the result: the held call gets it.
+    expect(state.nativeTurn!.resolvePending([{ type: "text", text: "alpha" }])).toBe(true);
+    await expect(result).resolves.toEqual({ content: [{ type: "text", text: "alpha" }] });
   });
 });
 
