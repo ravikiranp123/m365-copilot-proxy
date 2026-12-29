@@ -99,6 +99,14 @@ its only native-tool route to Sonnet 5.5.
 - **One call at a time.** Each call comes after the answer to the one before; there are no parallel calls.
 - **Each answered turn counts once** on the model's Excel allowance (API doc §15), however many calls it makes.
 
+## Reasoning effort
+
+The request's `reasoning_effort` applies here as on any `(excel)` turn: it goes as the AppContext's
+`reasoningEffort` (`none`, `low`, `medium`, `high`, `xhigh`, `max`; `minimal` as `low`, `ultra` as `max`). The
+GPT-6.2 Sol, GPT-6.1 Sol and GPT-5.5 entries fail at `none`, so the proxy sends it as `low` for them
+(`minEffort`), and a level that an entry's turn failed with is left out of its turns for an hour (API doc §15).
+Whether the level changes how the model uses the client's tools hasn't been measured.
+
 ## Do we need MCP?
 
 **No MCP server and no MCP transport.** The calls travel over the AugLoop WebSocket the `excel` backend already
@@ -118,6 +126,6 @@ cloud calls the proxy's `/mcp` endpoint, and possibly for a Word plugin route (h
    parks a call on its bridge (`McpToolBridge`).
 3. Answer within 60 s, or with a "still running" result and a follow-up tool.
 4. Verify in pi with a real harness: the probe answered every call in-process, without a harness's latency
-   (§87 H87c).
+   (§87 H87b).
 
 Probe: `.probe-runtime/office-client-tools-probe.mjs` (git-ignored, one turn per variant).
