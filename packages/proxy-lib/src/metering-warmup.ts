@@ -3,22 +3,19 @@
 // every profile's allowances, not from whatever metering.json an earlier run
 // left. Later readings come from the proxy's own Chathub turns.
 //
-// The turn is scripts/metering.mjs's: agent-less `Magic` (the web client's
-// "Auto"), on Chathub under the paid scenario, whose final item carries
-// `throttling.metering`; session.ts saves it to the profile's metering.json.
-// `Magic` lowered no allowance (docs/hypotheses.md §65 F184). Each turn opens a
+// The turn is core's `readMetering`: Chathub under the paid scenario on a tone
+// M365 refuses itself (METERING_ROUTE), in a temporary chat that is deleted
+// after; its final item carries `throttling.metering`, which session.ts saves
+// to the profile's metering.json. It lowers no allowance (§78 F237). Each turn opens a
 // fresh thread, and the throttle counts threads (§9 F13), so profiles go one at
 // a time, `M365_METERING_WARMUP_GAP_MS` apart (default 15 s), and each profile
 // is tried at most once per process. `M365_METERING_WARMUP=0` turns it off.
 // The dashboard's Refresh button (POST /dashboard/refresh) reruns the sweep over
 // every enabled profile on demand (`force`), even with the startup sweep off.
 import { setTimeout as sleep } from "node:timers/promises";
-import { CopilotSession, createLogger, envFlag, getToken, profileAccount, readMetering, runInAccount, type EnvLike } from "@m365-copilot/core";
+import { createLogger, envFlag, getToken, profileAccount, readMetering, readMeteringSnapshot, runInAccount, type EnvLike } from "@m365-copilot/core";
 
 const log = createLogger("metering-warmup");
-
-const PAID_CHATHUB = { transport: "chathub", scenario: "OfficeWebPaidCopilot", licenseType: "Premium" } as const;
-const PROMPT = "Reply with exactly the single word: pong";
 
 export interface WarmupState {
   running: boolean;
@@ -56,7 +53,7 @@ export function warmMetering(
       state = { ...state, current: name };
       try {
         await turn(name);
-        log.info(`${name}: metering ${readMetering(profileAccount(name)) ? "recorded" : "not reported by the turn"}`);
+        log.info(`${name}: metering ${readMeteringSnapshot(profileAccount(name)) ? "recorded" : "not reported by the turn"}`);
       } catch (err) {
         log.error(`${name}: metering turn failed: ${(err as Error).message}`);
       }
@@ -69,11 +66,7 @@ export function warmMetering(
 
 async function meteringTurn(name: string): Promise<void> {
   await runInAccount(profileAccount(name), async () => {
-    const token = await getToken();
-    const stream = await new CopilotSession().chat(token, PROMPT, "m365-copilot", AbortSignal.timeout(120_000), { route: PAID_CHATHUB });
-    for await (const _delta of stream) {
-      // drained; session.ts records the metering from the final item
-    }
+    await readMetering(await getToken()); // session.ts records the map for the current profile
   });
 }
 

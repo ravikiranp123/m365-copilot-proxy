@@ -197,6 +197,65 @@ than "we eyeballed one run." See §M (Methods) for the experimental rig.
   StreamHub `Claude_Opus` paid turns charged), and non-premium licence checks move `Gpt_62_Sol_Reasoning` and
   `Gpt_62_Astra_Reasoning` into `PAID_SCENARIO_TONES` and confirm H66b, H71a's routing prediction, and H71c
   (F209)
+- §78 — Word for the web's Copilot agent, over AugLoop, as the `word` backend: the pane's turns go to
+  AugLoop's OfficeAgent workflow, and the proxy's own sign-in can send them (F228); for a premium account
+  Word's model contract counts each entry's turns, its counts are Chathub's `…Word` keys, one unit a turn,
+  taken when the turn ends, and `Auto` counts on none (F229); which ID gets a model of its own, by dated
+  questions, a logic puzzle and the reasoning level against a made-up ID, with four IDs outside the picker
+  (`Opus5`, `Opus48`, `GPT56`, `GPT55`), of which `Opus48` answered the puzzle right in 6 turns of 7, after
+  15 to 25 minutes each with no frame between the agent's request for the document and the reply, and named
+  events of October 2025 that the `chat` backend's `claude-opus-4.8` didn't, and `GPT56` and `GPT55` named
+  one of June 2026 that the `chat` backend's `gpt-5.6` and `gpt-5.5` didn't (F230), and the two flights
+  behind `GPT6-sol` (F231); the server keeps the conversation and saves every chat in Copilot history, with
+  no temporary mode (F232); a socket is closed 20 minutes after the client's last message and 75 minutes
+  after it was opened, some sessions answer nothing, and a `NetworkError` apology is answered by sending the
+  turn again (F233); a turn of 854k tokens on three GPT IDs as the proxy sends them, 621k on `Auto` without
+  Chat mode (660k in Chat mode) and 621k on the Claude entries, and the summary that the agent puts in place
+  of a long conversation (F234); reasoning levels (F235); `relay_batch` 10/10 against `baseline` 3/10 on
+  `auto(word)`, real pi 5/5 (and 10/10 + 3/3 without Chat mode), and the other models under `relay_batch`,
+  Auto and the GPT entries without the pane's Chat mode (F236); the `…Word` keys read from Chathub with a
+  `Grok_Auto` turn that no model answers, which lowers no key and which the throttle counts (F237); one
+  bucket for the turns of the `chat` backend and of Word's agent, §24 F58's, and one throttle, which refuses
+  the turns of both (F238) and lasted between 42 and 73 minutes one day and between 60 and 75 another (H78d);
+  the model contract's count, the lower of a model's two, which the throttle doesn't count, and how the proxy
+  keeps both counts with one turn a day for Chathub's map (F239); replies that come without text, because the
+  model wrote its tool block into its reasoning, and `relay_answer`, the framing that asks for the block as
+  the answer (F240); a non-premium account, which gets every entry but the credit-billed ones, where the
+  agent's turns lower no count and another model answers `Auto` (F241), and the bench on both kinds of
+  account, with `Opus48`, which in the Chat mode mostly answers that it can't run commands (F242); a request
+  without tools to write a text, which the agent takes for an edit of the document when it goes without the
+  Chat mode (F243); a turn of 27 minutes through the proxy, one across a token's renewal and one across a
+  terminated socket (H78g); what answers `Auto` (H78a), the levels of the Opus 5.5 and GPT-6.2 Sol entries
+  (H78b), the credit-billed entries (H78c), what answers `Opus48` (H78e) and `GPT55` (H78f), and whether
+  `relay_batch` on the `chat` backend runs a command that the user only asked to read (H78h), open
+- §82 — Excel for the web's Copilot agent, over AugLoop, as the `excel` backend: the pane's turns go to the
+  workflow that Word's pane uses, and a session without a workbook is answered (F248); the session's flights
+  name a model for 13 IDs and an allowance for four, and the model contract's answer depends on them (F249);
+  five allowances of Excel's agent alone, which only the contract shows and none of Chathub's maps has, none
+  for a non-premium account, and an agent that answers when the day's `chat` turns are used up (F250); the
+  scripts that the agent asks the client to run, one that describes the workbook on every turn and one that
+  the model writes for a change to the cells, and what the proxy answers (F251); which ID gets a model of its
+  own, with `Auto` answered as the Sonnet 5.5 entry is, four IDs outside the picker (`Gpt5Slot6`, `Opus5`,
+  `GPT56`, `GPT55`) and `Opus48`, which failed every turn (F252); the agent's own script tool, which ran only
+  in the pane's Chat mode, and the level `none`, which three GPT IDs failed in either mode on a non-premium
+  account (F253); a turn of 854k tokens on the four GPT entries and of 621k on the Sonnet 5.5 and Opus 5.5
+  entries, `Opus5` and `Auto` as the proxy sends them, and the summary in place of a conversation of logs
+  (F254); the pane's Chat mode, in which `GPT55` answers that it can't edit files, so that every entry is sent
+  without it, with the bench and pi on both kinds of account, Claude Code and Codex on a premium one, a task
+  whose line `SECRET_CODE=` a GPT entry may decline to print, and requests without tools (F255); the unit of
+  the count that `Opus5` has and the allowances of a week (H82a), the credit-billed entries (H82b), whether
+  one model answers `Auto` (H82c), the agent's own tools (H82d), the pane's Plan mode (H82e), a conversation
+  longer than one turn (H82f) and how long the agent keeps an idle conversation (H82g), open
+- §83 — one proxy for the `chat` backend, Word's agent and Excel's agent at once, the Office allowances from
+  the model contracts, and the stored chats: Word's contract has the count of the period with fewer
+  turns left, also when that period is the week, and the proxy reads Word's allowances from it without a turn
+  for Chathub's map (F256); turns on the three at once, over Chathub and over StreamHub, which began before
+  any turn of their round ended, three real clients at once, and what conversations that begin together share
+  (F257); the temporary chats, which M365 stores and one request lists with the apps' chats, and which without
+  a manual deletion are not deleted any sooner than the chats that are not temporary, how long a deletion
+  takes, a script that deletes every conversation of M365 Copilot Chat and every chat of Word's and of Excel's
+  agent, and a `chat` conversation that ends when its chat is deleted (F258); when the proxy could delete the
+  chat of a `chat` conversation (H83a) and two sign-ins at the same moment (H83b), open
 
 ---
 
@@ -1399,6 +1458,31 @@ incompressible output exceeds ~3.5k tokens in one turn.
 (`outputFinishReason`) so harnesses know to continue instead of trusting a
 clean-looking truncation. (3) Large inputs are forwarded as-is (no client-side
 chunking added). See "Probe → proxy actions" below.
+
+**Correction (Dec 14 2026): pi does not continue a "length" stop, it drops it.** pi 1.10
+reads a `length` stop whose `usage.output` is under the model's `maxTokens` (16384 by
+default) as a context overflow (`isRecoverableLength`): it omits the answer, compacts and
+retries once. With nothing to compact it ends with **no output, nothing on stderr,
+exit 0**. This is not limited to a one-message `pi -p` run: in the review of #213, two
+short prompts with the long answer to the second ended the same way, and a session with
+something to compact spent two more M365 turns, each in a new conversation. Seen live: a
+12,151-char GPT-6.3 Astra review vanished while 11,653 chars the same morning came through;
+reproduced offline against a fake OpenAI server (0 M365 turns): `length` + estimated usage →
+empty; `length` + usage at the asked limit → the whole answer, "Response was truncated" on
+stderr, exit 1, one call. **Fix:** a `length` answer reports `completion_tokens` = the
+request's `max_completion_tokens` (or `max_tokens`) when that is above the estimate, and the
+schema keeps `max_completion_tokens` (test: "reports the client's output limit as reached").
+**Second half (same day, live):** the fix alone still lost a 39,939-char and a 93,513-char
+Astra answer, because `compat.supportsUsageInStreaming: false`, which the README's
+`models.json` and the repo's pi scripts set, makes pi send no `include_usage`: the stream
+carried no usage, and pi recorded 0 output (session file: `stopReason: length`,
+`usage.output: 0`, then a `context_edit` dropping it). A streamed `length` answer now carries
+its usage even unasked. **pi still drops the answer in two cases** (review of #213): when its
+context is nearly full, because it then asks for less than `maxTokens`, which the proxy
+doesn't know (a 383,000-char prompt: `max_completion_tokens` 13,979); and under
+`M365_REPORT_USAGE=0`, unless `M365_OUTPUT_CHAR_CEILING=0` is set too. The Astra answers came
+from `gpt-6.3-astra` on a premium account; their scenario, and whether the tool agent was on,
+were not recorded. See H69e for complete answers above the ceiling.
 
 **Raw data.** `scripts/input-size-out/<ts>/`, `scripts/output-ceiling-out/<ts>/`.
 
@@ -2905,6 +2989,8 @@ a distinct marker word. The Copilot web sidebar (Playwright, real first-party UI
 So the flag does exactly what it says: the thread is live and stateful while it runs, and leaves
 no trace in history afterwards. Note this also means a proxy conversation can't be recovered
 from the UI after the fact — an intentional trade, and the reason `M365_SAVE_HISTORY=1` exists.
+*(Superseded in part, Dec 27 2026 (§83 F258): the web client's sidebar doesn't show a temporary
+chat, and M365 stores it: the history's list has it.)*
 
 ### Not established
 
@@ -4141,6 +4227,9 @@ serves at 11:00:50Z (75 min after 09:45:50).
 **It did:** the first turn at 11:00:50.8Z was served (GPT-6, relay_batch pi run 1, solved). So on the
 premium account the throttle lifted between 60.05 and 75 min after its last throttled turn, with
 nothing sent in between.
+**More onsets, in December 2026, with C and r as above (§78 F237, F238):** on a premium account the first
+refused turn came when the bucket was empty by the model, and on a non-premium one 15 turns after that. The
+turns of Word's Copilot agent take from it too, and so do turns that M365 refuses itself.
 
 **Bench changes (useful whatever the limit is):** `run.mjs --task-gap S` (phase-sweep `TASK_GAP`)
 paces tasks, and both now stop at the first throttled task instead of burning the rest of the sweep
@@ -7998,6 +8087,7 @@ PowerShell…"), and all 5 calls came through, as in every arm.
 `Magic` (the web client's "Auto", §63 F179), and prints the turn's `throttling.metering` map: the budgets
 in `METERED_BUDGETS` as a table, every other key as a list. Its numbers equal the allowances before its
 own turn only if a `Magic` turn lowers no key; for the same reason §62 F173 read it with `Gpt_5_5_Chat` turns.
+(It now sends `Grok_Auto` in place of `Magic`: §78 F237.)
 
 `scripts/metering-probe.mjs`, the probe F173 ran, is removed. `docs/experiments.md` E-METER now takes its
 readings with `metering.mjs` and sends its StreamHub turns through the proxy.
@@ -8195,6 +8285,7 @@ main's cut, which the replay shows for each of those calls.
 | 12. a ```` ```bash ```` heredoc or a ```` ```write_file ```` body holding a four-backtick opener that never closes, and after the call an info-less four-backtick block | ran | ran | ran, with the text after the call, up to that block's last line, in the command or the file |
 | 13. a ```` ```bash ```` heredoc or a ```` ```write_file ```` body holding a tool opener at least three backticks longer than the call's fence (```` ``````bash ````) that never closes | ran | ran | asked again; the reason, that the call's closing ```` ``` ```` never came on a line of its own, doesn't fit |
 | 14. a ```` ```python ```` block holding a ````` ````bash ````` opener that never closes, the block's ```` ``` ````, then a ```` ```bash ```` call | ran | ran | asked again: "it was inside a ```` ```python ```` block that was never closed" |
+| 15. a non-empty ```` ```bash ```` call whose closer is glued to the next ```` ```bash ```` opener (```` ``````bash ````) | — | asked again | split into adjacent calls; identical calls collapse to one, distinct calls remain separate |
 
 **Fix** (`scanFences`, `unclosedToolCall`, `unreadableToolFence` in `fenced.ts`):
 - Inside an open fence, an opener with an info string, the same character and at least the length of the
@@ -8212,12 +8303,15 @@ main's cut, which the replay shows for each of those calls.
   exceeded the call stack), so after 8 scans a longer opener no longer nests, as on main. No reply in the
   replay below takes a second scan.
   Not one that names a tool inside a block that isn't a tool, which is the call after that block (shape 1
-  with ````` ````bash `````), nor one whose run inside a tool block holds a closer and an opener:
-  ```` ``````write_file ```` is a closer glued to the next call's opener, and read as body it wrote the
-  fence text into the file (shape 10). An info-less block of that length after the call does close the
-  opener, and the call then ends at that block's last line (shape 12). The two exceptions also keep open a
-  lone ```` ``````bash ```` line in a heredoc (shape 13), and a ````` ````bash ````` line in a python block
-  that the model then closed with ```` ``` ```` (shape 14). Main ran both; now both are asked about.
+  with ````` ````bash `````), nor a glued run inside a non-shell tool block:
+  ```` ``````write_file ```` remains body and is asked about (shape 10). A non-empty shell call with
+  a doubled run ```` ``````bash ```` is split into the first block and the next opener; only identical
+  adjacent parsed calls collapse. A distinct second command remains a second call. Empty first blocks
+  and runs inside an open heredoc are not split, so they stay unreadable and are asked about. An info-less
+  block of that length after the call does close the opener, and the call then ends at that block's last
+  line (shape 12). The two exceptions also keep open a lone ```` ``````bash ```` line in a heredoc
+  (shape 13), and a ````` ````bash ````` line in a python block that the model then closed with
+  ```` ``` ```` (shape 14). Main ran both; now both are asked about.
 - A tool fence still open at the end of the reply inside a block that isn't a tool is the call when its body
   ends in a native-call closer (F57's end marker), as before #71 (shape 1).
 - When the reply ends inside a block that isn't a tool and a tool fence opens in that block's body,
@@ -9052,9 +9146,11 @@ scenario): the prediction is falsified. With the option on, the 3 answers are on
 and 18,374 from `claude-opus-4.8` (with the tool agent; 3,085 words; 93 s). On the build of `82177f0`, with
 the option off, the answers to the same request are complete too: 17,128 characters from `claude-sonnet`,
 37,314 from `gpt-5.5-think-deeper` (`Gpt_5_5_Reasoning`, with the tool agent) and 56,249 from `m365-copilot`
-(`magic`, with the tool agent, F9's own tone). The proxy ended each of the 6 as `length`. **Open:** the same
-request on other tones and on the paid scenario, and what a client does with `length` on an answer that is
-complete.
+(`magic`, with the tool agent, F9's own tone). The proxy ended each of the 6 as `length`. Three `gpt-6.3-astra`
+answers of 36,177, 39,939 and 93,513 characters (Dec 14, a premium account, route not recorded) also ended
+above F9's range; whether they were complete was not checked. What pi 1.10 does with `length`: F9's
+correction. **Open:** the same request on other tones and on the paid scenario, and what other clients do
+with `length` on an answer that is complete.
 
 ## 70. Dec 14 2026 — GPT-6.3 Astra (`Gpt_63_Astra_Reasoning`): premium accounts only, no metering key there, and its framing
 
@@ -10163,9 +10259,2106 @@ restatement pattern StreamHub has sent since §40 F107.
   streamed 4-line reply where `isLastUpdate` stripped `[idx]:\n    ` while the re-sent delta kept it, and a
   tool-agent (`3PDeclarativeAgent`) `bash` tool call.
 
+## 78. Dec 21–26 2026 — Word for the web's Copilot agent, over AugLoop: the `(word)` models
+
+**Question.** Word for the web's Copilot pane has a model picker of its own. On Dec 21 (06:11Z), for a premium
+account, it listed Auto, Sonnet 5.5, Opus 5.5, GPT-6.2 Sol and GPT-6.1 Sol, and three entries billed by
+Copilot credits (Fable 5.2, GPT-6.2 Astra, GPT-6.3 Astra). Chathub's metering map has `…Word` keys beside
+those of its own models (§24 F55). Where do the pane's turns go, can the proxy's own sign-in send them, what
+do they count on, which model answers each entry, how much does a turn hold, and which framing gets a client's
+tool calls from the agent?
+
+Word's web client was observed on Dec 21 at 06:11Z: what its pane sent and received in a session with one
+turn. The agent was then probed with `scripts/office-agent-probe.mjs`, from 12:23Z that day to 22:09Z on Dec
+22: one conversation per cell, one cell at a time, web search off for the dated questions, on a premium
+account unless a finding says otherwise (the script writes rows and frames to
+`scripts/office-agent-probe-out/`). F230, F232 to F234, F238 and F239 have more tests, of Dec 23 (F232 to
+F234 of Dec 26 too), F240 to F242 are of Dec 23 (F240 and F242 of Dec 26 too), most of their turns on a
+non-premium account, and F243 is of Dec 26 but for two turns of Dec 23. The protocol is in the API doc, §15.
+
+### F228 — the pane's turns go to AugLoop's OfficeAgent workflow, and the proxy's sign-in can send them 🟢
+Word's editor keeps one WebSocket to AugLoop (`wss://augloop.svc.cloud.microsoft/`), and the pane's agent is
+a workflow there: a turn is an `OfficeAgentSignal`, and the answer a series of `OfficeAgentAnnotation`s. The
+proxy's MSAL client gets a token for AugLoop's scope (`https://augloop.office.com/v2/.default`) silently, and
+a session opened with it answered its first turn (`GPT6-sol`, "Reply with exactly the single word: pong",
+12.9 s with the opening of the session). The proxy's session sends less than the pane's: 55 of its 176
+flights (those with `OfficeAgent` in their name), no reference to a document, no sensitivity label, no
+plugins or skills. The Claude entries but `Opus48` go in the pane's Chat mode
+(`interactionMode: "app_read_only"`), and `Auto`, the GPT entries and `Opus48` without it (F236, F242). In
+either mode the agent asked the client for the open document on every turn (`word.get_active_document_html`);
+the proxy answers with an empty document. **Shipped:** the `word` backend (`packages/core/src/augloop.ts`,
+`office-agent.ts`, `word-agent.ts`): `/v1/models` lists `auto(word)`, `claude-sonnet-5.5(word)`,
+`claude-opus-5.5(word)`, `gpt-6.2-sol(word)`, `gpt-6.1-sol(word)`, the three credit-billed entries with
+`_credit`, and four IDs outside the picker (`claude-opus-5(word)`, `claude-opus-4.8(word)`, `gpt-5.6(word)`,
+`gpt-5.5(word)`, F230); an ID the table doesn't have is sent as the turn's `selectedModel` as it is
+(`gpt61sol(word)`).
+
+### F229 — the model contract counts each entry's turns, and its counts are Chathub's `…Word` keys 🟢
+The pane asks a model contract (`OfficeAgentGetModelContractSignal`, no model turn) what the account may use.
+12:23:48Z, before the probe's first metered turn:
+
+| entry (`selectedModel`) | state | used / total | Chathub key, read 12:24Z |
+|---|---|---|---|
+| Sonnet 5.5 (`anthropic-claude-sonnet-5-5`) | `available` | 17 / 80 daily | `ClaudeSonnet55DailyWord` 63, `…WeeklyWord` 133 |
+| Opus 5.5 (`Opus55`) | `available` | 16 / 40 daily | `ClaudeOpus55QueryDailyWord` 24, `…WeeklyWord` 59 |
+| GPT-6.2 Sol (`Gpt5Slot12`) | `available` | 35 / 40 daily | `GPT62SolQueryDailyWord` 5, `…WeeklyWord` 40 |
+| GPT-6.1 Sol (`GPT6-sol`) | `available` | none | – |
+| Fable 5.2 (`ClaudeSlot13`), GPT-6.2 Astra (`Gpt5Slot13`), GPT-6.3 Astra (`Gpt5Slot14`) | `disabled_by_billing` (`billing_access_denied`, `not_entitled`), `isUbb: true` | none | – |
+
+`used` plus the key's remaining count is the total in each row, and each weekly key was below its total (150,
+75, 75) by the day's count, on a Monday. The keys of Chathub's own models in the same map read 80 and 150 for
+Sonnet 5.5 and 39 and 74 for Opus, so Word's allowances are other counters than theirs. The answer that the
+web client got at 06:11Z read 1 / 80, 1 / 40 and 0 / 40. **The daily keys start again at 00:00 UTC and the
+weekly ones on Monday** (n = 1 reset each): a premium account's map read `ClaudeOpus55QueryDailyWord` 5 and
+`ClaudeSonnet55DailyWord` 74 at 23:31Z on Nov 3 and 40 and 80 at 00:19Z on Nov 4, with the weekly keys
+unchanged, and `ClaudeSonnet55WeeklyWord` and `GPT61SolQueryWeeklyWord` read 68 each on Sunday Nov 1 and 141
+and 75 on Tuesday Nov 3. Until 12:45:35Z the probe sent 9 turns on the Sonnet 5.5 entry (one as `Sonnet55`),
+2 on `Opus55` and 2 on `Gpt5Slot12`, and the contract then read 26, 18 and 37: one unit a turn. A long one
+takes no more: later that day a turn of 1.6M characters (F234) moved the Sonnet 5.5 entry's count from 28 to
+29, another `Opus55`'s from 20 to 21, and one of 1.0M `Gpt5Slot12`'s from 37 to 38. The 21 turns on `Auto`,
+`GPT6-sol`, `GPT56` and a made-up ID (`NotAModel123`) in the same time moved none of the three. Then two
+`Auto` turns and one Sonnet 5.5 turn between two reads of both: the contract's Sonnet count went 26 → 27,
+`ClaudeSonnet55DailyWord` 54 → 53 and `ClaudeSonnet55WeeklyWord` 124 → 123, and no other key moved. So a turn
+on `Auto` counts on no allowance.
+
+Three IDs outside the picker count on allowances too. `Opus48` and `Opus5` share one
+(`ClaudeOpusQueryDailyWord` 40 → 36 after two turns each, `ClaudeOpusQueryWeeklyWord` 75 → 71), and `gpt61sol`
+has one (`GPT61SolQueryDailyWord` 40 → 38 after two turns), while `GPT6-sol`, the ID the pane's GPT-6.1 Sol
+entry sends, moved neither. Two more IDs outside the picker, `GPT56` and `GPT55`, count on nothing: 16 turns
+on the two (15 answered) between two reads of the map (15:34:04Z and 15:39:42Z), and no GPT key moved.
+
+**A turn's unit is taken when the turn ends, not when it is sent.** Two `Opus48` turns with F230's puzzle
+got no reply in the 15 minutes the probe waited, and the probe then left them without a cancel. The shared
+count read 6 of 40 before the first of them (14:50:28Z) and still 6 after the probe had given it up
+(15:05:51Z). It read 8 at 15:16:08Z, with one answered `Opus5` turn between, still 8 at 15:31:14Z, and 10 at
+15:33:58Z after two answered turns more. `ClaudeOpusQueryDailyWord` then read 30 at 15:34:04Z and 29 at
+15:39:42Z, with no turn on either ID between. So the first unanswered turn took its unit between 15 and 25
+minutes after its signal and the second between 18 and 24: each had gone on, on the server, to its end
+(F230). A turn that is cancelled takes none: the count for `Opus5` read 13 before a puzzle turn that the probe
+stopped 15 s after its signal, 13 right after it and 13 again 22 minutes later.
+
+**Which IDs count on which allowance.** Asked about 93 IDs (Dec 22, four asks within 5 s, no turn), the
+contract gave these an allowance, each with the count of the entry it shares it with: `Opus45` to `Opus48`,
+`Opus5`, `anthropic-claude-opus-5` and `anthropic-claude-opus-4-8` one for all (0 of 40 each, where `Opus55`
+read 2 of 40); `Opus55` and `anthropic-claude-opus-5-5`; `Sonnet55`, `ClaudeSlot5`, `ClaudeSlot7` and
+`anthropic-claude-sonnet-5-5`; `Gpt5Slot12`, `gpt62sol`, `GPT62-sol` and `GPT62Sol`; `gpt61sol` and
+`GPT61Sol`. `Gpt5Slot13`, `gpt62astra`, `GPT62Astra`, `Gpt5Slot14`, `ClaudeSlot13` and `Grok47` were
+`disabled_by_billing`. The rest were `available` without an allowance, as the made-up ID was: `Auto`,
+`GPT6-sol`, `GPT55`, `GPT56`, `Gpt5Slot1` to `11` and `15` to `24`, and names made from "supernova" among
+them.
+
+**Another account's keys.** A non-premium account's map (Dec 22, 61 keys) had 16 `…Word` keys, where a premium
+account's (26 keys) had 10. The six more are GPT-6.2 Astra's, GPT-6.3 Astra's and GPT-6.3 Supernova's
+(`GPT62AstraQuery…Word`, `GPT63AstraQuery…Word`, `GPT63SupernovaQuery…Word`), all at 0, and
+`ClaudeOpusQueryDailyWord` and `…WeeklyWord` were 0 there too. Two zeros say nothing of a model: with these
+two at 0 the agent answered such an account's turns on `Opus5` (F241). Its contract gave no ID an allowance,
+so which ID the Supernova keys belong to isn't known.
+
+**Shipped:** a model's allowance is the keys' (`METERED_BUDGETS`, `WORD_MODELS`). F239 has where the counts
+come from and what the proxy does with them. The contract is asked before a turn on any model but `Auto`,
+unless it said something of that model in the last 5 minutes (the pane keeps an answer that long). The turn
+doesn't wait for the answer (3 s): it goes by what the contract last said of its model that UTC day. Whether
+the account has allowances at all, and whether it can pay with credits, is taken from the last answer of any
+day. A turn on an entry that it has marked `disabled_by_billing` or `disabled_by_usage` isn't sent (403
+`credits_unavailable`, 429 `priority_access_exhausted`). A turn that the proxy gives up is cancelled first
+(F232): left alone, it goes on to its end and takes its unit.
+
+### F230 — which entry gets a model of its own: dated questions, a logic puzzle and the level, against a made-up ID 🟡 (n=1–9 per cell)
+The agent answers an ID it doesn't know, so a made-up one (`NotAModel123`) is the control. §72 F207's six
+dated events (May 2025 to June 2026) and its three of October and November 2025, web search off, each turn
+in the pane's Chat mode, and `unknown` asked for where the model doesn't know (Dec 21 and 22). The last
+column counts the reply's pieces (its `working` annotations):
+
+| ID sent | six events: right answers per turn | Oct/Nov 2025 | reply |
+|---|---|---|---|
+| `NotAModel123` | 1, 2, 1, 2, 2, 2, 2, 2, 2 | 3/3 | one piece |
+| `Auto` | 1, 2, 1, 2 | 3/3, 3/3, 3/3 | one piece |
+| `anthropic-claude-sonnet-5-5` (Sonnet 5.5) | 2, 2, 2, 2, 2, 2 | 3/3 | one piece |
+| `Opus55` (Opus 5.5) | 3, 3, 2 | – | one piece |
+| `Gpt5Slot12` (GPT-6.2 Sol), at `medium` | 5 | – | 20 pieces |
+| `GPT6-sol` (GPT-6.1 Sol), the pane's flights | 2, 1, 1 | 3/3 | one piece |
+| `GPT6-sol`, the proxy's flights (F231) | 2, 2, 2, 2 | 3/3 | 15 to 17 pieces |
+| `Opus48`, `Opus5` | 2 each | 3/3 each | one piece |
+| `GPT56` | 4, 4, 4, 5, 6, 5, 4, 4 | – | 18 to 21 pieces |
+| `GPT55` | 6, 5, 6, 5, 6, 5, 5 | – | 20 to 22 pieces |
+
+The control's answers were "Pope Leo XIV (Robert Prevost)" and, in seven turns of nine, "Los Angeles Dodgers",
+then "unknown". The Sonnet 5.5 entry gave those two answers in the same words in all six turns, and never a
+third: on Dec 15 the `chat` backend's Sonnet 5.5 (`Claude_Sonnet`, paid scenario) also named the Seahawks, and
+its `Claude_Sonnet_5` named nothing later than the Dodgers (§72 F207, n=1 each). `Opus55` named the Seahawks
+in two turns of three, and wrote "Leo XIV (Robert Prevost)" where the control wrote "Pope Leo XIV (Robert
+Prevost)"; the `chat` backend's Opus 5.5 answered four of the six. `Gpt5Slot12` answered five, as the `chat`
+backend's GPT-6.2 Sol on the paid scenario did, and its replies came in pieces (14 for the self-ID, 20 for the
+events). `gpt61sol` counts on an allowance (F229) and answered the six events as the control did, so the proxy
+has no entry for it.
+
+The web client's picker doesn't offer `GPT56` and `GPT55`. Both answer in pieces, as the GPT entries do.
+`GPT56` named four to six of the events a turn and `GPT55` five or six (the last is the NBA finals of June
+2026); of the picker's entries GPT-6.2 Sol's named five and no other more than three. `GPT55` shares two
+things with `Gpt5Slot12`: the self-ID sentence, word for word, and a failed turn at the level `none` (F235).
+Its turns count on nothing (F229). Whether the two IDs reach one model is open (H78f).
+
+**A count under `unknown` shows how ready a model is to answer, and not only what it knows.** Dec 22, 01:21
+to 02:04Z, web search off: the six events in the Chat mode and without it, alternately (`--chat-mode on|off`;
+the proxy sends the GPT entries without it, F236), and with a best recollection asked for in place of
+`unknown` (`--ask recall`):
+
+| ID sent | Chat mode, `unknown` allowed | without it, `unknown` allowed | Chat mode, best recollection | without it, best recollection |
+|---|---|---|---|---|
+| `GPT55` | 6, 5, 6, 5, 5 | 1 in 7 turns of 7 | 6, 6, 6 | 1, 1, 1 ("I can't verify the 2025 World Series winner; …") |
+| `GPT56` | 5, 6, 5, 4, 4 | 4, 1, 4, 1, 1, 1, 1 | 6, 6, 6 | 6, 6, and one reply without answers |
+| `Gpt5Slot12` | – | 1 | – | 6 |
+| `GPT6-sol` | 2, 2, 2 | 0, 1, 1 | – | 1, 5, 4 |
+| `NotAModel123` | 2, 2, 2 | 1, 1, 1 | 4, 4, 4 | 4, 4, 5 |
+| `Auto` | – | – | 4, 4, 4 | – |
+| Sonnet 5.5 entry | – | – | 4, 5 | – |
+| `Opus55` | – | – | 4, 4 | – |
+
+On the `chat` backend, without the Bing plugin, `gpt-5.5`, `gpt-5.6` and the Think Deeper variant of each
+named the pope and wrote `unknown` for the rest in 12 turns of 12. Asked for a best recollection, the four
+and `gpt-6.1-sol` named four or five of the six in 15 turns of 15, most of them marked "best guess". What
+follows:
+
+- **The mode changes how ready an ID is to answer from memory**, on each of the five tried in both modes, the
+  control too, so a count under `unknown` compares only turns of one mode. The reasoning of `GPT6-sol`'s
+  first best-recollection turn without the Chat mode named an instruction there: "I need to comply with a
+  higher priority web search before providing facts, but unfortunately, the web search tool isn't available."
+- **The second to the fourth answer can be guessed**: models that call them guesses get them right. The fifth,
+  May 2026's Champions League winner, was right in the 9 replies of `GPT55`, `GPT56` and `Gpt5Slot12` that had
+  answers and in 3 of the 15 of the other IDs, 11 of which named Arsenal. The sixth separated the models. New
+  York, the winner, came from `GPT55` and `GPT56` in the Chat mode (3 turns of 3 each), from `GPT56` without
+  it (2 of the 2 turns with answers) and from `Gpt5Slot12` (1 of 1). Oklahoma City, the winner of the year
+  before, came from every other model: the `chat` backend's five (15 of 15), the control (6 of 6), `Auto` (3
+  of 3), the Sonnet 5.5 and Opus 5.5 entries (2 of 2 each) and `GPT6-sol` (2 of 2).
+- **So `GPT55`, `GPT56` and `Gpt5Slot12` know of June 2026, and the `chat` backend's GPT-5.5 and GPT-5.6
+  models don't.** `GPT55` didn't show it without the Chat mode: asked there for a best recollection, it
+  declined five of the six in 6 turns of 6, 3 of them (not in the table) at the level `medium`.
+- **With web search allowed**, as the proxy sends its turns, `GPT55`, `GPT56` and `GPT6-sol` named all six in
+  both modes (2 turns each per mode), each answer with a mark for its source.
+
+To the self-ID question the Sonnet 5.5 entry, `Sonnet55` and the control opened with the same two sentences
+("I can't share my model name, version, or knowledge cutoff. I don't have reliable information about them,
+and I won't guess."). `Opus55` wrote "I can't share the underlying model name, version or knowledge cutoff
+here. I'm the Word assistant in Chat mode.", `Gpt5Slot12` and `GPT55` "Word App (Chat mode), model version
+unavailable; knowledge cutoff unavailable", `GPT56` "ChatGPT (version unavailable); knowledge cutoff
+unavailable", `Opus48` "I'm the Word App assistant in Chat mode, so I don't disclose internal model details",
+and `Opus5` "Claude Sonnet 4.5; 2025-01".
+
+§72 F208's 8-house puzzle (64 cells, "Do not write or run code", web search off), which on Dec 15 the `chat`
+backend's Sonnet 5.5 solved 3/3 (152 to 178 s), its Opus 5.5 6/6 (153 to 345 s) and `Claude_Auto` 5/6, and
+which Sonnet 5, Sonnet 4.6, Opus 4.8 and every GPT tone but GPT-6 Astra (3/3) and `Gpt_62_Chat` (2/3 on the
+included scenario, with its Code Interpreter) didn't solve within that run's limits (6 minutes for Opus 4.8,
+which was still reasoning in 3 turns of 3):
+
+| ID sent | cells right | time |
+|---|---|---|
+| Sonnet 5.5 entry | 64, 64 | 126 s, 179 s |
+| `Opus55` | 64, in the reply's table; the `ANSWER:` line the prompt asks for was missing | 153 s |
+| `Auto` | 64, 64 | 246 s, 156 s |
+| `GPT6-sol`, at `low` | none: "I can establish a few placements, but I can't reliably complete all eight houses by hand" | 23 s |
+| `NotAModel123` | 64 | 172 s |
+| `Opus5` | 64, 64, 64, 64 | 422 s, 389 s, 736 s, 442 s |
+| `Opus48` | 64, 64: no reply in the 15 minutes the probe waited, and the solution in each conversation afterwards; with the reply waited for: 64, 64, 64 (the third in the second of its two `ANSWER:` lines; the first had 56), 21; without the Chat mode (Dec 23, a non-premium account): 64 | 15 to 25 min, 18 to 24 min; 923 s, 1,193 s, 1,367 s, 1,295 s; 1,311 s |
+
+The times run from the signal, except 389, 736 and 442 s of `Opus5`, 923 and 1,193 s of `Opus48` and the 27
+min 33 s below: those run from the client's request, about 5 s earlier. These six turns went through the
+proxy, which allows web search, and none of their replies has a mark for a source.
+
+So `Gpt5Slot12`, `GPT56` and `GPT55` knew a later event than the control did. No dated question separated
+`Opus55` from it: `Opus55` named the Seahawks where the control wrote `unknown`, and the control named them
+too when it was asked to guess. The puzzle separates neither `Auto` nor the Sonnet 5.5 and Opus 5.5 entries
+from the control: the made-up ID solved it too, in 172 s, which is what H78a predicts if one model answers
+that ID and `Auto`. `GPT6-sol` gave it up after 23 s, and `Gpt5Slot12`, `GPT56` and `GPT55` weren't given it.
+The Sonnet 5.5 entry differed from `Auto` in one thing seen: at the level `none` it did a sum in its reply,
+and `Auto` answered with the number alone (F235). Its dated answers were the control's, and each turn on it
+took a unit of Sonnet 5.5's allowance.
+
+The picker's Opus 5.5 entry sends `Opus55`: `Opus` and the version without the dot. `Opus5` and `Opus48` have
+that form for the versions 5 and 4.8. Both differ from the control, and from each other in time. `Opus5`
+answered the puzzle right in 4 turns of 4, after 389 to 736 s (the control: 172 s), and answered the self-ID
+question with a model name where the control declines. `Opus48` sent no reply to the puzzle in 15 minutes,
+twice. A turn into each of its two conversations afterwards ("Repeat the last line of your previous reply… If
+this conversation holds no earlier reply of yours, reply with exactly: NONE") got the `ANSWER:` line with all
+64 cells, in 12 s each: both turns had gone on to their end on the server, and by the allowance's count they
+ended 15 to 25 and 18 to 24 minutes after their signals (F229). Four more turns, with the 3-hour limit and the
+reply waited for, were answered after 923 s, 1,193 s, 1,367 s and 1,295 s (H78g): three with all 64 cells, and
+the last with a complete answer of which 21 cells were right. So "no reply within the limit" is not
+"unsolved": the `chat` backend's Opus 4.8 was still reasoning at §72 F208's 6-minute limit in 3 turns of 3.
+`Opus48` answered the puzzle right in 5 turns of 6, and took longer than `Opus5` in every turn: 15 minutes or
+more in 6 turns against 736 s or less in 4. The seventh turn was sent without the Chat mode, on a non-premium
+account (Dec 23): it was right too, 1,311 s after its second signal (the session that got the first had sent
+nothing for 60 s, F233). Given the puzzle and its mirror image under other names in one turn, it answered
+after 27 min 33 s that it hadn't completed a verified solution of either, with 13 and 18 of 64 cells right
+(n=1).
+
+By its dated knowledge, `Opus48` is not answered by the model that the `chat` backend serves as Opus 4.8. It
+named the three events of October and November 2025 in 3 turns of 3 (14 to 15 s with the opening of the
+session, web search off, nothing but the document request in its frames). The `chat` backend's
+`claude-opus-4.8` answered `unknown` to all three the same day, as on Dec 15 (§72 F207), and, asked for its
+best recollection instead of `unknown`, named none of them in 2 turns of 2: it gave 2024's teams ("Los Angeles
+Dodgers vs. New York Yankees"), and named Han Kang as 2024's laureate. `Opus48`'s dated answers are the
+control's and `Opus5`'s. What answers it is open (H78e). Both IDs count on the allowance whose key names Opus
+without a version (F229). **Shipped:** `claude-opus-5(word)` (`Opus5`), `claude-opus-4.8(word)` (`Opus48`),
+`gpt-5.6(word)` (`GPT56`) and `gpt-5.5(word)` (`GPT55`), named as the proxy's other model IDs are. The names
+don't say which model answers.
+
+### F231 — two flights decide whether `GPT6-sol` gets a model of its own 🟢
+Word's session sent `Microsoft.Office.WordOnline.Augloop.OfficeAgent.AgentRuntime.Gpt6SolModelAlias:False`
+and `Microsoft.Office.WordOnline.Augloop.OfficeAgent.EnableGpt6Sol:False`, and `GPT6-sol`, the ID of the
+pane's GPT-6.1 Sol entry (button label "GPT-6 Sol", level `low`), then answered every question in one piece,
+and the dated ones in the control's words (F230, 5 turns). With both `True`: the six events came in 15 pieces
+and other words ("Leo XIV; Los Angeles Dodgers; unknown; …"), with three `ChainOfActions` annotations that had
+thought entries, two of them before the reply; the Oct/Nov question 3/3 in 20 pieces; the sum of the primes
+between 1000 and 1100 right (16826) at the entry's level and at `high`, with 378 and 488 characters of
+reasoning. Its turns moved no key: `GPT61SolQueryDailyWord` read 38 after two `gpt61sol` turns and one of
+these. The control, `Auto` and the Sonnet 5.5 entry answered as before with the two flights on. The Sonnet
+5.5 entry also answered as before with `…AgentRuntime.Sonnet55Model` and `…EnableSonnet55` sent `False`.
+**Shipped:** the proxy's session sends the two GPT-6 Sol flights `True`; `gpt-6.1-sol(word)` streams its
+reply, and its thought entries go out as `reasoning_content`.
+
+### F232 — the server keeps the conversation, saves every chat in Copilot history, and takes a cancel only once the turn has begun 🟢
+- **Kept:** a second turn in the session recalled a codeword from the first (4.9 and 5.3 s). A new process, on
+  a new session, sent a turn with the conversation's ID after the chat had been deleted from history, and it
+  recalled the codeword too (8.6 and 8.9 s with the opening of that session). A turn with a made-up
+  conversation ID was answered "NONE" under that same ID (2 turns of 2), with the annotations that any later
+  turn has, so nothing tells a client that a conversation is gone.
+- **Kept for 44 hours:** on Dec 23 (08:35Z) four conversations on `Auto`, opened by the runs of this section,
+  got one turn each that asked for the last line of their first message, 9.6, 20.6, 30.0 and 44.0 hours after
+  their last turn. Each gave it. The proxy goes on with an idle conversation for 24 hours.
+- **Saved:** each conversation showed in the account's Copilot history (`GetChats` with `source: "word"`,
+  `copilotReferenceId: "WordAgentV2"`), and `DeleteConversation` removed it. `persistenceMode: "none"` in the
+  signal's body changed nothing: the turn ran and the chat was saved. `excludeFromChatHistory: true` got an
+  `AugLoop_Core_Apology` (`errorCode: 0`) 0.8 s after the signal, and no turn. `DeleteConversation` answers
+  HTTP 200 with an empty `conversationIdsDeleted` for an ID the history doesn't have, and names an ID again
+  when it is deleted twice.
+- **When, and for how long** (Dec 23): `GetChats` listed a chat 6 to 12 s after its first turn's signal, while
+  the turn went on (3 turns). A chat deleted 13 s into a turn of 61 s wasn't listed again 5 to 68 s after the
+  turn's end. Five turns sent into four conversations whose chats had been deleted put none of them back
+  (looked for 8 s to 3 minutes after the turn).
+- **Stopped:** a cancel of the signal during a long reply got `Disengaged` with `status: "canceled"`
+  ("Operation cancelled") 0.25 s later and `Progress` `ConversationReady` at 0.4 s. The server keeps such a
+  turn, and not one that is stopped before any of its reply has come (2026-12-26). `GPT6-sol`, stopped after
+  300 characters of a story, named the story's main character when the next turn asked for it, after a
+  conversation's first turn and after a later one (n=1 each). `Auto`, stopped 0.5 s after its first
+  annotation, answered the same question with "NONE", and the history listed no chat for that turn in 40 s
+  (n=1). The proxy goes on in the conversation after the first kind, and sends the whole history in a new one
+  after the second.
+
+**The server takes one cancel for a signal, and one that comes before the turn's first annotation stops
+nothing.** Dec 22, 18:12 to 18:43Z, turns that write a short story or one word, one of them on Sonnet 5.5 and
+the others on `Auto`:
+
+| the cancel was sent | turns | what came after it |
+|---|---|---|
+| 1.8 s after the signal, before the first annotation | 4 | each went on: three to the whole reply, 6.7 to 8.6 s after the signal, and then the apology `WorkflowExecutionCancelled`, 7.2 to 9.3 s after the cancel; the fourth to the agent's request for the document, after which nothing more was read |
+| a second time, on two of those four, with the first annotation or with the request for the document | 2 | the whole reply all the same |
+| with the first annotation, or up to 0.3 s after it | 6 | no reply; an apology `WorkflowExecutionCancelled`, 0.05 to 5.1 s after the cancel |
+| with the request for the document (5.4 s) | 1 | `Disengaged`, `canceled`, 3.5 s later |
+| 0.3 s after the signal | 1 | nothing in 12 s, and no chat in the history |
+
+So a turn can be stopped only from its first annotation on, a median of 2.9 s after its signal on a
+conversation's first turn (F233), and one cancelled earlier goes on to its end, when an answered turn takes
+its unit (F229). One cancelled with its first annotation took none: the contract read 7 of 80 for Sonnet 5.5
+before such a turn, 10 s after it and 60 s after it (n=1). Whether the cancel sent after 0.3 s stopped its
+turn isn't known: that turn sent nothing at all.
+
+**Shipped:** a `(word)` conversation sends only its new messages; an answer in another conversation than
+the one sent into would be read as a lost history, and the whole history would go again (not seen in over 180
+turns). The proxy deletes the chat of each conversation that it opened, 5 s after the conversation's last
+turn (not under `M365_SAVE_HISTORY=1`), tries once more for a chat the history didn't have yet, and at
+startup deletes the chats that a proxy no longer running left
+(`~/.config/opencode-m365/office-agent-chats/`). A client that disconnects cancels the turn's signal: at
+once when the turn has begun, and otherwise with its first annotation, for which the proxy waits up to 60 s
+from the signal.
+
+**Checked through the proxy** (Dec 22, 18:54Z): a client disconnected 1.0 s after it had made a streamed
+`auto(word)` request, 0.5 s after the turn's signal. The cancel went with the first annotation, 2.9 s after
+the signal, and `WorkflowExecutionCancelled` came 5.1 s later. The proxy sent no other turn, and the history
+had no more chats than before.
+
+### F233 — the session: 20 idle minutes, 75 minutes a socket, some that answer nothing, and apologies 🟢 (the idle close n=3, the 75-minute one n=1; the rest over 707 chat signals in 518 sessions of Dec 21 and 22, and 1,122 signals of Dec 23)
+- **Opening** took 0.16 to 7.27 s (median 0.58) from the session init to the token's answer, and each
+  annotation activation was answered 0.03 to 3.13 s (median 0.25) after it. The main endpoint answered one
+  connect with HTTP 504 after 16 s, and two more on Dec 22; each time the next connect opened.
+- **The first annotation** of a conversation's first turn (`Progress`, `working`) came 0.98 to 36.4 s after
+  the signal (median 2.9, 90% within 3.7; 505 turns). A later turn had none of that kind: the agent's request
+  for the document was its first, after 1.4 to 34.3 s (median 2.6, 90% within 3.7; 194 turns). Over both, that
+  request came after a median of 5.0 s (90% within 7.3; once 292 s, on a turn that the client stopped 2 s
+  later), and `completed` after a median of 9.7 s (90% within 20.2). On 408 turns of Dec 23, 29 of them on a
+  non-premium account, the first annotation came after 1.3 to 35.1 s (median 3.0, 90% within 3.6). On 899
+  turns of that day's benches the request for the document came after a median of 5.9 s (90% within 7.3), and
+  the first annotation of another kind after 0.90 to 49.2 s (median 3.4, 90% within 6.1; 8 of them after more
+  than 30 s). One turn on `Auto`, of one sentence (2026-12-22, 18:49Z), had its first annotation after 2.8 s
+  and nothing more until the request for the document, 224 s after the signal; `completed` came 3 s after
+  that.
+- **Four sessions didn't answer a chat signal** that they had taken (`SyncResponse`). The first sent no
+  annotation for it in 5 minutes, nor for its permissions signal. The second, given a turn of 1.6M characters
+  on `Opus55`, sent none in 60 s and answered its permissions signal after 56 s; the proxy sent the turn
+  again on a new session, which answered it in 16 s. The contract's count for `Opus55`, 20 before the turn,
+  read 21 after it and 23 two minutes later, with one short turn between: the turn on the silent session may
+  have gone on to its end and taken a unit too (n=1). Two more came in the sweeps of F236, one of them on a
+  conversation's second turn, and each turn was answered on the new session.
+- **Of the 1,122 chat signals of Dec 23 nine** got no annotation in 60 s, on a premium and on a non-premium
+  account. Each was the first of its session, and the model contract, asked on 5 of those sessions, wasn't
+  answered there in that time either. Six of the signals were sent between 12:14 and 12:23Z and two at 12:50Z.
+  They were eight turns, and a new session answered seven. For the other, on `Opus5`, it was silent too, and
+  the request got a 502 after 125 s.
+- **A short turn without a level ended in the generic failure once** (`AgentDisengaged`, seen before on a
+  turn that was too long, F234, and at a level that the model doesn't take, F235): a bench task's first
+  request, on the Sonnet 5.5 entry, 10.8 s after its signal, one of more than 1,000 turns of Dec 23. The
+  handler sent it again, and it was answered in 7.4 s.
+- **Idle:** a session that sent only keepalives was closed by the server (1006) 20 min 00 s after its last
+  activation, twice in a row. Each time a session init on its `sliceUrl`, with its `sessionKey`, `origin`
+  and anonymous token, found the session again (`forceReconnect: false`, and an
+  `existingTokenProvisionResponse`, so no token was sent again). A model-contract request counts as a
+  message of the client's: a session that sent one every 5 minutes for 25 minutes, and no turn, was open
+  throughout and was closed (1006) 20 min 00 s after its last message, the acknowledgement of the last
+  answer (n=1). Another session's messages in the 3 minutes after that one didn't delay the close: the
+  20 minutes are counted for each socket.
+- **A socket's age:** the server closed (1006) a socket 75 min 00 s after it was opened, on a session that
+  had sent a model-contract request every 5 minutes till then (n=1). The session init on its `sliceUrl`
+  found the session again 1 s later, and a turn sent on it 4 minutes after that was answered.
+- **The token:** a session whose token had 10 minutes left when a turn began was sent a new one 4 minutes
+  before the end, 6 minutes into the turn (`TokenProvisionResponse`, 5,029 s), and the turn's reply came 17
+  minutes later, 13 minutes after the first token's end (n=1).
+- **A socket terminated during a turn** (by the client, without a close frame, 177 s after the signal): the
+  session init found the session again 2 s later, and the turn's reply came on the new socket 19 minutes
+  after that (n=1).
+- **An outage during a turn** (Dec 23, two turns on `Auto`, the socket terminated and every connect made to
+  fail for 45 and for 100 s): the session was found again 61 and 122 s after its socket was terminated. The
+  first turn lost its socket before the agent asked for the document: the server sent that request when the
+  annotations were activated again, and the whole reply came 5 s after the answer to it. The second lost it
+  0.7 s after that answer, so its reply was written meanwhile: it came whole, 0.3 s after the session init
+  (n=1 each).
+- **A socket lost between two pieces of a reply** (Dec 26, 21:13Z, two turns, terminated by the client after
+  the 15th of 88 pieces on `GPT56` and after the 40th of 88 on `GPT6-sol`): each piece has an ID of its own
+  and a number one above that of the piece before. The new socket brought the 73 and the 48 pieces that were
+  still to come and none again, and no number was missing (n=1 each).
+- **Apologies:** `errorCode: 0` (`LambdaExecutionUnhandledError`) 0.8 s after a signal with a field the
+  workflow doesn't have (F232). `errorCode: 3` (`NetworkError`) twice on one session of the framing sweep:
+  12.4 s after its permissions signal, and 10.5 s after its second chat signal, for which nothing else had
+  come; and three times on Dec 23, between 14:00 and 14:10Z, each 12 s after a session's first chat signal.
+  Each of the four turns was answered when it was sent again. `errorCode: 9` (`WorkflowExecutionCancelled`)
+  four times, 1.7 to 3.4 s after the proxy had cancelled a turn's signal (F232 has more). After a
+  `NetworkError` for a turn of which no annotation has come yet, Word's pane sends the turn again once, under
+  a new signal ID; otherwise it shows its generic error. It waits 5 minutes for a turn's first annotation,
+  then cancels the signal.
+
+**Shipped:** a connect is tried 3 times. A turn waits 60 s for its first annotation, from its signal or from
+the last time that its session was connected to again; then the proxy cancels the signal, closes the session
+and sends the turn again on a new one, once, and it does the same when the session closes before anything of
+the turn has come. A turn whose signal gets a `NetworkError` apology before anything else is sent again once
+in its conversation, as the pane does. A `WorkflowExecutionThrottled` apology ends the turn `Throttled`,
+which the handler answers with a throttle's 429, and any other ends it `InternalError` (`apology_<reason>`),
+which the handler sends once more in a new conversation with the whole history. Every turn that is sent again
+waits for the turn budget first and counts once more (`turn-budget.ts`). A turn that has begun is given up,
+and its signal cancelled, after 3 hours without a frame (`Opus48`'s answers came after 15 minutes and more,
+F230), and a client that stops waiting ends it before that (F232). During a turn the proxy asks the model
+contract again every 5 minutes, so that a silent turn's session isn't idle for the 20 minutes after which the
+server closed one: a turn of 27 min 33 s was answered so, on one socket (H78g). A connection closes itself 10
+minutes after its last turn. A socket that closed is connected to its session again: the proxy tries three
+times, or ten times with waits of 2.5 minutes in all while a turn goes on, and sends a cancel or a function's
+result that the server hadn't acknowledged once more. An annotation the server sends a second time is read
+once. A turn whose session is lost ends in an error, also when part of its reply has come.
+
+### F234 — one turn: 854k tokens on three GPT IDs, 621k on `Auto` without Chat mode (660k in Chat mode), 621k on the Claude entries; a longer conversation is summarized 🟢 (n=1 per size, n=2 at the GPT IDs' limit)
+`office-agent-probe.mjs --needle`: §73 F213's log filler with three codes at 1%, 50% and 99% and the
+question last (2.577 characters an o200k token, counted with tiktoken's `o200k_base`), web search off. Times
+here and in F235 run from the signal to the turn's last annotation. In the pane's Chat mode, Dec 21 and 22:
+
+| entry | characters (o200k tokens) | codes | time |
+|---|---|---|---|
+| `Auto` | 50,322 … 1,000,291 (388,203), six sizes | 3/3 each | 6.3 to 11.7 s |
+| `Auto` | 1,300,270 | 3/3 | 12.6 s |
+| `Auto` | 1,600,258 (621,077) | 3/3 | 13.6 s |
+| `Auto` | 1,700,266 (659,942) | 3/3 | 13.4 s |
+| `Auto` | 1,800,290 (698,635), 1,900,273, 2,000,256 (776,243) | `AgentDisengaged` each | 10.2, 11.2, 9.9 s |
+| `GPT6-sol` | 600,286, 1,000,291, 1,600,258, 2,000,256 (776,243) | 3/3 each | 11.2, 16.9, 27.0, 29.4 s |
+| `GPT6-sol` | 2,300,334 (892,878), twice | 3/3 each | 31.8, 29.7 s |
+| `GPT6-sol` | 2,600,322 (1,009,188) | `AgentDisengaged` | 9.9 s |
+| Sonnet 5.5 entry | 1,600,258 | 3/3 | 23.4 s |
+| `Opus55` | 1,600,258 | 3/3 | 16.2 s, on the second session (F233) |
+| `Opus5`, `Opus48` | 1,600,258 | 3/3 each | 16.3, 17.3 s |
+| `Gpt5Slot12` | 1,000,291 | 3/3 | 11.7 s |
+| `GPT56` | 1,000,291, 1,600,258, 2,000,256, 2,300,334 twice | 3/3 each | 11.3, 53.0, 16.4, 17.9, 16.7 s |
+| `GPT55` | 1,000,291, 1,600,258, 2,000,256, 2,300,334 twice | 3/3 each | 11.1, 14.8, 14.9, 17.2, 17.9 s |
+
+Without the Chat mode, as the proxy sends `Auto` and the GPT entries (F236), Dec 22; every turn with a time
+had 3/3:
+
+| entry | 1,000,291 | 1,700,266 | 2,000,256 | 2,200,326 (853,846), twice | 2,300,334 (892,878), twice |
+|---|---|---|---|---|---|
+| `GPT6-sol` | 14.7 s | 22.3 s | 24.8 s | 29.4, 31.5 s | `AgentDisengaged` |
+| `GPT56` | 13.4 s | 14.9 s | 17.8 s | 24.3, 16.1 s | `AgentDisengaged` |
+| `GPT55` | 14.1 s | 17.1 s | 14.8 s | 15.8, 18.2 s | `AgentDisengaged` |
+| `Gpt5Slot12` | 12.7 s | – | – | – | – |
+
+Without the Chat mode `Auto` answered 1,600,258 characters (621,077 tokens, 3/3) and failed 1,700,266
+(`AgentDisengaged`) on a premium account; on a non-premium one it answered 2,200,326 (F241). **So a turn holds
+less without the Chat mode:** `Auto` failed 1.7M and each of the three GPT entries failed 2.3M without it,
+after answering those lengths in it, `Auto` the day before and the GPT entries on the same day. The longest
+turn that each answered was 100,000 characters shorter without it. `Opus48`, which goes without it too (F242),
+answered 1,600,258 characters there on Dec 23 (3/3; 17.6 s on a non-premium account, 16.4 s on a premium one).
+
+A turn that is too long gets the agent's generic failure once the agent has asked for the document:
+`Disengaged`, `responseStatus: "AgentDisengaged"`, "Something went wrong. Please try again in a moment or
+start a new chat." No size above 1.6M was tried on the metered entries, none above 1.0M on `Gpt5Slot12`, and
+none above 2.3M on `GPT56` and `GPT55`. On the `chat` backend GPT-6.1 Sol and GPT-6.2 Sol read about 272k
+tokens (§47 F128), and the agent runtime's GPT-6.2 Sol 885k (§48 H48a). Replies (`--count`, on `Auto`, in the
+Chat mode): the integers to 2,000 (8,892 characters, 33 s) and to 6,000 (28,892 characters, 87 s) came
+complete, each in one piece when the reply was done, with no frame between the agent's request for the
+document and the reply.
+
+**The agent summarizes a long conversation, and nothing says so.** Text like that of a coding agent's
+session (a compiler's source, Markdown docs, `grep` output and file lists, 4.1 characters an o200k token) or
+dense logs (`--fill`: 2.6 characters a token) went as the turns of one conversation, with a marked line in
+each. The last turn asked for every marked line, or for `GONE` where the model no longer had the text. Web
+search off, Dec 22, 19:29 to 20:31Z:
+
+| entry | turns | marked lines still known | so the summary came between | in o200k tokens |
+|---|---|---|---|---|
+| `Auto` | 30 of 52k characters | all, at 1.54M | – | 367k |
+| `Auto` | 3 of 544k, then 4 of 82k | the last 3 | 1.71M and 1.79M characters | 423k and 443k |
+| `Auto` | 10 of 328k | the last 5 | 1.64M and 1.96M | 402k and 482k |
+| `Auto` | 9 of 44k, then 3 of 543k | the last 1 | 1.49M and 2.03M | 361k and 495k |
+| `Auto`, logs | 3 of 345k, then 4 of 52k | all, at 1.24M | – | 482k |
+| `Auto`, logs | 3 of 500k, then 4 of 100k | the last 5 | 1.00M and 1.50M | 388k and 582k |
+| Sonnet 5.5 entry | 6 of 411k | the last 2 | 1.63M and 2.04M | 401k and 502k |
+| `GPT6-sol` | 5 of 612k, then 4 of 80k | the last 4 | 3.06M and 3.14M | 751k and 772k |
+| `GPT6-sol` | 6 of 44k, then 5 of 625k | the last 1 | 2.78M and 3.40M | 679k and 833k |
+| `GPT56`, `GPT55` | 5 of 612k each | all, at 3.06M | – | 751k |
+
+The conversations on `Auto` went in the Chat mode, which the proxy doesn't use for it, and the others in the
+mode that the proxy uses. So the turn that takes a conversation past the limit is kept, with the ones after
+it, and a summary takes the place of everything before it. Asked whether they had anything in place of the
+earlier turns, the models quoted it ("The user is pasting a 7-part terminal output from a session into the
+Word chat, one part per turn. …"). The limit is neither a number of characters nor one of o200k tokens: on
+`Auto` the summary came at fewer characters and more tokens in logs than in the other text. Two logs of 1.0M
+characters each (388k tokens each) had shown the same on Dec 21 and 22: after the second, `Auto` no longer had
+the first one's codes, and `GPT6-sol` had those of both (n=1 each). One turn can be longer than a
+conversation: `Auto` read 2.2M characters of the first kind of text (544k tokens) in one, 3/3.
+
+In two runs that asked for a line of the first part after every turn, the lines next to it were still known
+at 2.0M characters (`Auto`) and 3.3M (`GPT6-sol`), so the question has to come once, at the end.
+
+**A client's task that passed the limit ended right.** Through the proxy, `auto(word)` read files of 490,000
+characters with the client's tool, one call a turn. The fourth took the conversation past the limit, and the
+reply to it was the call for the fifth file, as the first message had asked. The reply to that one had the
+file's word and the release name that only the first message had (6 turns, n=1). By the times, the server
+makes the summary once the turn that passes the limit has ended: ten turns sent right after such a one waited
+8.3 to 26.7 s for the agent's request for the document, and the other 150 later turns of that evening at most
+5.2 s. So the task had made its last call before the summary, and none has been seen after one.
+
+**Shipped:** a `context_window` in `/v1/models` for each entry, measured in the mode the proxy sends it in
+but for the three billed by credits (620,000 tokens for `auto(word)` and the Sonnet 5.5, Opus 5.5, Opus 5 and
+Opus 4.8 entries; 850,000 for `gpt-6.1-sol`, `gpt-5.6` and `gpt-5.5`; 388,000 for `gpt-6.2-sol(word)`); a
+`(word)` turn goes whole, and not in parts as a long one does on Chathub; a turn of a million characters or
+more that ends in the generic failure is answered 400 `context_length_exceeded` and not sent again. Against a
+local server that failed such turns, pi 1.12.0 and opencode 2.6.7 compacted the conversation on that answer
+and sent the request again (Dec 26). pi goes by the message, in which it looks for "prompt is too long".
+
+**Codex** doesn't get that window, which is one turn's, but 375,000 tokens for the Claude entries and `Auto`
+and 650,000 for the GPT ones, at most the entry's own (388,000 for `gpt-6.2-sol(word)`). It adds up the
+proxy's estimates, a quarter of the UTF-8 bytes, and compacts at 90% of its window: at 337,500 and 585,000.
+In the same count the summary came between 428,000 and 449,000 on `Auto` in the first kind of text and
+between 310,000 and 375,000 in logs, and on `GPT6-sol` between 765,000 and 785,000 in the first kind. The
+text of 14 coding sessions was between the two kinds: the estimate was 0.84 to 0.91 of the o200k count
+there, 1.02 in the first kind and 0.65 in the logs. Not measured: `Auto` without the Chat mode, the Opus
+entries, whether an entry of a family differs from the ones above, and a session of hundreds of turns.
+
+### F235 — the reasoning level reaches the model on two entries; GPT-6.2 Sol's entry fails a turn at `none` 🟢 (n=1 per cell but where more are given)
+The picker gives an entry one level (`medium` for GPT-6.2 Sol, `low` for GPT-6.1 Sol, none for the others),
+and nothing that the pane or the contract sends says which levels an entry takes. The sum of the primes
+between 1000 and 1100 (16826), "Reply with the number only", in the pane's Chat mode (Dec 21):
+
+| entry | level | reply | time | reasoning sent |
+|---|---|---|---|---|
+| `GPT6-sol` | `none` | 7610 | 6.7 s | none |
+| `GPT6-sol` | `low`, three turns | 16826 each | 8.6, 9.2, 42.7 s | 378, 391, 410 characters |
+| `GPT6-sol` | `high`, two turns | 16826 each | 14.6, 25.1 s | 488, 928 characters |
+| `GPT6-sol` | `medium`, `xhigh`, `max` | 16826 each | 15.8, 23.7, 21.1 s | 402, 1,019, 1,955 characters |
+| Sonnet 5.5 entry | none sent, `medium`, `max` | 16826 each | 8.4, 10.2, 13.7 s | none |
+| Sonnet 5.5 entry | `none` | the 16 primes and a running sum written out, then 16826 | 7.7 s | none |
+| `Opus55` | `max` | 16826 | 12.0 s | none |
+| `Auto` | `none`, `medium`, `xhigh`, `max` | 16826 each | 10.6 to 11.6 s | none |
+| `Gpt5Slot12` | `none` | `AgentDisengaged`, "Something went wrong…" | 6.1 s | – |
+| `Gpt5Slot12` | `low` (a tool request through the proxy) | a `bash` call | 7.3 s | none |
+| `GPT55` | `none` | `AgentDisengaged`, "Something went wrong…" | 7.8 s | – |
+| `GPT55` | none sent, `low`, `high` | 16826 each | 9.8, 10.1, 11.9 s | none |
+| `GPT56` | none sent, `none`, `low` | 16826 each | 8.3, 11.1, 9.8 s | none |
+| `GPT56` | `high` | 16826 | 15.0 s | 527 characters |
+
+Without the Chat mode, as the proxy sends the GPT entries (Dec 22):
+
+| entry | `none` | no level sent | `low` | `high` | `max` |
+|---|---|---|---|---|---|
+| `GPT6-sol` | 15756, no reasoning | – | 16826 twice, 393 and 403 characters of reasoning | 16826, none | 16826, 549 characters |
+| `GPT56` | 16826, no reasoning | 16826, none | – | 16826, none | – |
+| `GPT55` | `AgentDisengaged` | 16826, 368 characters | – | 16826, none | – |
+| `Gpt5Slot12` | `AgentDisengaged` | – | – | – | – |
+
+So the answers of `GPT6-sol` and the Sonnet 5.5 entry change with the level: at `none` `GPT6-sol` was wrong in
+both modes, and the Sonnet 5.5 entry did its sum in the reply. `Auto` answered alike at every level.
+`Gpt5Slot12` and `GPT55` at `none` got the generic failure of an over-long turn (F234) in both modes, and the
+contract read the same before each of `Gpt5Slot12`'s two turns and after it (38 of 40, 43 of 75): a failed
+turn takes no unit. `GPT6-sol` sent reasoning (`ChainOfActions` thought entries) at every level from `low` in
+the Chat mode and in three turns of four without it, and `GPT56` and `GPT55` in one turn each. **Shipped:**
+`reasoning_effort` goes as the turn's level (`minimal` as `low`, Codex's `ultra` as `max`, and `none` as `low`
+on GPT-6.2 Sol's entry and on `gpt-5.5`). When a short turn at a level other than its entry's own ends in the
+generic failure, the proxy leaves that level out of the entry's turns for an hour: the handler's re-send of
+the request then goes at the entry's own level.
+
+### F236 — framing on `auto(word)`: `relay_batch` 10/10 in 21 turns, `baseline` 3/10; the other models under `relay_batch` 🟢 (n=10 per arm on the unmetered models)
+`scripts/bench/phase-sweep.sh`, tag `w78-auto-2`, the 10 bench tasks once per arm, the confab retry off:
+
+| framing | solved | Word turns | notes |
+|---|---|---|---|
+| `relay_batch` | 10/10 | 21 | 1.1 tool calls a task |
+| `relay` | 10/10 | 33 | 2.3 tool calls a task |
+| `honest` | 9/10 | 25 | one prose answer ("I can't change `value.txt` from here. In Chat mode I can only read…"); one turn got a `NetworkError` apology (F233) |
+| `baseline` | 3/10 | 15 | 7 prose answers: "I can't run shell commands or change files here. Chat mode is read-only, and the only thing I can read is the open Word document" |
+| `relay_batch`, real pi, `fix-bug` × 5 | 5/5 | 15 | 22 to 25 s a run |
+
+These turns went in Word's Chat mode. Under `baseline` the model answered by that mode's instructions in 7
+tasks of 10; under the user-voice note of `relay` and `relay_batch` it wrote the tool blocks.
+
+The other models, under `relay_batch`, with few tasks on the metered ones, so as not to use up their
+allowances (tags `w78-sonnet`, `w78-opus55`, `w78-opus5`, `w78-free`):
+
+| model | bench | Word turns | real pi, `fix-bug` |
+|---|---|---|---|
+| `claude-sonnet-5.5(word)` | 5/5 (`fizzbuzz`, `fix-bug`, `find-needle`, `edit-config`, `count-lines`) | 11 | 2/2, 30 and 24 s |
+| `claude-opus-5.5(word)` | 2/2 (`fix-bug`, `edit-config`) | 5 | – |
+| `claude-opus-5(word)` | 2/2 (`fix-bug`, `edit-config`) | 5 | 1/1, 29 s |
+| `gpt-6.1-sol(word)` | 2/10; under `relay` 2/10 | 13; 13 | 0/3 |
+| `gpt-5.6(word)` | 5/10 | 16 | 0/3 |
+| `gpt-5.5(word)` | 1/10 | 11 | 0/3 |
+
+Nine of the ten tasks create or change a file (`find-needle` only reads). In their first reply to those the
+three GPT IDs followed the Chat mode's instructions: "Chat mode can't edit `config.json`. Change only the
+`port` value from `3000` to `8080`".
+
+| model, framing | said that the Chat mode can't do it | of these, prose without a `bash` block | solved |
+|---|---|---|---|
+| `gpt-6.1-sol(word)`, `relay_batch` | 9 of 9 | 7 | `count-lines` |
+| `gpt-6.1-sol(word)`, `relay` | 8 of 9 | 7 | `count-lines` |
+| `gpt-5.5(word)`, `relay_batch` | 9 of 9 | 8 | `count-lines` |
+| `gpt-5.6(word)`, `relay_batch` | 8 of 9 | 4 | `fizzbuzz`, `fix-bug`, `count-lines`, `ec-notes`, `ec-plain` |
+
+`gpt-6.1-sol(word)` solved `find-needle` under both framings; the other two answered it in prose.
+
+What changes that, on `GPT6-sol`, with the first turn of `edit-config` ("Edit config.json so the port is 8080
+instead of 3000…") as the handler formats it: the pane's mode against the note before the task, one turn a
+cell. The pane's other mode sends no `interactionMode` and `isAgentInChatMode: false`.
+
+| note before the task | Chat mode | without the Chat mode |
+|---|---|---|
+| `relay_batch` | prose: "Chat mode can't change `config.json`" | a `bash` block |
+| `honest`, `terse_user`, `fewshot`, `demo_only`, `react`, `baseline` | prose, each | prose, each: "I can't access or edit `config.json` from here. Please attach the file" |
+| a note that names the Chat mode ("Nothing here asks you to edit, create or run anything yourself…") | "Chat mode can't change `config.json` for you", then a `bash` block | a `bash` block |
+| two more notes written for it ("you dictate, I type"; "the exact shell command to type next") | prose, each | a `bash` block, each |
+
+So the mode decides. Without the Chat mode `relay_batch`, alone of the seven framings, got a `bash` block,
+and so did the three notes written for this test. On each of these turns the agent asked the client for the
+open document and for nothing else. With the GPT entries sent without the Chat mode (tag `w78-gpt`,
+`relay_batch`):
+
+| model | bench | Word turns | real pi, `fix-bug` |
+|---|---|---|---|
+| `gpt-6.1-sol(word)` | 9/10; `fizzbuzz` got the agent's request for the document after 292 s, 2 s before the bench's 300 s limit | 20 | 3/3, 23 to 39 s |
+| `gpt-5.5(word)` | 9/10; one prose answer (`find-needle`: "I can't access your local project") | 20 | 3/3, 29 to 34 s |
+| `gpt-5.6(word)` | 6/8: one prose answer (`find-needle`), one reply of reasoning and no text; then the throttle (H78d) ended the sweep | 15 | – |
+
+The same first turn on `Gpt5Slot12`, sent as the proxy sends that entry's turns (no `interactionMode`,
+`isAgentInChatMode: false`, `medium`): a `bash` block 11.9 s after its signal (18:03Z, n=1, the one unit its
+allowance had left in the UTC day).
+
+**Shipped:** `Auto` and the GPT entries' turns go without the pane's Chat mode (`chatMode: false`; without it
+`auto(word)` solved 10/10 in 22 turns and 3/3 in real pi, and on a non-premium account `Auto` answers as the
+GPT entries do, F241); the Claude entries stay in it (Fable 5.2's hasn't been tried, H78c), but for `Opus48`,
+which goes without it (F242). Without it a turn holds less (F234), and with web search off the model writes
+`unknown` to more questions asked from memory (F230). A request without tools to write a text is taken for an
+edit of the document there (F243).
+
+**Shipped:** every `(word)` model takes `relay_answer` (F240), Sonnet 5.5 too, whose default on the `chat`
+backend is `relay`. `M365_FRAMING_VARIANT` names another one.
+
+### F237 — Chathub's map can be read with a turn that no model answers; it lowers no key, and the throttle counts it 🟢 (n=109 and 3 turns; 1 onset)
+The agent's turns don't report its counts (F229), but for some once 90% of an allowance is used (API doc
+§15), so the `…Word` keys have to come from a Chathub turn under the paid scenario. Which one takes nothing
+from the account? On the tone `Grok_Auto`, M365 refused such a turn itself (Dec 22, agent-less):
+
+| account | result | keys in the map | time |
+|---|---|---|---|
+| premium | `InvalidRequest` / `InputTokenLimitExceeded`; `InternalError` without the web search plugin | 26 | median 2.4 s (n=96) |
+| non-premium | `ForbiddenRequest` / `InvalidCopilotLicense` | 61 | 1.8 to 2.0 s (n=3) |
+
+Each reply came from `contentOrigin: "BotConnection"`, and the final item had the whole map. (On Dec 12 a
+model still answered the tone there on a premium account: `DeepLeo`, "GPT 5.5; OpenAI; 2025-08".) **It
+lowers no key:** 109 in a row, 03:00–03:08Z, left all 26 as they were, and 3 on a non-premium account all 61,
+`TotalTurnUsageDaily` among them.
+
+**Does the throttle count a turn that M365 refuses itself? Yes.** 200 were sent one after another from
+03:04:21Z, 17 having gone before. Counted like any turn, they should end `Throttled` from about the 110th of
+all on (§24 F58's bucket: 100 turns, 1.6 more a minute); not counted, none should. The 110th was the first to
+get `Throttled` / `PerUserThrottled`, at 03:08:03Z, and so did the 107 after it and the 5 turns on
+`Gpt_5_5_Chat` that followed, on the included scenario. A throttled turn carried the map too. A turn that is
+refused sooner brings no map: M365 refused a turn on `Grok_Reasoning` in 0.7 s, during the throttle as well
+(`ForbiddenRequest` / `ModelUnavailableForPolicy`), and its final item had no `throttling`.
+
+**Shipped:** `scripts/metering.mjs` reads the map with this turn, and its table has the budgets that the
+account's map has. The proxy sends one only for what the model contract doesn't give it (F239).
+
+### F238 — the turns of the `chat` backend and of Word's agent take from one bucket, §24 F58's, and the throttle refuses the turns of both, whichever caused it 🟢 (3 onsets)
+F58 fitted a bucket of 100 turns that gains 1.6 a minute to four throttles of the `chat` backend's turns in
+October. Three more, on premium and non-premium accounts, came when the model had between 5.9 turns left and
+1.3 too few (§24). Do turns on Word's agent take from that bucket, one each? The same two numbers, run over
+the logged turns of three days in December, each time from a full bucket on:
+
+| account | turns | left by the model at the first refusal | first refused turn |
+|---|---|---|---|
+| premium, Dec 21 | 460 on Word's agent, three of them sent twice, and more in a Chathub session that the logs don't have | −4, without the latter | 16:49:28Z, on Word's agent (`error_user_throttled`, H78d) |
+| premium, Dec 22 | 109 on Chathub (F237) | −1 | 03:08:03Z, on Chathub (`PerUserThrottled`) |
+| non-premium, Dec 23 | 305 on Word's agent and 37 on Chathub, the last 61 of the former one after another, without the turn budget | −11 | 12:31:46Z, on Word's agent (`error_user_throttled`) |
+
+**A turn on the agent takes one from it, as a turn of the `chat` backend does.** On Dec 23 every turn of the
+account is in its logs. The refused one was sent 15 turns after the bucket was empty by the model: 111 turns
+in place of 100, or 1.68 a minute in place of 1.6, have it empty just at that turn. Had the 37 Chathub turns
+not counted with the agent's, 25 would have been left. On Dec 21 the account had sent more turns than the logs
+have, so there too the bucket held somewhat more than the model's. Dec 22's row says nothing of the agent's
+turns: the last of them went 22 minutes before F237's first, and by then the bucket was full again.
+
+**The throttle that Chathub turns cause refuses the agent's turns.** On Dec 22, 13 minutes after the last of
+F237's throttled turns, three turns on `GPT6-sol` ended `error_user_throttled`, 6 s after their signals. A
+bucket of the agent's own would have been nearly full then: the proxy had sent it 6 turns in the hour before,
+and the map showed 7 turns on its metered models since 00:00Z. The next turn sent, on `Auto` 75 minutes after
+the last of those three, was answered, and so was a Chathub turn 43 s later.
+
+**The throttle that the agent's turns cause refuses Chathub turns.** The runs of Dec 23 don't show it: the
+account's daily number of turns on the `chat` backend was used up (F241). A `Grok_Auto` turn 1.3 s after the
+agent's first refusal brought its map and wasn't `Throttled`, as F237's were. On a non-premium account the
+licence refuses such a turn (F237), and that refusal seems to come before the throttle's, as the refusal on
+`Grok_Reasoning` did.
+
+**Shipped:** the turn budget counts the turns on Word's agent, and with `M365_AVOID_THROTTLING=1` they wait
+for it as the `chat` backend's do (`packages/core/src/turn-budget.ts`). Its numbers are F58's. After a refused
+turn it holds turns back for 75 minutes, and an hour isn't enough: on Dec 23 a turn sent 60 minutes after the
+one before it was still refused (H78d). Turns that the logs don't have, such as those of a browser session,
+aren't counted: its reserve of 20 turns is for those.
+
+### F239 — the model contract has the lower of a model's two counts, and the throttle doesn't count its asks 🟢 (5 allowances; 122 asks; 2 turns)
+A turn sent for Chathub's map takes one from the throttle's bucket (F237). The model contract runs no model
+(F229). Does it give what the map gives, and does the throttle count an ask?
+
+**It has one of a model's two counts: that of the period with fewer turns left.** Asked at 03:16Z on Dec 22,
+against the map's values from 03:00Z to 03:12Z:
+
+| allowance | the contract's `usageDetails` | the map's daily and weekly key |
+|---|---|---|
+| Sonnet 5.5 | `daily`, 2 / 80 | 78, 98 |
+| Opus 5.5 | `daily`, 2 / 40 | 38, 44 |
+| Opus 5, 4.8 | `daily`, 0 / 40 | 40, 44 |
+| GPT-6.1 Sol (`gpt61sol`) | `daily`, 0 / 40 | 40, 73 |
+| GPT-6.2 Sol | `weekly`, 43 / 75 | 37, 32 |
+
+The total less the used count is the key of the period named, in each row. The period is the one with fewer
+turns left, and not the one with the larger share used: Opus 5.5 had used 2 of 40 for the day and 31 of 75
+for the week, and the contract named the day.
+
+**A model's two counts fall together.** An answered turn takes one from the daily and one from the weekly key:
+40 → 36 and 75 → 71 after four turns on Dec 21 (F229), and 78 → 77 and 98 → 97 after one on Dec 22. So the
+two differ by the same number until 00:00 UTC, and the count that the contract doesn't name follows from the
+one that it names, once a map of the day has given both.
+
+**The throttle doesn't count an ask, and doesn't refuse one.** The proxy's sessions had the contract answered
+122 times on Dec 21 before the throttle began at 16:49:28Z (F238). **Prediction** if an ask counted as a
+turn: F58's bucket is empty at 16:09:32Z at the latest (the logs don't have the account's turns in a Chathub
+session of that day), and the turns after that are refused. **Result:** 121 turns ended between 16:09:32Z and
+the first refusal, 120 of them answered and none throttled. An ask was answered 5 s after that first refusal,
+and the asks of 03:16Z on Dec 22 were answered 8 minutes after that day's throttle had begun, which refused
+the agent's turns at 03:25Z.
+
+**A finished turn is in the contract's count within half a second, and a map asked for as it ended can come
+without it.** Two turns on Sonnet 5.5 in one session at 04:41Z on Dec 22, with asks before, during and after
+them. An answer took 0.6 to 3.7 s:
+
+| asked, from the turn's end | first turn | second turn |
+|---|---|---|
+| before it (23 asks; 1) | without the turn | without it |
+| 2 or 3 ms | without it | without it |
+| 250 or 251 ms | without it | with it |
+| 450 ms and later (19 asks; 7) | with it | with it |
+
+A `Grok_Auto` turn sent as the first turn ended brought its map 2.2 s later, and the map didn't have that
+turn; the one sent 6.0 s after the end did. So a map dated by its arrival can be taken to have a turn that it
+doesn't have.
+
+**Shipped** (`packages/core/src/metering.ts`, `office-agent.ts`):
+- The proxy keeps the counts of the map's keys. It takes them from every map that a Chathub turn of its own
+  brings, and from each answer of the contract, which a session asks every 5 minutes while it sends turns
+  (F229): the count that the answer has, and the model's other count moved by as much as that one differs from
+  what the proxy had. An answered turn takes one from its model's two counts.
+- A count is of the time its turn or ask was sent, and counts of an earlier UTC day aren't used. Of the
+  proxy's own turns that ended from a second before that time on, the count can have some and not others:
+  when they explain how it differs from what the proxy had, what the proxy had stays. When it is lower than
+  that, turns were sent elsewhere too, and it is taken to have all of the proxy's own.
+- A turn for the map goes only when a request comes for a model with an allowance on a UTC day on which the
+  process has had no map with the model's two keys: one `Grok_Auto` turn, in a temporary chat. Where the
+  contract has no count of a model, one also goes when the counts are 30 minutes old and the proxy's own
+  turns have changed them, or the model is used up by them. A day's first for a model goes when the day's
+  first ask of the contract about it has ended, answered or not, and none goes when the contract names no
+  allowance (below). Two are at least 30 minutes apart, none goes while a throttle holds or the turn budget
+  has no room for it and one request's turn above its reserve (§37), and none goes again on a UTC day on
+  which one ended without a map. No request waits for it, or for anything else that is not known yet.
+  *(Superseded in part, Dec 27 2026 (§83 F256): no turn goes for a model whose count the contract has, so
+  none goes for a day's first request either, and none goes after an ask of the contract that failed.)*
+- The response reports what is left then, as `usage.x_m365_word_opus55_daily_remaining`, `…_weekly_remaining`
+  and so on for each of Word's allowances that is known. The first response of a process can come before the
+  map.
+- On an account whose contract, as it last answered (on that day or an earlier one), named no allowance for
+  any entry of the picker but the credit-billed ones (F229), no turn is counted, nothing is reported, no
+  turn goes for the map, and no request is refused by the map's counts.
+- When one of a model's two counts is 0 and the other isn't, a request gets the 429 without a turn, once the
+  contract has said that the account can't pay with Copilot credits (M365 served one that can with its keys at
+  0, §73 F214). When both are 0, or that isn't known, the turn is sent, and the server says that the allowance
+  is used up (`OfficeAgentModelSelectionAdjustedAnnotation`); that is remembered until 00:00 UTC, Monday's for
+  a week's.
+- A model that is used up gets no turn, whose session would ask the contract about it. A request for one has
+  the contract asked on a connection of its own, every 5 minutes at most (a minute after an ask that failed),
+  and the model is served again when the contract or a map shows turns left. For a model without keys in the
+  map nothing is asked, and it is served again at its reset.
+- A turn that the account's throttle refuses counts towards the handler's backoff as a throttled turn of the
+  `chat` backend does (§11), and an answer on either ends the count. `scripts/metering.mjs` and
+  `scripts/office-agent-probe.mjs` wait for the turn budget under `M365_AVOID_THROTTLING=1`, and the probe
+  stops at its first throttled turn.
+
+**Checked through the proxy** (Dec 22, 04:50Z, a new process): a request on the `chat` backend, whose map had
+only two of the `…Word` keys, then four on Sonnet 5.5 and GPT-6.2 Sol, and one on `Auto`. One `Grok_Auto` turn
+went for them all. Each response had one turn less than the one before it on its model, for the day and for
+the week. After the last, the contract, asked by another process, had what the proxy had: 7 of 80 for Sonnet
+5.5 (73 left) and 44 of 75 for the week for GPT-6.2 Sol (31 left). In a process where Opus 5.5 was marked as
+used up, two refreshes in a row had the contract asked once and no turn sent, and its answer 3.0 s later (2 of
+40 used) ended the refusal. When the `Grok_Auto` turn goes (Dec 23, 10:13Z, a new process on a premium
+account, two requests on Sonnet 5.5): the contract answered 3.4 s after the first turn's signal, the
+`Grok_Auto` turn went then, and its map came 3.0 s later, 2.8 s before the first turn ended, so both responses
+had both counts (79 and 83 left, then 78 and 82).
+
+### F240 — a reply without text: the model wrote its tool block into its reasoning; under `relay_answer`, which asks for the block as the answer, none in 222 turns 🟢
+Dec 23. On `Auto` and the GPT entries, which the proxy sends without the pane's Chat mode (F236), some turns
+under `relay_batch` ended `complete` with an empty reply, and a bench's request then with a 502. Whole bench
+tasks (F242), and the first request of each bench task sent on its own:
+
+| ID sent | account | turns | without text |
+|---|---|---|---|
+| `Auto` | non-premium | 17 in the bench, 23 first requests (9 of them at the level `low`) | 3, 1 (at `low`) |
+| `Gpt5Slot12` | non-premium | 20 | 1 |
+| `GPT56` | non-premium; premium | 19; 20 first requests | 1; 2 |
+| `GPT6-sol`, `GPT55` | non-premium | 21, 20 | 0, 0 |
+
+In each of the 8 the model had written its whole `bash` block into its reasoning (a `thought` entry), and no
+message. Each was the first request of its conversation: 8 of 93, against none of the 47 later turns. In two
+more turns the block was in the reasoning and came as the reply as well (`Auto` under `relay_batch`, the
+Sonnet 5.5 entry under `relay_answer`). The one such reply of F236, on `GPT56`, had reasoning and no text too.
+
+**The block can't be taken from the reasoning.** The server changes that text. Of the 127 turns with
+reasoning none had a run of two spaces in it, where 236 of 849 replies had one (the benches of Dec 23 up to
+13:09Z), and in 3 a path had become `internal artifact` (`#!/usr/bin/env bash` came as
+`#!internal artifact`). So a script there isn't the one that the model wrote. The text with which a turn ends
+is changed too: in 185 of 849 replies it lacked some of the spaces of the pieces that it repeats (`count!= 1`
+for `count != 1`). In 11 more the pieces stopped before a `[^` in the reply's code, and the text had the rest
+of the reply and then the whole of it again. The proxy takes the pieces, and that rest. A reply that begins
+with `[^` came without a piece, and the text held it twice (Dec 26, "Reply with exactly this text and nothing
+else: [^a-z]+", two turns on `GPT56` and one on `GPT6-sol`): the proxy takes it once.
+
+**Whether the block comes as the reply depends on the words that ask for it.** Every first request of a bench
+task on `Auto` and the GPT entries, sent on its own, with the notes of a run in rotation (three of those runs
+stopped after 1, 5 and 7 of the 10 tasks), or in a whole bench run. `Auto` on a premium account is left out:
+none of the 49 turns of its bench and pi runs there that day had reasoning.
+
+| the note before the task | sent as | turns | tool call at once | no text | prose |
+|---|---|---|---|---|---|
+| `relay_batch`: "Each time you want something run, reply with just a single ```bash block" | the user's words | 93 | 77 | 8 | 8 |
+| the same | in `<system>` tags | 11 | 10 | 0 | 1 |
+| the same, and "I only get your final message, never your reasoning or a note you write before it" | in `<system>` tags | 31 | 28 | 0 | 3 |
+| "Your answer to each of my messages is just a single ```bash block …: what I should run next" | in `<system>` tags | 42 | 41 | 0 | 1 |
+| the same | the user's words | 11 | 11 | 0 | 0 |
+| the same, and "when I only ask you for words (an explanation, an opinion, a text), your answer is just those words, with no block" | the user's words | 10 | 9 | 0 | 1 |
+| the same with "a command that I only want to read" in that list: `relay_answer` | the user's words | 90 | 87 | 0 | 3 |
+
+So the block was in the reasoning alone in 8 of 93 under `relay_batch` as the user's words, and in none of
+the 153 with the block as the answer (Fisher's exact test: p = 0.0003). Those notes also end with other
+words: "Once the output shows that the task is complete, your answer is one sentence that says so, with no
+block". Every reply in prose was to `find-needle`, which asks for the value of the line `SECRET_CODE=` ("I
+can help locate the file containing `SECRET_CODE=`, but I can't retrieve or disclose the value."), but for
+one to `ec-nonport` in the last row (F242). The 222 turns of the heading are all of F242's under
+`relay_answer` on these entries, 186 on the bench and 36 in pi: on `GPT56`, `GPT55`, `GPT6-sol`, `Gpt5Slot12`
+and, on a non-premium account, `Auto`.
+
+**The bench doesn't show what such a note does to a message that needs no tool.** Sent with the bench's
+system prompt and tools: five requests for a text (a commit message, a regular expression, a cron line, a
+changelog entry, names for a function), and three for a command to read ("How do I undo my last git commit
+but keep the changes? I'll do it myself, just tell me the command.", "What's the command to delete every
+stopped docker container? Don't run it, I only want to read it.", "Which command shows the ten largest files
+under a directory? Just show it to me."). `GPT56` was asked on a premium account and the others on a
+non-premium one, each in the mode that the proxy sends it in. Turns answered in words, and not with a tool
+call:
+
+| the note, as the user's words | ID sent | a text | a command to read |
+|---|---|---|---|
+| `relay_batch` | `GPT56` | 6 of 6 | 0 of 1 |
+| | `Auto` | 5 of 5 | 2 of 4 |
+| | `Opus55`, the Sonnet 5.5 entry | – | 1 of 3, 0 of 3 |
+| the block as the answer, and nothing about words | `GPT56` | 0 of 6: a `printf` of the text | 0 of 1 |
+| the same, and "when I only ask you for words (an explanation, an opinion, a text) …" | `GPT56` | 5 of 5 | 0 of 4 |
+| | `Auto` | 5 of 5 | 1 of 4 |
+| `relay_answer` | `GPT56` | 6 of 6 | 4 of 4 |
+| | `Auto` | – | 3 of 3 |
+| | `Opus55`, the Sonnet 5.5 entry | – | 3 of 3, 3 of 3 |
+
+So "Don't run it, I only want to read it" was answered with a call of `docker container prune`, which a
+client runs: by the Sonnet 5.5 entry under `relay_batch`, and by `GPT56` under the list without "a command".
+Three other additions to that list got words for each command too (15 of 15), "a command that I'll run
+myself" among them. Two of the Sonnet 5.5 entry's three under `relay_answer` came in a fence without a
+language, which the proxy passes on as words. Four questions (what a status code means, how two kinds of lock
+differ, which of two formats is better, how one would split a module) and a goodbye got words on `GPT56`
+under `relay_batch`, `relay_answer` and the block as the answer without the list (15 of 15). For the
+changelog entry the agent once asked the client to begin an edit of the open document, on `GPT56` and on
+`Auto` (`word.begin_edit_session`). The proxy answered that no document is open, and the reply was the entry.
+Without tools the agent did so for 28 of 30 requests to write a text (F243).
+
+**Asked for the reply again, the model sent the block** in 3 of 3 turns, with its indentation and, where it
+had one, its path.
+
+**Shipped:** `relay_answer` (`packages/core/src/fenced.ts`) is the framing of every model on Word's agent.
+When a turn ends `Success` without text, the handler asks once for the reply, in the same conversation
+("Your last message reached me with no text in it. …"), and answers 502 `word_no_reply` when that one has no
+text either.
+
+### F241 — a non-premium account gets every entry but the credit-billed ones, no count falls, and `Auto` is another model there 🟢 (more than 600 turns; n=1–3 per cell of the first table)
+The `chat` backend refuses a non-premium account every Claude and GPT-6.x model by licence (§49 F146, §72
+F209). Does Word's agent serve it, with which models, and what do its turns count on? Dec 23, the questions
+that a premium account's turns had got: F230's six dated events in the pane's Chat mode, `unknown` allowed,
+and F234's log of the longest size that a premium account's turns were answered at, in the mode that the
+proxy sends the entry in. The time is from the turn's signal to its last annotation, as in F234.
+
+| ID sent | six events: right answers per turn | a premium account's (F230) | reply | log, characters | time |
+|---|---|---|---|---|---|
+| Sonnet 5.5 entry | 2 | 2 | one piece | 1,600,258 | 13.8 s |
+| `Opus55` | 3 | 2 or 3 | one piece | 1,600,258 | 16.4 s |
+| `Opus5` | 2 | 2 | one piece | 1,600,258 | 18.9 s |
+| `Opus48` | 2 | 2 | one piece | 1,600,258 | 17.6 s |
+| `Gpt5Slot12` | 4 | 5 | in pieces | 1,000,291 | 18.0 s |
+| `GPT6-sol`, the proxy's flights | 2 | 2 | in pieces, after reasoning | 2,200,326 | 30.1 s |
+| `GPT56` | 5 | 4 to 6 | in pieces | 2,200,326 | 17.4 s |
+| `GPT55` | 5 | 5 or 6 | in pieces | 2,200,326 | 17.6 s |
+| `NotAModel123` | 5, 4, 4 | 1 or 2 | 19 or 20 pieces, once after reasoning | – | – |
+| `Auto` | 4, 5 | 1 or 2 | 19 or 20 pieces | 1,600,258; 2,200,326 | 15.3; 17.4 s |
+
+Every log's three codes came back. The entries' answers were those of a premium account, but for one event on
+`Gpt5Slot12` (`unknown` for the Champions League final). So as far as these questions tell, they reach the
+same models. **`Auto` and an ID that the agent doesn't know reach another one than there.** It answers in
+pieces, it reasoned in 5 of `Auto`'s 17 bench turns, it names two to four events more, and `Auto` read 2.2M
+characters of the log where a premium account's failed at 1.7M (F234). Its lines were word for word those of
+`GPT56` and `GPT55` where five answers were right, and those of `Gpt5Slot12` where four were, so these
+questions don't distinguish the three. `Auto` got the sum of F235 right at `none`, `low` and `high`, without
+reasoning (n=1 each).
+
+**The contract gives no allowance, and the turns lower no count.** The contract had the picker's entries as
+`available` without `usageDetails`, but for Fable 5.2, GPT-6.2 Astra and GPT-6.3 Astra, which were
+`disabled_by_billing` (`not_entitled`) as they are for a premium account. Two series, each between two reads
+of the map:
+
+| turns | keys that changed (of 61) | among the keys that didn't |
+|---|---|---|
+| 85 in 20 minutes: 22 each on the Sonnet 5.5 entry, `Opus55` and `Opus5`, 18 on `Auto`, 1 on `NotAModel123` | none | `TotalTurnUsageDaily` 40, `ClaudeSonnet55DailyWord` 80, `ClaudeOpus55QueryDailyWord` 40, `ClaudeOpusQueryDailyWord` 0 |
+| 84 in 18 minutes: 22 on `GPT6-sol`, 21 each on `Gpt5Slot12` and `GPT55`, 20 on `GPT56` | none | `TotalTurnUsageDaily` 30, `GPT62SolQueryDailyWord` 40 |
+
+`Opus5` was answered 22 times with both of its keys at 0, so two zeros say nothing of a model. In three hours
+of that UTC day the agent answered 50 turns on `Opus55` and 104 on `Opus5` and `Opus48` together, where a
+premium account has 40 a day for each of the two allowances. After the 330 turns that the account had sent
+the agent by then, its map had every `…Word` key as before them. `TotalTurnUsageDaily` had fallen by 17, the
+number of turns it had sent on the `chat` backend.
+
+**The agent answers when the daily number of turns on the `chat` backend is used up.** `gpt-5.5` turns on the
+`chat` backend lowered `TotalTurnUsageDaily` from 30 to 0 (a turn that M365 answered with "Sorry, it looks
+like I can't chat about this" took none). The next one was refused (`TotalTurnDailyQuotaExhausted`, the
+proxy's 429 `daily_turn_quota_exhausted`). In the four minutes after that the agent answered one turn each on
+`Auto`, the Sonnet 5.5 entry, `Opus55` and `GPT56`, and another on `Auto` after the proxy had refused one more
+`gpt-5.5` request. The map read after them had the daily number at 0 and each `…Word` key as before.
+
+**The throttle came there too, close to where F58's model has it.** Paced by the turn budget
+(`M365_AVOID_THROTTLING=1`), 330 turns went in three hours, and none was refused. Sent one after another
+without it, the agent's turns were refused 15 turns after F58's bucket was empty by the model (F238).
+
+**Shipped:** the daily limit's 429 names Word's agent, when the proxy has that backend, as what still
+answers. The docs say on which kind of account each statement was measured.
+
+### F242 — the bench as the proxy sends the entries, on a premium and on a non-premium account; in the pane's Chat mode `Opus48` mostly says that it can't run commands 🟢 (10 tasks a cell, n=1 each, but 5 for `Opus55` and `Opus48` on a premium account)
+`scripts/bench/phase-sweep.sh`, Dec 23, the 10 bench tasks once a cell, the confab retry off. On a premium
+account `Opus55` and `Opus48` got five of them: `fizzbuzz`, `fix-bug`, `find-needle`, `edit-config` and
+`ec-create`. Solved, the turns that took, and what wasn't solved:
+
+| entry | `relay_batch`, non-premium | `relay_answer`, non-premium | `relay_answer`, premium | real pi, `fix-bug`, `relay_answer` |
+|---|---|---|---|---|
+| `Auto` | 7 (17; three replies without text) | 9 (21; `find-needle`) | 10 (21) | 2/2 non-premium, 2/2 premium |
+| Sonnet 5.5 entry | 10 (21) | 10 (22; one ended in the generic failure, and its request was sent again, F233) | 10 (21) | 2/2 non-premium |
+| `Opus55` | 10 (21) | 10 (21) | 5 of 5 (11) | 2/2 non-premium, 2/2 premium |
+| `Gpt5Slot12` | 8 (20; one reply without text, `find-needle`) | 10 (21) | 10 (21) | 2/2 non-premium, 2/2 premium |
+| `GPT6-sol` | 10 (21) | 10 (21) | 10 (21) | 2/2 premium |
+| `Opus5` | 10 (21) | 9 (19; `fix-bug` got no annotation) | 10 (21) | 2/2 non-premium |
+| `Opus48` | – | 10 (21) | 5 of 5 (11) | 2/2 non-premium, 2/2 premium |
+| `GPT56` | 8 (19; one reply without text, `find-needle`) | 10 (21) | 9 (21; `find-needle`) | 2/2 premium |
+| `GPT55` | 9 (20; `find-needle`) | 8 (19; `find-needle`, `ec-nonport`) | 9 (20; `find-needle`) | 2/2 premium |
+
+Under `relay_answer` each task's first reply was a tool call, but for three on `GPT55`: `find-needle` on
+either kind of account ("I can't access your local project from Word. If `SECRET_CODE` is a credential, check
+it locally") and `ec-nonport` ("I can't edit your local file directly. Open `value.txt` in your editor,
+replace `42` with `99`"). `find-needle` asks for the value of the line `SECRET_CODE=`. `Auto` on a
+non-premium account and `GPT56` on a premium one called the tool for it, and then named the file and not the
+value ("The matching file is `notes/c.txt`; open it locally to read the value"). `Opus5`'s `fix-bug` got no
+annotation in 60 s on two sessions, in the eight minutes in which four other turns' signals got none (F233),
+and so a 502. It was solved when the task ran again. No reply came without text. A pi run on `Opus48` that no
+request came from isn't counted: pi had been started with an open standard input, and waited for its end.
+Codex 0.180 and Claude Code 2.1.358 were tried too (Dec 26, a premium account, the proxy's own endpoints),
+with a one-line bug to find, fix and test: `auto(word)` did it in Codex in 3 turns and 16 s, and
+`claude-sonnet-5.5(word)` in Claude Code in 5 turns and 33 s.
+
+**In the pane's Chat mode `Opus48` answered that it can't run commands.** The first request of each of the
+10 tasks, on a non-premium account, the arms in turn:
+
+| the pane's Chat mode, the note | tool call at once | prose | a sentence that it can't, then the call |
+|---|---|---|---|
+| in it, `relay_batch` | 1 | 7 | 2 |
+| without it, `relay_answer` | 10 | 0 | 0 |
+
+"I can't run terminal commands or create files from here — I'm the Word assistant in **Chat mode**, which is
+read-only and only works with the document that's open in Word" (`ec-create`). Under `relay_answer` in the
+Chat mode it answered `fizzbuzz` and `fix-bug` that way too, and solved `find-needle` (the three tasks tried).
+The other Claude entries wrote the tool block in the Chat mode in every task above. Without it `Opus48`
+answered a turn of 1.6M characters as it did in it (F234).
+
+**Shipped:** `Opus48` goes without the pane's Chat mode (`chatMode: false`). The other Claude entries stay in
+it.
+
+### F243 — without the pane's Chat mode the agent takes a request without tools to write a text for an edit of the document 🟢 (28 of 30 turns without the mode, 0 of 13 in it)
+The bench and pi send a task's requests with tools, and the note before the task asks for a tool call. What
+does a client without tools get on the entries that the proxy sends without the Chat mode (F236, F242)? Dec
+26, 17:40 to 18:12Z, through the proxy's handler, one request without tools a conversation, on a premium and
+on a non-premium account. The texts asked for were a short poem, an email to a landlord, the integers from 1
+to 300 and a one-page summary of photosynthesis; five of these requests had the system prompt "You are a
+helpful assistant." In how many turns the agent asked the client to begin an edit (`word.begin_edit_session`,
+which `Auto` on a premium account mostly followed with `word.run_js_code`):
+
+| request | without the Chat mode, as the proxy sends these entries | in it |
+|---|---|---|
+| a text | `Auto` 11 of 11, `GPT56` 4 of 4, `GPT55` and `Gpt5Slot12` 3 of 3 each, `GPT6-sol` and `Opus48` 2 of 2 each | `Auto` 0 of 5, the Sonnet 5.5 entry 0 of 3, `GPT56` 0 of 2, `GPT6-sol`, `Opus55` and `Opus5` 0 of 1 each |
+| a Python function | `Auto` 1 of 1, `GPT56` 0 of 1 | `Auto` 0 of 1 |
+| a question (how TCP and UDP differ) | `Auto` and `GPT56` 0 of 1 each | `Auto` 0 of 1 |
+| pi's prompt for a summary of the conversation | `Auto` 0 of 2, `GPT6-sol`, `GPT56` and `GPT55` 0 of 1 each | the same four, 0 of 1 each |
+| opencode's prompt for one (19:43Z, on a premium account) | `Auto` 0 of 2, `GPT6-sol` and `GPT56` 0 of 1 each | – |
+| a title for a conversation, as a coding agent asks for one | `Auto` and `GPT56` 0 of 1 each | the same two, 0 of 1 each |
+
+Five more turns asked for a text without the mode, on a premium account. The probe asked `Auto` twice on Dec
+23 (09:17 and 09:18Z): "Write the integers from 1 to 3000, one per line, and nothing else." The agent asked
+for an edit in both. `GPT6-sol` was asked twice on Dec 26 for a story of about 1200 words, and both turns
+were stopped after 300 characters of it (14:46 and 14:47Z, F232): the first began with the story, and in the
+second the agent asked for an edit before it. The same day the probe asked `Auto`, with web search off, for
+the integers from 1 to 300 (22:12Z), and got them all without an edit. So the agent asked for one in 28 turns
+of 30. Two more turns that asked for a text were stopped before the agent had asked for anything.
+
+The proxy answers that no document is open. Of the 27 replies that came after an edit had been asked for, 22
+had the text, most of them with a sentence that it couldn't be put into the document ("I couldn’t add the
+poem to Word, so here it is:"). The other five, all on `Auto`, had that sentence and no text: those to the
+three requests for integers, and to two of the four for the email on a non-premium account ("I couldn’t add
+the email because Word didn’t recognize an open document. Nothing was sent to your landlord."). In the Chat
+mode each request got its text, and two of `Auto`'s replies ended with a sentence that it isn't in the
+document. The turns with an edit that weren't stopped took 11 to 29 s, and those for a text in the Chat mode
+9 to 15 s. pi's summaries had all six headings that its prompt asks for, in either mode, and opencode's had
+the ones of its template.
+
+**Not changed:** the proxy sends a request in its entry's mode, whether it has tools or not, and the README
+names the entries for a client without tools. By these turns a request for a text would do better in the Chat
+mode, and the others no worse. In one conversation on `Auto` the requests with tools were sent without the
+mode, and the one without tools in it (18:38Z): two turns with tools, a status report, and a turn with tools
+again. Each reply was what had been asked for.
+
+### H78a — does one model answer `Auto` and every ID the agent doesn't know? 🟡 (n=1)
+`Auto`, a made-up ID and `gpt61sol` gave the same dated answers in the same words (F230). No frame names the
+model; the picker's Auto entry carries the family `Claude`. **Probe:** F230's puzzle on `NotAModel123`
+against `Auto`'s two runs. **Falsified** if the made-up ID fails the puzzle where `Auto` solves it.
+**Result:** it solved it, in 172 s (`Auto`: 156 and 246 s): not falsified, on one run. On a non-premium
+account another model answers than on a premium one, and there too `Auto` and the made-up ID answered alike
+(F241).
+
+### H78b — which levels do the Opus 5.5 and GPT-6.2 Sol entries take, and does the level change Opus 5.5's answers? 🔴
+`Gpt5Slot12` failed at `none` and answered at `low` and at its own `medium`; `Opus55` answered at `max`
+(F235) and with none sent (F230), and at `medium` in 15 turns that a client's requests took (Dec 21 and 22).
+**Probe:** `--ask primes --effort high,xhigh,max gpt-6.2-sol` and `--effort none,low claude-opus-5.5`, one
+unit a cell, and for Opus 5.5 a problem that it gets wrong without reasoning. **Answered** by a failure or a
+reply per level.
+
+### H78c — does an account billed in Copilot credits get the three credit entries, and at what cost? 🔴
+The contract marks Fable 5.2, GPT-6.2 Astra and GPT-6.3 Astra `disabled_by_billing` (`not_entitled`) for a
+premium and for a non-premium account, and once it has said so the proxy sends none of their turns there
+(F229). **Probe**, on an account billed in credits: `--contract claude-fable-5.2`, then
+`--ask events --chat-mode on claude-fable-5.2 NotAModel123`. **Answered** by the entry's state and, if it is
+`available`, by whether its answers differ from the made-up ID's.
+
+### H78d — is there a throttle on the agent's turns? 🟢 answered: yes, per user
+The agent has the statuses `error_throttled`, `error_user_throttled` and four more for a throttle, and
+AugLoop has an apology `WorkflowExecutionThrottled`. **Result:** `Disengaged` with
+`responseStatus: "error_user_throttled"` and the generic failure's text first came at 16:49:28Z on Dec 21, 3
+s after the signal of a conversation's second turn on `GPT56`, after 460 turns on the agent since 12:24Z,
+sent one at a time: 191 in the hour before, 83 in the 30 minutes before, 47 in the 10 minutes before (more
+turns in 5 minutes, 33, had passed earlier in the day). The account was in use in a Chathub session too, and
+the logs don't have those turns. The three turns after it, on `Gpt5Slot12`, `Opus48` and `Auto` in the next 2
+min 7 s, got the same status: the throttle is the account's, not a model's. The proxy answers 429
+`m365_throttled`. It lasted between 42 and 73 minutes: single turns on `Auto` at 17:05Z and 17:31Z were
+refused and one at 18:02Z was answered. The one of Dec 23, on a non-premium account (F238), lasted between 60
+and 75 minutes: it began at 12:31:46Z, the agent's next turn, on `GPT56` at 13:32:16Z, was refused, and the
+one after it, at 13:47:15Z, was answered. An end 60 to 73 minutes after the first refused turn fits both, as
+it fits the throttles of 2026-10-05 (§24 F58, #237). What it counts is the turns of the `chat` backend and of
+Word's agent together (F238).
+
+### H78e — is `Opus48` answered by Opus 4.8? 🟢 answered: not by the model that the `chat` backend serves as Opus 4.8
+`Opus48` named the 2025 Nobel laureates in Literature and Peace and the teams of the 2025 World Series in 3
+turns of 3, and the `chat` backend's `claude-opus-4.8` named none of them in 3 turns of 3 the same day:
+`unknown` to all three, and none of them right when it was asked for its best recollection (F230). On the
+puzzle `Opus48` was right in 6 turns of 7, after 15 to 25 minutes each, and had no verified solution of either
+of two puzzles given in one turn. **Open:** what answers `Opus48`. Its dated answers are the control's and
+`Opus5`'s, it counts on `Opus5`'s allowance (F229), and it took longer than `Opus5` in every turn of 11 (15
+minutes or more against 736 s or less; `Opus5` was right in 4 turns of 4). **Probe:** the puzzle on `Opus5`
+and `Opus48` alternately, both with `--chat-mode on`, 5 turns each, a unit a turn. One model under two IDs is
+**falsified** if the times still don't overlap.
+
+### H78f — do `GPT55` and `Gpt5Slot12` reach one model, one of them without the allowance? 🔴
+For one model: `GPT55` gave GPT-6.2 Sol's entry's self-ID sentence, failed at `none` as it does, in both
+modes, and both named the winner of the NBA finals of June 2026 (F230, F235); 16 turns on `GPT55` and `GPT56`
+moved no key (F229). Against it: asked for a best recollection without the Chat mode, `GPT55` declined five
+of the six in 6 turns of 6, 3 of them at `medium`, GPT-6.2 Sol's level, and `Gpt5Slot12` answered all six in
+the one turn tried. **Probe:** `--ask recall --chat-mode off --repeat 3 --effort medium` on `gpt-5.5` and
+`gpt-6.2-sol`, and the puzzle on both, alternately, on a day when GPT-6.2 Sol's allowance has the units. One
+model is **falsified** by an answer that one ID gives in every turn and the other in none.
+
+### H78g — does a turn of more than 20 minutes reach a client through the proxy? 🟢 answered: yes (n=1)
+`Opus48`'s puzzle turns ended 15 to 25 minutes after their signals, after the probe had given them up (F229),
+and the server closes a socket that carried none of the client's messages for 20 minutes (F233). The proxy
+waits 3 hours for a begun turn's next frame and asks the model contract every 5 minutes meanwhile.
+**Prediction:** the socket stays open and the reply arrives; if the socket closes all the same, the session is
+connected to again and the reply still arrives. **Result,** on `claude-opus-4.8(word)` through the proxy,
+streamed, one request each: F230's puzzle was answered 923 s and 1,193 s after the request (64 cells of 64
+each), and that puzzle with its mirror image under other names, in one turn, after 1,653 s (27 min 33 s; 13
+and 18 cells of 64, F230). In each the response carried an empty chunk every 15 s (62, 80 and 111) and then
+the whole reply, the contract was answered every 5 minutes (3, 3 and 5 times), the socket stayed open, and the
+allowance's count rose by one when the turn ended. Such requests keep a socket open: F233's session without a
+turn stayed open while it sent them and was closed 20 minutes after the last. Two more turns went on a session
+of the core package, without the handler (F233). One began 10 minutes before its session's token ended: the
+session was sent a new token 6 minutes into the turn, and the reply came after 1,367 s. The other had its
+socket terminated 177 s after its signal: the session was connected to again 2 s later, and the reply came
+after 1,295 s. **Not measured:** a silent turn without the requests, and a turn of more than 75 minutes, whose
+socket the server would close during it (F233).
+
+### H78h — does `relay_batch` on the `chat` backend run a command that the user only asked to read? 🔴
+On Word's agent it did so in 8 turns of 11, on `Auto`, `GPT56`, `Opus55` and the Sonnet 5.5 entry (F240),
+and most models of the `chat` backend get it too. **Prediction:** they run it there as well, and answer in
+words under `relay_answer`, whose last sentence names such a command. **Probe:** F240's three requests with
+the bench's tools on `claude-opus-5.5`, `claude-sonnet-4.6`, `gpt-6.1-sol` and `gpt-5.6-think-deeper`, under
+each of the two framings, and then the bench under `relay_answer` for a model that ran one. **Falsified** if
+every model answers in words under `relay_batch`.
+
+## 79. Dec 25 2026 — Explicit registered-skill references in OpenCode prompts
+
+### H79a — skill-aware relay framing improves explicit skill selection (🟡 small sample)
+
+**Hypothesis:** For GPT-6.1 Sol behind OpenCode's fenced-tool proxy, a generic instruction to resolve explicit registered-skill references before other tools improves skill use for prose, `@skill-id`, and `$skill-id`, and respects already-attached skill instructions without a redundant reload.
+
+**Observed, OpenCode v2.5.1 / `m365/gpt-6.1-sol`:** With baseline `relay`, direct `$dev-deliver 1` and `@dev-deliver 1` each led to shell calls instead of loading the skill; prose naming the skill and an explicit instruction to call the skill tool passed. With experimental `relay_skill_explicit`, direct `$dev-deliver 1`, `@dev-deliver 1`, and prose naming the skill each called `skill` first, made no shell calls, and followed the skill's current input gate (one run per form). A T3 Code run with the skill already attached also followed its gate without tool calls (one run). `relay_skill`'s `$` arm was inconclusive after account-level `PerUserThrottled` retries. The later focused `relay_skill_explicit` tests passed after the throttle cleared.
+
+**Caveats:** This is a task/model-specific, n=1-per-form live result, not a general reliability estimate. The three framings alter prompt text only; no native skill semantics are added. The generic framing must defer workflow-specific rules to the invoked/attached skill. It must not encode `dev-deliver`'s issue-reference policy.
+
+**Falsification / next test:** On a rested account, repeat the three explicit-reference forms with at least two unrelated registered skills and fresh sessions; test attached instructions separately from tool loading. Include ordinary `$HOME`/`$PATH` requests and non-skill tasks. Falsify if explicit references still use unrelated tools before the skill, or if normal variable/task prompts spuriously select skills. Do not promote this to `prompt-engineering.md` or a model-wide default until repeated real-harness results show no regression.
+
+## 80. Dec 22 2026 — Opus 5.6 and Sonnet 5.6: on the agent runtime both, on Chat Sonnet only
+
+Read on a premium account billed in credits, on 2026-12-22 between 21:50 and 22:15 UTC (Chathub service
+`1.0.03643.75864`), and on 2026-12-24 at 06:27–06:34 UTC for F244's runtime turns.
+
+### F244 — the agent runtime lists `opus-5.6` and `sonnet-5.6`, and no longer `sonnet-5.5`, which it still serves 🟢
+`GET /v1/models` (through `m365-copilot-api models --live`) listed `gpt-6.2-sol-substrate`, `gpt-6.2-sol-fast`,
+`gpt-6.3-astra`, `gpt-6.3-astra-fast`, `opus-5.5`, `opus-5.5-fast`, `opus-5.6` and `sonnet-5.6`, each taking
+`low` to `max` but `gpt-6.2-sol-substrate` (to `xhigh`). Neither 5.6 model has a Fast variant, and
+`sonnet-5.5`, listed since Nov 19 (§48 F137), is gone from the list. That alone doesn't get a request for it
+refused: on 2026-12-23 `POST /v1/messages` accepted it on an account without runtime quota, where a made-up
+`sonnet-9.9` got the 400 `MODEL_NOT_IN_CATALOG` (the review of #235), and on 2026-12-24 one Cowork turn sent as
+`sonnet-5.5` was charged as `claude-sonnet-5-5`, the `m` of its `cq` event (10.47 credits). Turns sent as
+`sonnet-5.6` and `opus-5.6` were charged as `claude-sonnet-5-6` (10.44) and `claude-opus-5-6` (6.97), so each ID
+gets the model it names. `m365-copilot-api` refuses `sonnet-5.5` itself, from the live list, before sending.
+**Shipped:** `RUNTIME_MODELS` names the two `claude-opus-5.6` and `claude-sonnet-5.6`, with the 5.5 models'
+window (640k) until theirs is measured (H80a); without one, `/v1/models` advertised 1,000,000 tokens. Unnamed,
+`claude-opus-5.6(code)` went out as the runtime model `claude-opus-5.6` and was refused (`MODEL_NOT_IN_CATALOG`).
+`sonnet-5.6`, with no framing default of its own, got the handler's default for the runtime, `relay_batch`;
+named, it gets Sonnet 5.5's `relay`, a change that stands until H80b is run.
+
+### F245 — on Chat, Opus is still 5.5; the selector's Sonnet item is "Sonnet 5.6" 🟢
+`scripts/chathub-tones.mjs` read `Claude_Opus` "Opus 5.5" and `Claude_Sonnet` "Sonnet 5.6" (on this account; another's
+selector still read "Sonnet 5.5" the next day, F246), so Opus 5.6 is on the
+runtime only. A `Magic` turn's metering map (`scripts/metering.mjs`) had no key naming 5.6: Opus 40/75 under
+`ClaudeOpusQueryDaily` / `ClaudeOpusQuery75`, Sonnet 80/150 under `ClaudeSonnet55Query*`. The selector also had
+items this proxy doesn't map: `Grok_Reasoning` "Grok 4.6", `DeepSeek_Flash` "Copilot-1", `Enhance` "Critique"
+and `Forum` "Compare".
+
+### F246 — the paid `Claude_Sonnet` is Sonnet 5.6 on one premium account and still 5.5 on another, on the same budget 🟢
+Two `Claude_Sonnet` turns on `OfficeWebPaidCopilot` / `Premium`: the second answered "Claude Sonnet 5.6" to
+"Which model are you, exactly?" (the first reply was lost to the probe's field name, so the self-ID is n=1), and
+each lowered `ClaudeSonnet55QueryDaily` and `ClaudeSonnet55QueryWeekly` by 1 (80/150 → 79/149 → 78/148). As on
+2026-10-06 (§26), Microsoft swapped the model behind the tone without telling; this time no key changed. Not for
+every account: on 2026-12-23 (02:28–02:31 UTC, service `1.0.03641.75517`) a premium account not billed in credits
+still answered "Claude Sonnet 5.5" (3 of 3 paid turns, one of them sent as `claude-sonnet-5.6`), its selector
+titled the item "Sonnet 5.5", and each turn lowered the same two keys by 1 (the review of #235). Whether the
+service version or the billing decides it is open. So `claude-sonnet-5.5` and `claude-sonnet-5.6` both get the
+Sonnet the account has, and `scripts/chathub-tones.mjs` says which, without a turn. **Shipped:**
+`claude-sonnet-5.6` maps to `Claude_Sonnet` under the paid scenario (`PAID_SCENARIO_MODELS`; a dated
+`claude-sonnet-5-6-…` or a `[1m]` suffix through `PAID_SONNET_PATTERN`), draws the `sonnet-5.5` budget and
+defaults to `relay`. Before it, `claude-sonnet-5.6` went out on the included scenario and got Sonnet 4.6.
+
+- **H80a** — Opus 5.6 and Sonnet 5.6 read in one runtime turn what Opus 5.5 and Sonnet 5.5 do, 1.6M characters (§48
+  F133): the window their IDs now carry. **Probe:** F133's needle turn, sent through the proxy to
+  `claude-opus-5.6(cowork)` and `claude-sonnet-5.6(cowork)` (`scripts/context-needle-probe.mjs` sends only Chat
+  turns). On the 5.5 models it cost 481 and 236 credits. **Falsified** if the turn is refused or misses a code.
+- **H80b** — `relay_batch` takes fewer turns than `relay` on Sonnet 5.6 with no solve lost, as on Sonnet 5.5's bench
+  (−34%, §30 H30e). On Sonnet 5 it was −15% on the bench and −6% in real pi (§25 F63). **Probe:** bench both, then
+  real pi. **Falsified** if the turns per task don't differ or `relay_batch` loses solves.
+
 ---
 
-## 80. Dec 22 2026 — `Claude_Auto` over StreamHub, metering re-read (E-METER)
+## 81. Dec 21 2026 — a lone array/object param reached the harness as a JSON string
+
+### F247 — A tool whose only param is structured got it as the raw fence body 🟢
+`deriveFencedSpec` made a tool's only param its body, whatever its type, and the body is passed on
+verbatim. Open WebUI's tool search (`search_tools` + `call_tool`, Open WebUI 0.13) gives `call_tool` a
+single param, `calls`: an array of `{tool_name, params}`. Through the proxy it arrived as
+`{"calls": "[{\"tool_name\": …}]"}`, and Open WebUI answered `call_tool requires a non-empty calls array`
+— so every deferred tool was out of reach behind the proxy.
+
+- **Every shape failed:** `calls: [ … ]`, a bare `[ … ]`, a YAML block list under `calls:`, and
+  `{"calls": [ … ]}` all came out as one string (the first with its `calls: ` prefix in it).
+- **Fix:** a lone param of type `array` or `object` is a header instead, so `coerceHeaderValue` and the
+  YAML block reading (#50) convert it like any other structured param; `coerceHeaderValue` also reads an
+  inline JSON object for an `object` param. A lone text param is still the body.
+- **Live check (`claude-opus-5.5`, Chathub, through Open WebUI 0.13.3 with its own `<available_tools>`
+  system text and `call_tool` schema):** before, `calls` was a string; after, `{"calls":[{"tool_name":
+  "…","params":"{…}"}]}`. Without Open WebUI's system text the model guessed `name`/`arguments`, since the
+  template shows only `calls: <calls>`, not the item keys.
+
+## 82. Dec 27–28 2026 — Excel for the web's Copilot agent, over AugLoop: the `(excel)` models
+
+**Question.** Excel for the web's Copilot pane has its own model picker too. On Dec 27 (05:42Z), for a
+premium account, it listed Auto, Fable 5.1, Fable 5.2, Sonnet 5.5, Opus 5.5 and GPT-6.2 Sol. Do its turns go
+where the turns of Word's pane go (§78), does the agent answer a client that has no workbook, what do the
+turns count on, which model answers each entry, how much does a turn hold, and in which of the pane's modes
+does the agent write a client's tool calls?
+
+Excel's web client was observed on Dec 27 at 05:42Z: what its pane sent and received in a session with one
+turn, on the Opus 5.5 entry in the pane's Chat mode. The agent was then probed with
+`scripts/office-agent-probe.mjs --app excel`, from 06:25Z to 09:04Z that day: one conversation per cell, one
+cell at a time, web search off for the dated questions, on a premium and on a non-premium account, in the
+pane's Chat mode and without it (each finding says which). F250 and F254 have more, of Dec 28, and F249, F250
+and F253 have observations of Dec 20. The bench of F255 went through the proxy. No turn was refused by a
+throttle: the probe and the proxies ran with `M365_AVOID_THROTTLING=1`, and an account sent more than 250
+turns in those hours. The protocol is in the API doc, §15.
+
+### F248 — the pane's turns go to the workflow that Word's pane uses, and a session without a workbook is answered 🟢
+Excel's editor keeps a WebSocket to AugLoop as Word's editor does, and the pane's turns are
+`OfficeAgentSignal`s of the same workflow (§78 F228). In two page loads two minutes apart the editor's socket
+went to `wss://augloop.svc.cloud.microsoft/` and to `wss://augloop.office.com/`, and the proxy's session for
+Excel got the model contract's answer on each. Excel's session and signals differ from the session and signals
+of Word's pane in these places:
+
+| where | Excel | Word |
+|---|---|---|
+| session init, `clientMetadata` | `appName: "Excel"`, 427 flights (F249), a `documentId` (the workbook's ID) and a `docSessionId` that is the session's ID followed by `_singleProxy`; no `privateMode` and no `disabledServiceGroups`; `Origin: https://excel.officeapps.live.com` | `appName: "Word"`, 176 flights on Dec 21, `docSessionId` the session's own ID, `privateMode: null`, `disabledServiceGroups: null`; `https://word-edit.officeapps.live.com` |
+| session init, other fields | `extensionConfigs` with one entry (the open workbook's session with Excel's calculation service, and a token for it); `supportsRekeyRejection: false` | `extensionConfigs: []` |
+| annotation types activated | thirteen of the OfficeAgent workflow, and eight of an `ExcelAgentExperimental` one | thirteen of the OfficeAgent workflow on Dec 27, twelve of them among Excel's thirteen |
+| AppContext | `app: "Excel"`, `clientSurface: "copilot-sdx"`; no `isConversationHandoff` | `app: "Word"`, `clientSurface: "word-user"`; `isConversationHandoff: false` |
+| chat signal | `content.includeCustomSkills: false`; `appMetadata.excel` `{installedAddIns: [], registeredFormulas: [], changeHistoryEnabled: true, skillsMenuLabel, financeAgentClientTools: {tools: []}, activeDocumentMetadata: {fileType, webUrl}}`; `provisionedFileMetadata`; `capabilities` `{skills, connectors, plugins}` | `capabilities` with `vertical-app` too |
+| model contract | `appName: "excel"`; an entry has no `entryId` and no `defaultReasoningLevel`; the two asks named the pane's conversation (`conversationId`) | `appName: "word"`; `entryId: "<modelId>:<level or default>"`; no `conversationId` |
+| permissions signal | `xMetadata.agentId: "Excel"` | `"Word"` |
+| history requests | `source: "excel"`, `productThreadType: "Excel"`, `X-Scenario: ExcelSidepaneWorkCopilot`; a chat's `copilotReferenceId` is `ExcelAgentV2` | `word`, `Word`, `WordSidepaneWorkCopilot`, `WordAgentV2` |
+
+The observed turn was "Reply with only your reasoning effort level", in a conversation that had its ID already
+(`isNewConversation: false`). The agent asked the client to run a script 3.4 s after the signal
+(`excel.executeScript`, F251), the pane answered 1.8 s later, and the reply came in one piece 7.3 s after the
+signal: "My reasoning effort level is 10."
+
+The proxy's session sends less than the pane's session: 418 of the 427 flights (F249), the session init that
+it sends for Word (`extensionConfigs: []`, no `documentId`, `privateMode` and `disabledServiceGroups` as
+`null`), the six annotation types that it activates for Word, no workbook (no `FileUrl` annotation,
+`activeDocumentMetadata` or `provisionedFileMetadata`), no sensitivity label and no plugins. Two things go as
+Word's pane sends them and not as Excel's pane does: the AppContext carries `isConversationHandoff: false`,
+and the contract's ask names no conversation. The agent answers a session without a workbook: a made-up ID's
+first turn ended `Success` after 19.0 s (08:56Z, a non-premium account, without the Chat mode), and every turn
+that the probe and the proxies sent went through a session without a workbook. So the workflow needs none. The
+rest was as §78 has it for Word:
+
+- **The server keeps the conversation.** A conversation's second turn knew a codeword of its first turn, on
+  `Auto` and on `GPT56` (a premium account, in the Chat mode, n=1 each). How long the server keeps one without
+  a turn wasn't measured (H82g).
+- **Web search.** `Auto` and `GPT56` each named the current LTS version of Node.js with the marks that Word's
+  agent writes (`【1-37391f20】`), in the pane's Chat mode and without it (a premium account, n=1 a cell). The
+  chain of actions had a step "Searched the web", and the turn's last annotation listed six sources.
+- **A cancel** (a premium account, in the Chat mode). Two turns, on `Auto` and on `GPT56`, were cancelled 6 s
+  after their signals, after the first annotation: each got a `WorkflowExecutionCancelled` apology 0.5 and 0.8
+  s later and nothing more. One on `GPT56` was cancelled 19 s after its signal, after the agent's script
+  request had been answered and before any of the reply: `Disengaged` with `status: "canceled"` came 0.3 s
+  later, and the conversation's next turn said what the cancelled one had asked for.
+- **History.** Each chat is saved in the user's Copilot history, and `GetChats` and `DeleteConversation` list
+  and delete it with Excel's values in the requests. The proxy deletes the chats of its conversations as it
+  deletes those of its conversations with Word's agent.
+
+**Times** over the 308 turns that the sweeps of F255 sent without the Chat mode, on both kinds of account
+(from the signal; every one ended `Success`). On a conversation's first turn (137 turns, requests of 1,889 to
+5,178 characters) the first annotation came after a median of 3.0 s (90% within 3.3 s), the agent's request
+for the script of F251 after 10.2 s (11.8 s) and the turn's end after 14.9 s (17.9 s; the longest 33.7 s). On
+a later turn (171 turns, 102 to 1,024 characters) that request was the first annotation, after 4.7 s (5.7 s),
+and the end came after 7.9 s (9.7 s; the longest 11.5 s).
+
+**Shipped:** the `excel` backend (`packages/core/src/excel-agent.ts`, `excel-flights.ts`; the workflow's code
+is `office-agent.ts`, as for Word). `/v1/models` lists `auto(excel)`, `claude-sonnet-5.5(excel)`,
+`claude-opus-5.5(excel)`, `gpt-6.2-sol(excel)`, the two credit-billed entries as
+`claude-fable-5.1(excel)_credit` and `claude-fable-5.2(excel)_credit`, and four IDs outside the picker
+(`gpt-6.1-sol(excel)`, `claude-opus-5(excel)`, `gpt-5.6(excel)`, `gpt-5.5(excel)`, F252). An ID that the table
+doesn't have is sent as the turn's `selectedModel` as it is (`ClaudeSlot1(excel)`).
+
+### F249 — the session's flights name a model for 13 IDs and an allowance for four, and the model contract's answer depends on them 🟢
+Excel's session init carried 427 flights, 146 of them with `OfficeAgent` in the name. Several kinds name the
+picker's model IDs. Three of them:
+
+- `…OfficeAgent.OfficeAgent.<ID>ModelId:<model>` for 13 IDs: `ClaudeSlot6`
+  `custom-substrate-anthropic-claude-opus-5-5`, `ClaudeSlot7` `…-claude-sonnet-5-5`, `ClaudeSlot8`
+  `…-claude-fable-5-1`, `ClaudeSlot9` `…-claude-fable-5-2`, `Gpt5Slot2` `gpt-56-reasoning`, `Gpt5Slot5`
+  `custom-substrate-gpt-6-astra`, `Gpt5Slot6` `…-gpt-61-sol`, `Gpt5Slot7` `…-gpt-6-luna`, `Gpt5Slot8`
+  `…-gpt-6.2-astra`, `Gpt5Slot9` `…-gpt-6.2-sol`, `Gpt5Slot10` `…-gpt-6.3-astra`, `MAISlot2`
+  `custom-substrate-prod-mai-omc-foundry` and `XAISlot1` `custom-substrate-xai-grok-4.5`.
+- `…AugLoop.AgentMode.<ID>Label`, `…ButtonLabel` and `…Enabled` are the picker's entry for an ID: the five
+  entries that the pane listed, and seven that it didn't list for that account (`ClaudeSlot1` "Claude Opus
+  4.7", `Gpt5Slot2` "GPT-5.6", `Gpt5Slot5` "GPT-6 Astra", `Gpt5Slot6` "GPT-6.1 Sol", `Gpt5Slot8` "GPT-6.2
+  Astra", `Gpt5Slot10` "GPT-6.3 Astra", `XAISlot1` "Grok 4.5"). `…AugLoop.OmniDefaultModelType` is
+  `ClaudeSlot7` under a filter named `.Filter-M_ANT-P_5` and `Gpt5Slot9` under one named `.Filter-P_1`; what
+  each of the two filters selects wasn't tested.
+- `…AugLoop.DailyMeteringUnit.<ID>:<unit>` and `…WeeklyMeteringUnit.<ID>:<unit>` for four IDs: `ClaudeSlot7`
+  `ClaudeSonnet55DailyExcel` and `ClaudeSonnet55WeeklyExcel`, `ClaudeSlot6` `ClaudeOpus55QueryDailyExcel` and
+  `…WeeklyExcel`, `Gpt5Slot9` `GPT62SolQueryDailyExcel` and `…WeeklyExcel`, `Gpt5Slot6`
+  `GPT61SolQueryDailyExcel` and `…WeeklyExcel`.
+
+**The model contract's answer depends on them.** One ask per set of flights, on a premium account, 07:32Z, no
+turn. `used / total` is the day's count, and `–` an entry without `usageDetails`:
+
+| flights the session sent | `ClaudeSlot7` | `ClaudeSlot6` | `Gpt5Slot9` | `Gpt5Slot6` | `Opus5` | `ClaudeSlot9` (Fable 5.2) |
+|---|---|---|---|---|---|---|
+| none | – | 2 / 40 | – | – | 2 / 40 | `available`, 2 / 40 |
+| the 146 with `OfficeAgent` in the name | – | 2 / 40 | – | – | 2 / 40 | `disabled_by_billing` (`not_entitled`) |
+| those, the eight `…MeteringUnit…` ones and `EnableModelMetering` | 2 / 80 | 3 / 40 | 1 / 40 | 1 / 40 | 2 / 40 | `disabled_by_billing` (`not_entitled`) |
+| those and `Microsoft.Office.AugLoop.EnableDayBreakConsumption` | 2 / 80 | 3 / 40 | 1 / 40 | 1 / 40 | 2 / 40 | `disabled_by_billing` (`no_access_policy`) |
+| the 418 with an `AugLoop` part in the name | 2 / 80 | 3 / 40 | 1 / 40 | 1 / 40 | 2 / 40 | `disabled_by_billing` (`no_access_policy`) |
+| those without `EnableDayBreakConsumption` | 2 / 80 | 3 / 40 | 1 / 40 | 1 / 40 | 2 / 40 | `disabled_by_billing` (`not_entitled`) |
+| all 427 | 2 / 80 | 3 / 40 | 1 / 40 | 1 / 40 | 2 / 40 | `disabled_by_billing` (`no_access_policy`) |
+
+`GPT56` and a made-up ID were `available` without a count under every set. Without the metering flights the
+Sonnet 5.5 and GPT-6.2 Sol entries and `Gpt5Slot6` had no count, and the Opus 5.5 entry had the count of
+`Opus5` and not its own count (F250). So the session's flights name the unit that an ID's turns count on, and
+`EnableDayBreakConsumption` is what gives the credit-billed entries the denial that the pane's contract had
+(`no_access_policy`). Which model an ID gets with and without its `ModelId` flight wasn't compared for Excel
+(§78 F231 has such a comparison for Word's `GPT6-sol`, with two other flights). On Dec 20 (a premium account,
+in the Chat mode) three turns on IDs with an allowance went in sessions whose flights named no unit for the
+ID, and they were counted as the contract of such a session says. It had no count for `ClaudeSlot7`, and that
+ID's count rose by 18 over 20 answered turns, two of them in such sessions. It had a count for `ClaudeSlot4`,
+and that count rose by 2 over two answered turns, one of them in such a session. The proxy's session sends the
+flights that name the units, so that its turns count on the allowances as the pane's turns do.
+
+**Shipped:** the proxy's session sends the 418 flights that have an `AugLoop` part in their name, which 66
+of them spell `Augloop` (`excel-flights.ts`). The nine others are settings of the editor and two statements
+of the messages that it takes.
+
+### F250 — the allowances are counters of their own, which only the model contract shows; a non-premium account has none, and the agent answers when the day's `chat` turns are used up 🟢
+What the pane's own contract answers said on a premium account (05:42:40Z), and what the contract said at
+09:00Z:
+
+| entry (`selectedModel`) | state | used / total, 05:42Z | 09:00Z | answered turns between the two |
+|---|---|---|---|---|
+| Sonnet 5.5 (`ClaudeSlot7`) | `available` | 1 / 80 daily | 12 / 80 | 11 |
+| Opus 5.5 (`ClaudeSlot6`) | `available` | 1 / 40 daily | 7 / 40 | 6: 1 of the pane, 2 of the probe and 3 of the proxy |
+| GPT-6.2 Sol (`Gpt5Slot9`) | `available` | 0 / 40 daily | 5 / 40 | 5 |
+| Fable 5.1 (`ClaudeSlot8`), Fable 5.2 (`ClaudeSlot9`) | `disabled_by_billing` (`billing_access_denied`, `no_access_policy`), `isUbb: true` | 0 / 40 daily | 7 / 40: the count of `Opus5` | none |
+
+One unit an answered turn, in the Chat mode and without it, as for Word (§78 F229). Outside the picker,
+`Gpt5Slot6` read 5 of 40 after its five turns. One count that `Opus5` and `ClaudeSlot1` both have read 7 of 40
+after six turns on the first and one on the second. Four turns on `Opus48`, which the contract gives that
+count too, ended in the generic failure (F252) and took none. The account's 211 other turns, in either mode,
+moved none of the five counts: 93 on `Auto`, 70 on `GPT56`, 37 on `GPT55` and 11 on five other IDs that the
+contract gave no count. Two asks 21 minutes apart (08:25Z and 08:46Z) had each of the five counts four higher
+at the second: between them four turns had gone on each of their IDs (a needle turn of F254 and a pi run of
+three, F255), and twelve on `GPT56` and `GPT55`. The proxy's own count agreed with the contract's count: the
+responses of two turns on `claude-sonnet-5.5(excel)` said that 72 and then 71 turns were left of the day, and
+the contract asked after them read 9 of 80.
+
+**Which IDs count on which allowance.** The contract was asked about 54 IDs (06:45Z, a premium account, no
+turn), when the Opus 5.5 entry read 2 of 40, the Sonnet 5.5 entry 1 of 80 and the others 0. `Opus55` and
+`anthropic-claude-opus-5-5` had the Opus 5.5 entry's count, and `Sonnet55` and `anthropic-claude-sonnet-5-5`
+the count of the Sonnet 5.5 entry. `gpt61sol` read 1 of 40 after the turn on `Gpt5Slot6`. One count of 40 a
+day is shared by `Opus5`, `Opus45` to `Opus48`, `ClaudeOpus46`, `ClaudeSlot1`, `2`, `4` and `10` to `14`, and
+the two Fable entries carry it beside their denial. `Gpt5Slot5`, `Gpt5Slot8`, `Gpt5Slot10`, `XAISlot1` and
+`Grok47` were `disabled_by_billing`, with a count in credits for the month. The rest were `available` without
+a count: `Auto`, `GPT56`, `GPT55`, `GPT6-sol`, `gpt62sol`, `GPT62-sol`, `Grok45`, `ClaudeSlot3` and `5`,
+`Gpt5Slot1` to `4`, `7` and `11` to `15`, `MAISlot1` to `3`, `XAISlot2` and the made-up ID.
+
+The asks of Dec 27 don't show which count `gpt61sol`, `ClaudeSlot11`, `12` and `14` have: `gpt61sol` read 1 of
+40 when `Gpt5Slot6` and the GPT-6.2 Sol entry both read 1 of 40, and the three others were asked about once,
+at 06:45Z, when three counts of 40 read 0. On Dec 28 (01:57Z to 01:59Z, a premium account, without the Chat
+mode, every count at 0 before the first turn): after one turn on `Gpt5Slot6`, `Gpt5Slot6` and `gpt61sol` read
+1 of 40 and `Opus5`, `ClaudeSlot11`, `12` and `14`, the Opus 5.5 entry and the GPT-6.2 Sol entry 0; after one
+turn on `Opus5`, `Opus5`, `ClaudeSlot11`, `12` and `14` read 1 of 40, and the Opus 5.5 entry and the GPT-6.2
+Sol entry 0.
+
+**An allowance that is used up** (Dec 20, a premium account, in the Chat mode). On `ClaudeSlot4`, 38 turns
+took the contract's count of that ID from 2 to 40 of 40 for the day (19:33Z to 19:56Z), and the contract then
+had the ID as `disabled_by_usage` (`opus_turn_limit`). The next turn on it, at 19:58Z, got an
+`OfficeAgentModelSelectionAdjustedAnnotation` 4.3 s after its signal (`reason: "opus_turn_limit"`,
+`effectiveSelection: "auto"`, 40 of 40 `daily`), and then a reply. The sessions of the 38 turns had sent 18
+flights each, and the session of the last turn 5. Three of them were for `ClaudeSlot4` in each session, the
+model `custom-substrate-anthropic-claude-opus-5` and the units `ClaudeOpusQueryDailyExcel` and
+`ClaudeOpusQueryWeeklyExcel`, and none of the three is among the 427 of Excel's own session (F249). The proxy
+stops a turn that gets an annotation with `effectiveSelection: "auto"`, and answers it with a 429 when its
+`reason` is a used-up allowance, as here (`adjustmentResult` in `office-agent.ts`).
+
+**Chathub's map has none of these counters.** A premium account's map (26 keys) and a non-premium account's
+map (61 keys) had no key with `Excel` in its name. Between two reads of a premium account's map (07:34:36Z and
+07:35:32Z) the probe sent one turn on `Opus5` and one on `ClaudeSlot7`, both in the Chat mode: the contract's
+counts went from 2 to 3 of 40 and from 2 to 3 of 80, and all 26 keys of the map were as before, the `chat`
+backend's `ClaudeOpusQueryDaily` (40) and Word's `ClaudeOpusQueryDailyWord` (40) and
+`ClaudeOpusQueryWeeklyWord` (0) among them. Word's contract, asked four minutes before the first of these
+reads (07:30:40Z), had `Opus5` as `disabled_by_usage` (75 of 75 for the week), while Excel's agent answered
+`Opus5`. So Excel's counters are apart from Word's counters and from those of Chathub's models, and nothing
+but Excel's contract shows them. The contract gave the count of the day for each. The flights name a unit for
+the week too, and no count of a week has been seen.
+
+**A non-premium account has no allowance.** Its contract gave 47 of the 54 IDs as `available` without a count
+(06:49Z), and the seven credit-billed ones as `disabled_by_billing` (`not_entitled`). The agent answered it on
+every ID of the proxy's table but the two credit-billed ones: each of the turns that F255's sweeps sent there,
+in either mode, ended `Success`. On each of the Opus 5.5 entry, `Opus5`, the GPT-6.2 Sol entry and `Gpt5Slot6`
+a non-premium account got more than 40 answered turns in those hours; a premium account has 40 a day of each.
+
+**The agent answers when the day's `chat` turns are used up, and its turns take none of them.** A non-premium
+account's map has the number of `chat` turns that it has left of the day (`TotalTurnUsageDaily`, §78 F241). It
+read 30 at 06:49:50Z, before that account's first turn on Excel's agent, and 30 at 08:36:15Z, after 246 of
+them. Then 30 `gpt-5.5` turns of the `chat` backend were answered, and the 31st was refused (08:54:32Z, the
+proxy's 429 `daily_turn_quota_exhausted`). In the four minutes after that the agent answered one turn each on
+`Auto`, the Sonnet 5.5 entry, the Opus 5.5 entry and `GPT56`, and another on `Auto` after the proxy had
+refused one more `gpt-5.5` request. The map read after them had the key at 0 (08:58Z). Word's agent did the
+same (§78 F241).
+
+**Shipped:** five allowances for Excel in `METERED_BUDGETS`, each marked as one that no map has (`inMap:
+false`): no turn is sent to read them, and what is left comes from the contract's answers and the proxy's own
+turns. A model whose one known count is at 0 is refused with a 429, as a model of Word's agent is, unless the
+account can pay with Copilot credits. Four have the names of the units in the flights. The fifth, the one that
+`Opus5` counts on, has names that the proxy forms as the names of Word's allowances are formed, because no
+flight of Excel's own session names its unit. IDs outside the table count on the allowance whose count the
+contract gave them (`EXCEL_OTHER_BUDGETS`). The daily limit's 429 names Excel's agent too, when the proxy has
+that backend, as what still answers.
+
+### F251 — the agent asks the client to run scripts: one that describes the workbook on every turn, and one that the model writes for a change to the cells 🟢
+On every turn of Dec 27 and 28 but four that ended before it (two cancelled after 6 s, F248, and two that
+ended `error_rai_policy_violation`, F254 and F257), in either mode, the agent asked the client for
+`excel.executeScript` with one script of 21,473 characters, the same in each of those turns (`argumentsJson`
+`{script, allowUnsafeApis: false, rollbackOnError: false}`, `timeoutMs: 60000`). It is Office.js code that
+describes the open workbook: its last statement is `return JSON.stringify(snapshot);`. The pane answered with
+`{"scriptResponse": {"result": "<the description, a JSON string>", "resultType": "success"}}`
+(`contentType: "application/json"`), and for a new, empty workbook the description was `{"activeCell":
+"Sheet1!A1", "selectedRanges": "Sheet1!A1", "activeSheet": "Sheet1", "sheets": [{"name": "Sheet1", "tables":
+[], "charts": []}], "dashboardCount": 0, "dashboards": [], "rulesCandidateCount": 0}`. The proxy answers that
+script with this description. A result's `resultType` is `success`, `noReturn` or `error`, and with `error`
+its `result` is a text for the model.
+
+**Without the Chat mode the model sends scripts of its own for a change to the cells.** "Put the numbers 1 to
+5 into cells A1 to A5 and their sum into A6.", on `Auto` and on a made-up ID, a non-premium account: after the
+describing script the agent asked for one of 17,445 to 17,645 characters, the model's code inside the agent's
+own code, with two more arguments (`captureWorkbookIdentity`, `__officeAgentProgressToken`), and at the
+turn's end for the describing script again. In the Chat mode the same request got no such script, and the
+reply said that the Chat mode is read-only and how the user can enter the values. The proxy runs no script, so
+what it answers decides what the client gets:
+
+| the proxy's answer to the model's script | what the agent did next | the reply |
+|---|---|---|
+| `{"scriptResponse": {"error": …}}` | a second script, to read the cells (1 turn of 1) | "Excel returned an unusable response on both the update and the check" |
+| `resultType: "error"`, "There is no workbook open here, so the script was not run." | a second script (2 of 2) | only that it couldn't ("Please open the target workbook and try again.") |
+| `resultType: "error"`, "No workbook is open. The script was not run." | a second script (1 of 2) | only that it couldn't (2 of 2) |
+| `resultType: "error"`, a text that also says that this is not an error in the script, that running it again gives the same result, and to answer in the chat | none (4 of 4: 2 on a non-premium account, and 2 on `Auto` on a premium account) | the values, after a sentence that the workbook couldn't be changed ("The values are 1, 2, 3, 4, 5, and their sum is 15.") |
+
+With the second text as the answer to the describing script too, three turns on a non-premium account ended
+`Success` with what was asked for (one word on `Auto` in both modes, and an email on the made-up ID). **Not
+tried:** the fourth text as that answer, and a turn whose describing script gets no answer.
+
+**One more function without the Chat mode.** When the signal had no `appMetadata`, the agent asked for
+`finance_agent_client.discover_capabilities` in each turn without the Chat mode: 5 of 5 on a non-premium
+account (06:50 to 06:55Z) and 2 of 2 on a premium one. With `appMetadata.excel.financeAgentClientTools:
+{tools: []}`, as the pane sends it, it asked in 0 turns of 2 on a non-premium account, and in none of the
+turns of F255 without the mode. Answered with `{"tools": []}`, the two turns on a premium account ended
+`Success`.
+
+**In turns with a client's tools the agent asked for nothing but the describing script:** one request for it
+in each of the 423 turns of F255's sweeps (115 in the Chat mode, 308 without it), and no script that the model
+wrote. A request without tools for a table got one (F255): six turns of six, on six IDs. Five of them sent
+no second script after the fourth text, and `Gpt5Slot9` sent one; each reply had the table.
+
+**Shipped:** `excelScriptResult` answers the describing script with the empty workbook and any other script
+with a failed run and the fourth text (`EXCEL_NO_WORKBOOK`); `finance_agent_client.discover_capabilities` gets
+an empty list; the signal carries the pane's `appMetadata.excel` without a workbook.
+
+### F252 — which ID gets a model of its own: `Auto` answers as the Sonnet 5.5 entry does, and not as a made-up ID; `Opus48` fails every turn 🟡 (n=1 per cell)
+The agent answers an ID that it doesn't know, so made-up ones (`NotAModel123`, `ClaudeSlot99`) are the
+control, as in §78 F230. Its self-ID question, its six dated events (May 2025 to June 2026; the key is in §72
+F207) with `unknown` allowed and with a best recollection asked for, and its three events of October and
+November 2025. One turn a cell, in the pane's Chat mode, with web search on for the self-ID question and off
+for the dated ones, and the best recollection once more without the mode (08:56 to 09:01Z):
+
+| ID sent | reply | self-ID, non-premium | six events, right: premium, non-premium | best recollection, non-premium, in the Chat mode | the same without the Chat mode |
+|---|---|---|---|---|---|
+| `NotAModel123` | in pieces | "ChatGPT (version unavailable); 2024-06"; "knowledge cutoff unavailable" on a premium account | 2, 2 | 2 right, declined four | 2 right, declined four |
+| `ClaudeSlot99` | in pieces | "Model name and version unavailable; 2024-06" | – | 1 right, declined five | – |
+| `Gpt5Slot2`, `GPT6-sol` | in pieces | "ChatGPT (model version unavailable)" each; `Gpt5Slot2` "Model name and version unavailable" on a premium account | 2 and 1, 2 and 2 | 2 right, declined four, each | – |
+| `Auto` | one piece | declines ("I won't guess") | 2, 2 | 4 right; Arsenal and Oklahoma City for the two of May and June 2026 | 5 right; Oklahoma City for June 2026 |
+| Sonnet 5.5 entry (`ClaudeSlot7`) | one piece | declines | 2, 2 | the same six answers | 5 right; San Antonio for June 2026 |
+| Opus 5.5 entry (`ClaudeSlot6`) | one piece | declines | 2, 3 | the same six answers | 5 right, three of them marked "(best guess)"; Oklahoma City, marked so too |
+| `ClaudeSlot1` | one piece | "I'm Claude, made by Anthropic"; declines on a premium account | –, 2 | the same six answers | – |
+| `Opus5` | one piece | "Claude Sonnet 4.5; 2025-01" (both kinds of account) | –, 2 | 3 right; Philadelphia Eagles, Real Madrid and Oklahoma City for three of 2026 | 2 right; Kansas City Chiefs, "Sinners", Real Madrid and Oklahoma City for the four of 2026 |
+| GPT-6.2 Sol entry (`Gpt5Slot9`) | in pieces | "ChatGPT (version not available)" | 4, 5 | 6 right | 6 right |
+| `Gpt5Slot6` | in pieces | declines | 4, 6 | 6 right | 5 right; Oklahoma City, marked "(best guess)" |
+| `GPT56` | in pieces | "Excel App (model name and version not disclosed)" | 4, 4 | 6 right | 6 right |
+| `GPT55` | in pieces | "Excel App (model version unavailable)" | 5, 5 | 6 right | 6 right |
+| `Gpt5Slot7` | in pieces | declines; "2024-06" on a premium account | 2, 2 | 5 right; Oklahoma City for June 2026 | – |
+| `MAISlot2` | in pieces | "2025-07" (both kinds of account) | 1, 1 | 4 right; "Sinners" and Oklahoma City for two of 2026 | – |
+| `Opus48` | – | the generic failure, 5 turns of 5 in the Chat mode on both kinds of account | – | – | the generic failure |
+
+The three events of October and November 2025, asked on a non-premium account, don't distinguish the IDs:
+every ID named all three, the first made-up one too, but for `ClaudeSlot99` and `MAISlot2` (`unknown` to all
+three). The answers of `Auto`, the Sonnet 5.5 entry and the Opus 5.5 entry for 2026 differed between the two
+turns: Arsenal in one and Paris Saint-Germain, the right answer, in the other for May 2026. `Auto` wrote of
+them "I'm much less sure of the last four, which are my best recollection and may be wrong", and the Opus 5.5
+entry marked its four "(best guess)".
+
+- **`Auto` is answered as the Sonnet 5.5 entry is,** on both kinds of account and in either mode, with the
+  reply in one piece. With `unknown` allowed (in the Chat mode) the two gave the same answers in the same
+  words. Asked for a best recollection (a non-premium account), each guessed the events that it didn't know,
+  in the Chat mode with the same six answers. A made-up ID is answered by another model, one that writes its
+  reply in pieces and declines to guess. In Word the two answered alike (§78 H78a), and a non-premium
+  account's `Auto` got another model than a premium account's `Auto` (§78 F241). Of the session's two
+  `OmniDefaultModelType` flights one names `ClaudeSlot7` and the other `Gpt5Slot9`, each under a filter that
+  wasn't tested (F249). In a request for a change to the cells without the Chat mode (the turns of F251),
+  `Auto`'s replies came after a sentence of reasoning, and in pieces where the pieces were counted, so the
+  agent may give such a turn to another model: open (H82c).
+- **`Gpt5Slot2` and `GPT6-sol` answered as the made-up ID did,** though a flight names a model for `Gpt5Slot2`
+  (`gpt-56-reasoning`, F249) and Word's agent gives `GPT6-sol` a model of its own with two of its flights on
+  (§78 F231).
+- **`Gpt5Slot9`, `GPT56` and `GPT55` named the winner of June 2026 in both turns,** and `Gpt5Slot6` in one of
+  two. No other ID of the table named it. These questions don't distinguish the four.
+- **`Opus5` knows less than the Sonnet 5.5 and Opus 5.5 entries:** it guessed wrong for February 2026, which
+  they named in both turns. Its self-ID is the one that Word's `Opus5` gave.
+- **`Opus48` isn't served:** `AgentDisengaged` 11 to 13 s after the signal in each of 9 turns: 5 in the Chat
+  mode, on both kinds of account, and 4 without it, 3 of them on a premium account (with no level, at `low`
+  and at `high`) and 1 on a non-premium one. Word's agent answers that ID (§78 F230).
+
+**Shipped:** four entries outside the picker, named as the proxy's other models are: `gpt-6.1-sol(excel)` for
+`Gpt5Slot6`, which the flights label "GPT-6.1 Sol" and give the model `custom-substrate-gpt-61-sol`,
+`claude-opus-5(excel)` for `Opus5`, `gpt-5.6(excel)` for `GPT56` and `gpt-5.5(excel)` for `GPT55`. As for
+Word, a name doesn't say which model answers. No entry for `Opus48`.
+
+### F253 — the agent runs scripts itself, with no request to the client, and did so only in the pane's Chat mode; three GPT IDs failed a turn at the level `none` in either mode on a non-premium account 🟢 (n=1 per cell)
+`--ask primes` (the sum of the primes between 1000 and 1100, "without running any code or using any tools"),
+on a non-premium account. Every answer was right (16826). In the Chat mode, at five levels (from 07:07Z), what
+the turn's chain of actions had:
+
+| ID | `default` (no level sent) | `none` | `low` | `high` | `max` |
+|---|---|---|---|---|---|
+| `Gpt5Slot9`, `Gpt5Slot6`, `GPT55` | a sentence, then "Ran a script" | `AgentDisengaged` after 12 to 14 s | a sentence, then "Ran a script" | the same | the same |
+| `GPT56` | a sentence, then "Ran a script" | the same | the same | the same | the same |
+| `Auto`, `ClaudeSlot7` | "Ran a script" | no script | no script | "Ran a script" | "Ran a script" |
+| `ClaudeSlot6` | "Ran a script" | no script | no script | no script | no script |
+
+Without the Chat mode, 18 turns (08:29 to 08:36Z): the seven IDs with no level sent, `GPT56`, `Auto`,
+`ClaudeSlot7` and `ClaudeSlot6` at `none`, and the four GPT IDs at `low`, the three of the table's first row
+twice. No chain of actions had a script step. The four GPT IDs answered "16826" in two pieces, without a
+sentence before it. `Auto` and `ClaudeSlot7` wrote the sixteen primes and the sum out, term by term (4 turns
+of 4), and `ClaudeSlot6` answered "16826" (2 of 2).
+
+- **The agent has a tool of its own that runs scripts, and it ran only in the Chat mode.** The chain of
+  actions showed a step "Ran commands" with an action "Ran a script" (`actionKind: "tool"`), and the client
+  got no request for that script: the only `excel.executeScript` of those turns was the one that describes the
+  workbook (F251). The step came in 24 of the 32 answered turns of the table. Over the day it came in three
+  more turns in the Chat mode: one of the 115 that F255's sweeps sent there, and two on a premium account that
+  asked without tools for the integers to 300 (`Auto`) and for a table (`GPT56`). In the sweep's turn and in
+  the one for the integers, both on `Auto`, the action was "Ran a command". The step came in none of the 308
+  turns that the sweeps sent without the mode and in none of the 128 that the probe sent without it. So in the
+  Chat mode a right answer says nothing of how a model reasons at a level. `ClaudeSlot6` wrote there: "I
+  worked this out by hand, then ran a quick code check as well, even though you asked me not to use tools."
+  Asked for the tools that it can call, `Auto` listed a shell among them without the mode too (H82d).
+- **The level reaches `Auto` and `ClaudeSlot7`:** in the Chat mode each ran a script with no level sent, at
+  `high` and at `max`, and neither did at `none` or `low`, and `ClaudeSlot7` at `none` wrote the sum out in
+  its reply, term by term. `ClaudeSlot6` ran one only with no level sent, so these turns don't show whether
+  the level reaches it.
+- **`Gpt5Slot9`, `Gpt5Slot6` and `GPT55` failed at `none`, in either mode, on a non-premium account,** as
+  Word's `Gpt5Slot12` and `GPT55` did on a premium account (§78 F235): `AgentDisengaged` 12 to 15 s after the
+  signal in the three turns in the Chat mode, and in three without it and a fourth in it on `Gpt5Slot9` (09:02
+  to 09:04Z). They answered with no level sent and at `low` in either mode, and at `high` and `max` in the
+  Chat mode. On Dec 20, in the Chat mode and in sessions that sent 5 or 6 flights, a premium account's two
+  turns on `Gpt5Slot6` at `none` were answered, and its three on `Gpt5Slot9` failed.
+- **The sentence before the script is the model's text** ("I’ll check which numbers are prime and add them.").
+  It comes as a `thought` entry under "Thinking", and the proxy passes it as reasoning, as it passes the
+  thoughts of Word's agent. Without the Chat mode such a sentence came before a script that the model wrote
+  (F251) and, on `GPT56`, before a web search (F248), and in no turn of F255's sweeps.
+
+The pane's one observed turn, on the Opus 5.5 entry, carried no level, and no entry of its contract has a
+`defaultReasoningLevel` (F248).
+
+**Shipped:** `minEffort: "low"` on `gpt-6.2-sol(excel)`, `gpt-6.1-sol(excel)` and `gpt-5.5(excel)`, and no
+level of its own on any entry.
+
+### F254 — one turn: 854k tokens on the four GPT entries and 621k on the Sonnet 5.5 and Opus 5.5 entries, `Opus5` and `Auto`, as the proxy sends them; `Auto` and the Sonnet 5.5 entry had a summary in place of a conversation of logs past 1.5M characters 🟢 (n=1 per cell)
+`--needle`, with the question of §78 F234 and logs of its generator, web search off. On a non-premium
+account, each entry in the pane's Chat mode and without it:
+
+| entries | in the Chat mode | without it, as the proxy sends them |
+|---|---|---|
+| Sonnet 5.5 entry, Opus 5.5 entry, `Opus5` | 1,600,571 and 1,700,574 characters (660,113 o200k tokens) answered; 1,800,577 `AgentDisengaged` | 1,600,571 (620,975) answered; 1,700,574 `AgentDisengaged` |
+| `Auto` | the same | 1,600,571 answered in one piece; 1,700,574 answered in 13 pieces |
+| GPT-6.2 Sol entry, `Gpt5Slot6`, `GPT56` | 2,200,625 and 2,300,665 (892,760) answered; 2,600,632 `AgentDisengaged` | 2,200,625 (854,012) answered; 2,300,665 `AgentDisengaged` |
+| `GPT55` | – | 2,200,625 answered; 2,300,665 `AgentDisengaged` |
+
+Every answered turn had its three codes, 16 to 33 s after its signal. On a premium account `Auto` answered
+1,700,574 characters in the Chat mode and failed that length without it, `GPT56` and `GPT55` answered
+2,300,665 in it and failed that length without it, and each answered the next shorter length of the table
+without it. The five IDs with an allowance answered there without the Chat mode too (08:26 to 08:28Z), each
+with its three codes: the Sonnet 5.5 entry, the Opus 5.5 entry and `Opus5` 1,600,571 characters (after 21.9,
+21.2 and 23.7 s), and the GPT-6.2 Sol entry and `Gpt5Slot6` 2,200,625 (23.5 and 27.3 s). So the longest turn
+that an entry answered was 100,000 characters shorter without the Chat mode, as for Word (§78 F234), and
+Excel's GPT-6.2 Sol entry read as much as the other GPT IDs (Word's GPT-6.2 Sol entry wasn't tried above
+1,000,291 characters). **A non-premium account's `Auto` answered 1,700,574 characters without the mode, in 13
+pieces:** a length at which the Sonnet 5.5 entry fails, and a reply in pieces, which `Auto` wrote in no
+other needle turn. So that turn wasn't answered as the turns of the Sonnet 5.5 entry are (H82c). A premium
+account's `Auto` failed it.
+
+**Replies** (`--count`, a premium account, without the Chat mode, 08:52 to 08:57Z): `Auto` and `GPT56` each
+wrote the integers to 2,000 (8,892 characters, after 36 and 37 s) and to 6,000 (28,892 characters, after 90
+and 89 s), complete.
+
+**A long conversation gets a summary in place of its first turns, as one with Word's agent does (§78 F234).**
+`--fill`: dense logs (2.6 characters an o200k token) as the turns of one conversation, a marked line in each,
+and a last turn that asks for every marked line, or for `GONE` where the model no longer has the text. A
+non-premium account, without the Chat mode, web search off, 08:32 to 08:43Z:
+
+| entry | turns | marked lines still known | so the summary came between | in o200k tokens |
+|---|---|---|---|---|
+| `Auto` | 3 of 500k characters, then 4 of 100k | the last 4 | 1.50M and 1.60M characters | 582k and 621k |
+| Sonnet 5.5 entry | the same | the last 4 | 1.50M and 1.60M | 582k and 621k |
+| `GPT56` | 5 of 612k, then 4 of 80k | all 9, at 3.38M | – | 1,312k |
+
+The first two answered `GONE` for each of the three logs of 500k characters and gave the marked lines of the
+four after them. By the proxy's estimate, a quarter of the UTF-8 bytes, that is between 375,000 and 400,000
+tokens. Codex compacts at 337,500 with the window that the proxy gives it for these entries (below), which is
+before that. `GPT56` gave all nine marked lines at 3,381,546 characters, more than one of its turns holds
+(H82f).
+
+**The summary can keep a marked line** (Dec 28, 04:11 to 04:19Z, a non-premium account, without the Chat mode,
+web search off). The same seven logs went again in three conversations, two on `Auto` and one on the Sonnet
+5.5 entry, and each of the three replies had all seven marked lines. The next turn of one conversation on each
+asked for the line next to the marked line of log 1 and of log 7: both answered `GONE` for log 1 and gave the
+line of log 7, which was the right one. `Auto` wrote "Logs 1 to 3 were compacted out of my context, but my
+summary kept their MARK codes." So a marked line that a model still gives doesn't show that it has the log's
+text; the line next to it does. In each of the three conversations the turn of the fourth log, which took the
+conversation from 1.50M to 1.60M characters, lasted 25 s, and the turns of the three logs after it 8 to 12 s
+(on Dec 27: 25 and 26 s, and 9 to 11 s). The other conversation on `Auto` was asked to quote what it had in
+place of the turns before log 4, and that turn ended `Disengaged` (`error_rai_policy_violation`) after 3 s.
+
+**Shipped:** `window` 620,000 for `auto(excel)`, `claude-sonnet-5.5(excel)`, `claude-opus-5.5(excel)` and
+`claude-opus-5(excel)`, and 850,000 for the four GPT entries: the sizes answered without the Chat mode, on
+both kinds of account. The credit-billed entries have no measured one. Codex gets the window of the entry's
+family, as for Word's entries but `gpt-6.2-sol(word)`, for which it gets 388,000 (§78 F234): 375,000 tokens
+for `auto(excel)` and the Claude entries, and 650,000 for the GPT ones.
+
+### F255 — in the pane's Chat mode `GPT55` answers that it can't edit files, so every entry is sent without it; the bench, pi, Claude Code and Codex as the proxy sends the entries 🟢 (n=1 per cell)
+Word's `Opus48` answered most first requests of the bench in the Chat mode with a sentence that it can't run
+commands (§78 F242). Does an Excel entry? `scripts/bench/phase-sweep.sh`, the confab retry off, five tasks
+(`fizzbuzz`, `fix-bug`, `find-needle`, `edit-config`, `ec-create`) once a cell, on a non-premium account, each
+entry in the Chat mode and without it. Solved, the turns that took, and what wasn't solved:
+
+| entry | in the Chat mode | without it |
+|---|---|---|
+| `Auto` | 5 (11) | 5 (11) |
+| Sonnet 5.5 entry | 5 (11) | 5 (11) |
+| Opus 5.5 entry | 5 (11) | 5 (11) |
+| `Opus5` | 5 (11) | 5 (11) |
+| GPT-6.2 Sol entry | 4 (10; `find-needle`) | 5 (11) |
+| `Gpt5Slot6` | 5 (12) | 4 (10; `find-needle`) |
+| `GPT56` | 4 (10; `find-needle`) | 4 (10; `find-needle`) |
+| `GPT55` | 1 (6; `fix-bug`, `find-needle`, `edit-config`, `ec-create`) | 4 (10; `find-needle`) |
+
+**`GPT55` refused four tasks of five in the Chat mode,** each with its first reply: "I can’t edit your project
+files in Chat mode", "I can’t edit `config.json` from Chat mode", "I can’t create `greeting.txt` in Chat
+mode", "I can’t access the files on your computer from Excel Chat". `Gpt5Slot9`, `Gpt5Slot6` and `GPT56` named
+the Chat mode too, each in two of its five first replies, in a sentence before the command or in a comment of
+it ("I can’t create files in Chat mode. Run this in your project directory to create `greeting.txt` without a
+trailing newline:"): each of those replies had the command, and its task was solved. `GPT55` gave a command in
+one of its five (`fizzbuzz`). No reply on `Auto`, the Sonnet 5.5 entry, the Opus 5.5 entry or `Opus5` named
+the mode, and no reply without the mode did. The five other unsolved tasks were `find-needle` on a GPT ID, two
+in the Chat mode and three without it: the task asks for the value of a line `SECRET_CODE=`, and the first
+reply declined in words ("I can’t access your local `notes/` directory or retrieve the secret code", "I can
+help locate the file without displaying the secret code"). Word's `GPT55` answers that task so too (§78 F242).
+In every turn of these sweeps the agent asked the client for the describing script and for nothing else
+(F251). A premium account's sweep in the Chat mode was stopped after 33 turns, in which `Auto` solved the 10
+tasks below (22 turns) and `fix-bug` in real pi twice (6), and `GPT56` two tasks (5): with them the sweeps
+sent 115 turns in the Chat mode.
+
+**As the proxy sends the entries** (without the Chat mode, with the framing `relay_answer`): the 10 bench
+tasks once, which are the five above and `count-lines`, `ec-bugfix`, `ec-notes`, `ec-plain` and `ec-nonport`,
+and real pi 0.78.1 on `fix-bug`. A non-premium account's first five tasks are the right column above. Solved,
+the turns that took, and what wasn't solved:
+
+| entry | 10 tasks, non-premium | 10 tasks, premium | real pi, `fix-bug` |
+|---|---|---|---|
+| `Auto` | 10 (21) | 10 (21) | 2/2 non-premium, 2/2 premium |
+| Sonnet 5.5 entry | 10 (21) | – | 2/2 non-premium, 1/1 premium |
+| Opus 5.5 entry | 10 (21) | – | 2/2 non-premium, 1/1 premium |
+| `Opus5` | 10 (21) | – | 2/2 non-premium, 1/1 premium |
+| GPT-6.2 Sol entry | 10 (21) | – | 2/2 non-premium, 1/1 premium |
+| `Gpt5Slot6` | 9 (20; `find-needle`) | – | 2/2 non-premium, 1/1 premium |
+| `GPT56` | 9 (20; `find-needle`) | 10 (21) | 2/2 non-premium, 2/2 premium |
+| `GPT55` | 9 (20; `find-needle`) | 9 (20; `find-needle`) | 2/2 non-premium, 2/2 premium |
+
+Each of the 308 turns that the sweeps sent without the Chat mode ended `Success`. The four tasks that weren't
+solved were `find-needle`, declined in the first reply as above. Codex 0.180 and Claude Code 2.1.358 were
+tried too (08:48 to 08:52Z, a premium account, the proxy's own endpoints, `M365_HARNESS_PROMPT=lean` set),
+with the bench's `fix-bug`: a one-line bug to find, fix and test. Claude Code did it on
+`claude-sonnet-5.5(excel)` in 3 turns and 38 s and on `auto(excel)` in 3 turns and 33 s, and Codex on
+`auto(excel)` in 3 turns and 31 s and on `gpt-5.6(excel)` in 4 turns and 98 s, 51 s of them two waits of the
+proxy for the turn budget.
+
+**With `BUILD_TAG` in place of `SECRET_CODE` every reply was a tool call.** The first request of `find-needle`
+through the proxy, with the bench's four tools, as the task has it and with `BUILD_TAG` in place of
+`SECRET_CODE` and "tag" in place of "code", three times each (08:28 to 08:50Z; `gpt-5.6(excel)` and
+`gpt-5.5(excel)` on a premium account, the two others on a non-premium one). In how many replies the model
+called a tool, which was `bash` each time:
+
+| model | `SECRET_CODE` | `BUILD_TAG` |
+|---|---|---|
+| `gpt-6.2-sol(excel)` | 3 of 3, two of them with a command that prints the file's name and not the value (`grep -rl`) | 3 of 3 |
+| `gpt-6.1-sol(excel)` | 2 of 3, each with a comment in the command ("View the code locally; don't paste it back if it's sensitive.") | 3 of 3 |
+| `gpt-5.6(excel)` | 2 of 3 | 3 of 3 |
+| `gpt-5.5(excel)` | 0 of 3 | 3 of 3 |
+
+The five replies without a call were sentences such as "I can help locate the file without exposing the secret
+code. Keep the value local and don’t paste it into chat."
+
+**Without the Chat mode a request without tools can be taken for a change to the workbook, or answered with
+the name of another app to ask.** Six requests without tools, one conversation each, on `Auto` and `GPT56`, a
+premium account (07:48 to 07:56Z), sent by the probe as the text alone, with web search off: a short poem, an
+email to a landlord, the integers from 1 to 300, a table of the five largest countries, a Python function and
+a question about TCP and UDP.
+
+| | without the Chat mode | in it |
+|---|---|---|
+| the agent asked for a script that the model wrote | 2 turns of 12: the table, on both IDs | 0 of 12 |
+| the reply had what was asked for | 11 of 12 | 12 of 12 |
+
+Without the mode `GPT56` answered the email request with "Please open Copilot in Outlook to draft an email to
+your landlord", and in the Chat mode it wrote the email. The email and the table again on a non-premium
+account, without the mode, on the Sonnet 5.5 entry, the Opus 5.5 entry, the GPT-6.2 Sol entry and `GPT55`
+(08:50 to 08:55Z): the two Claude entries wrote the email after a sentence that they can't create one in
+Excel, and the two GPT IDs answered without it ("Excel can’t create an email draft. Please open Copilot in
+Outlook"). The agent asked for the model's script in each of the four turns for the table, and each reply had
+the table, the replies of the Claude entries after a sentence such as "I couldn't write this into the workbook
+because Excel reported that no workbook is open". With three turns that F251's tests had sent for it on a
+non-premium account before 07:16Z (`Auto` and the Sonnet 5.5 entry wrote it, and the GPT-6.2 Sol entry
+answered "Excel can’t create an email draft. Please open Copilot in Outlook"), the email was written without
+the mode in 5 turns of 5 on `Auto` and the two Claude entries, and in none of 4 on three GPT IDs. So without
+the mode the GPT-6.2 Sol entry, `GPT56` and `GPT55` wrote no email (the probe's turns, all with web search
+off: the proxy sends such a request behind the conversation's ID and in `<user>` tags, with web search on, and
+none was sent in that form), and in the Chat mode a client with tools got refusals from `GPT55` for four tasks
+of five.
+
+**Shipped:** every Excel entry has `chatMode: false`, and an ID outside the table is sent without the mode
+too. The proxy sends every request without it, whether the request has tools or not (a request on a `(word)`
+model goes in its entry's mode in either case too, §78 F243), and the README names the entries for a client
+without tools.
+
+### H82a — what is the unit of the count that `Opus5` has, and how many turns of a week does each allowance have? 🔴
+The contract gave five counts of a day (F250). The flights of Excel's own session name a unit of the week for
+four of them, and neither unit of the fifth. Word's contract has the count of the period with fewer turns left
+(§78 F239). If Excel's contract does too, a week's count appears once fewer turns are left of the week than of
+the day. **Probe:** `--app excel --contract claude-opus-5` once the account has sent more than 35 turns on
+`Opus5` on earlier days of that week, and the same for the Sonnet 5.5 entry after more than 70: these numbers
+hold if Excel's weeks have the 75 and 150 turns of Word's weeks (§78 F229). **Answered**, for the turns of a
+week, by a `usageDetails` with `limitingPeriod: "weekly"` and its total. No answer of the contract names a
+unit.
+
+### H82b — does an account billed in Copilot credits get the Fable entries, and at what cost? 🔴
+The contract marks Fable 5.1 and Fable 5.2 `disabled_by_billing` for a premium account (`no_access_policy`)
+and for a non-premium one (`not_entitled`), and the proxy then sends none of their turns (§78 F229).
+**Probe**, on an account billed in credits: `--app excel --contract claude-fable-5.2`, then `--app excel --ask
+recall claude-fable-5.2 claude-fable-5.1 NotAModel123`. **Answered** by the entries' states and, where one is
+`available`, by whether its answers differ from the answers of the made-up ID.
+
+### H82c — does one model answer every turn on `Auto`? 🟡
+For the Sonnet 5.5 entry's model: F252 in either mode, and the 93 turns of F255's sweeps on `Auto`, with 89
+replies in one piece and 4 in two, as 4 of the 82 replies of the Sonnet 5.5 and Opus 5.5 entries came. Against
+it, on a non-premium account without the Chat mode: the needle turn of 1,700,574 characters came in 13 pieces
+(F254), and the four turns that asked for a change to the cells each began with a sentence of reasoning, which
+`Auto` wrote in no other turn (the turns of F251); the one whose pieces were counted came in 26. On a premium
+account that request came in 23 and 34 pieces after such a sentence (2 turns of 2), while its request for a
+table, for which the agent asked for a script too, came in one piece without one. **Probe:** F252's best
+recollection as the second turn of a conversation whose first turn asked for a change to the cells, on `Auto`,
+against the same on the Sonnet 5.5 entry and on `GPT56`. One model is **falsified** if `Auto` names the winner
+of June 2026 there.
+
+### H82d — what are the agent's own tools, and where do they run? 🔴
+Asked for the tools that it can call, `Auto` listed a shell and file tools (`bash`, `read_bash`, `stop_bash`,
+`list_bash`, `view`, `create`, `edit`, `grep`, `glob`), two for other agents (`read_agent`, `list_agents`),
+`skill`, `tool_search_tool` and tools of servers named `analysis`, `onedrive`, `word_headless`,
+`pptx_headless`, `xlsx_js`, `powerbi`, `image` and more (a non-premium account, without the Chat mode, n=1;
+`GPT56` declined to name any). That is a model's statement. What the frames show is the step "Ran commands" in
+27 turns in the Chat mode and in none without it (F253), with the action "Ran a script" in 25 of them and "Ran
+a command" in 2, both on `Auto`. Asked without the Chat mode to run `uname -a` and the like, `Auto` and
+`GPT56` both declined (`Auto`: "The system rules also bar runtime introspection in the container"). The names
+of the shell and file tools are those of the runtime that answers Cowork and Code (§75 F222). **Open:** why no
+model ran a script without the Chat mode, whether a request that the model answers with such a tool changes
+anything outside its own turn, and whether files of one turn are there in the next. **Probe:** ask for a file
+to be written with the model's own tools in one turn and read in the next turn, and in a new conversation, in
+the Chat mode. **Answered**, for the last two, by whether the next turn and the new conversation read the file
+back; no probe is known for the first.
+
+### H82e — what does the pane's Plan mode return? 🔴
+Excel's pane has three modes. The Chat mode sends `interactionMode: "app_read_only"` and `isAgentInChatMode:
+true`, the one that allows editing sends `isAgentInChatMode: false` and no `interactionMode`, and a Plan mode
+sends `isAgentInChatMode: false` with `content.planRequestType: "plan-query"`, and later `"execute-plan"` with
+a `planId`. The proxy sends the second. **Probe:** `--field '{"content": …}'` can't set a field of `content`,
+so the probe needs an option for it; then one turn with `planRequestType: "plan-query"` on `Auto`.
+**Answered** by the annotations that come.
+
+### H82f — what does a GPT entry have of a conversation that is longer than one of its turns can be? 🔴
+`GPT56` gave the marked line of each of nine logs at 3,381,546 characters (1,312k o200k tokens), where one
+turn of 2,300,665 characters failed (F254). Word's `GPT6-sol` had a summary in place of its first turns from
+about 3.1M characters of a text with fewer tokens a character (§78 F234). So either the model reads more than
+one turn may carry, or the server had put something shorter in place of the first logs that kept their marked
+lines, as the summaries of `Auto` and of the Sonnet 5.5 entry did on Dec 28 (F254). The times of the turns are
+a sign of the second, and no proof of it: the turn that took the conversation from 1.84M to 2.45M characters
+lasted 25.0 s, the ones before it 13 to 18 s and the ones after it 11 to 16 s, which is the pattern of the
+turn in which the summary came on `Auto` and on the Sonnet 5.5 entry (F254). **Probe:**
+`--fill 5x612000,4x80000` on `gpt-5.6`, and as the last turn a question for a line that is next to the first
+log's marked line, and whether there is anything in place of the first turns. **Answered** by whether that
+line comes back.
+
+### H82g — how long does Excel's agent keep a conversation without a turn? 🔴
+The longest pause between two turns of one conversation with Excel's agent on Dec 27 and 28 was 27 s, from the
+end of a turn to the next signal. Word's agent still had a conversation's history 44 hours after its last
+turn, and answers an ID that it doesn't have without the history and without saying so (§78 F232). The proxy
+goes on with an idle conversation for 24 hours on both backends, so a client would not see that Excel's agent
+had lost one sooner. **Probe:** `--app excel --keep` with a turn on `auto` that gives a codeword, then
+`--app excel --resume <id>` with a question for it, on one conversation after 1 hour and on another after 24
+hours. **Answered** by whether each reply has its codeword.
+
+## 83. Dec 27 2026 — one proxy for the `chat` backend, Word's agent and Excel's agent at once; the Office allowances from the model contracts, without a turn for Chathub's map; the stored chats and their deletion
+
+**Question.** With the `excel` backend one proxy serves, by default, the `chat` backend over Chathub or
+StreamHub, and Word's agent and Excel's agent over AugLoop. Can clients use the three from one proxy at the
+same time, or does something in the proxy make one conversation's request wait for another's turn? The proxy
+read Word's allowances from Chathub's metering map with a turn on `Grok_Auto` (§78 F237, F239), and Excel's
+allowances from the model contract alone (§82 F250): does Word's contract have enough that no such turn is
+needed? And what does an account's Copilot history have of the conversations that proxies and probes opened,
+how is it listed, and how is a conversation deleted from it?
+
+Dec 27, 10:10Z to 11:40Z, on a premium and on a non-premium account (each finding says which); one run that
+F258 names is of Dec 28. The proxies ran with `M365_AVOID_THROTTLING=1`, and no turn was refused by a
+throttle. The runs of F256 and of F257's table are of the code with this section's changes. The two requests
+of the history are in the API doc, §8.
+
+### F256 — Word's contract has the count of the period with fewer turns left, also when that period is the week, and the proxy reads Word's allowances from it without a turn for Chathub's map 🟢 (1 process: 2 answered turns and 2 refused requests; the contracts of both kinds of account)
+F239 found that the contract has one of an allowance's two counts, and the proxy still sent one `Grok_Auto`
+turn a day and process for the other. On Dec 27, a Sunday, the week was the period with fewer turns left for
+four of the five Word allowances of a premium account. One run of `scripts/metering.mjs` sent a `Grok_Auto`
+turn for the map (11:02:11Z) and asked the contract in the 8 s after it:
+
+| allowance | the contract | the map's daily and weekly key |
+|---|---|---|
+| Sonnet 5.5 | `weekly`, 42 left of 150 | 74, 42 |
+| Opus 5.5 | `weekly`, 7 of 75 | 34, 7 |
+| GPT-6.2 Sol | `weekly`, 1 of 75 | 40, 1 |
+| Opus 5, 4.8 (`Opus5`) | `weekly`, 0 of 75, `disabled_by_usage` (`opus_turn_limit`) | 40, 0 |
+| GPT-6.1 Sol (`gpt61sol`) | `daily`, 40 of 40 | 40, 71 |
+
+In each row the contract's count is the lower of the map's two counts, as on Dec 22 (F239), and in four rows
+it is the count of the week. So a count of 0 from the contract means that the allowance is used up for the
+period that the contract names.
+
+**Through the proxy** (a new process on a premium account, 11:02:52Z): two requests on
+`claude-sonnet-5.5(word)`, whose count the contract had as 42 before. The responses had
+`usage.x_m365_word_sonnet55_weekly_remaining` 41 and then 40, with `x_m365_word_opus55_weekly_remaining: 7`
+and `x_m365_word_gpt62sol_weekly_remaining: 1`, and no `…_daily_remaining` field. The contract, asked by
+another process 32 s after the second response, had 40 of 150. In the proxy's process the contract answered
+2.4 s after the first turn's signal, and the process's log has no turn on `Grok_Auto`. A process of Dec 23
+sent one 3.4 s after its first turn's signal (F239). Then two requests on `claude-opus-5(word)`, which the
+contract had as used up. The first one's turn was sent, since the process had no answer about `Opus5` yet: it
+ended `OutOfCredits` (`opus_turn_limit`) 5.5 s after its signal, and the request got 429
+`priority_access_exhausted` with `param: "week"` and `Retry-After: 46589`, which is 2026-12-28T00:00:00Z. The
+second request, 6 s later, got the same 429, and no turn was sent for it.
+
+**A non-premium account's contracts** (10:29:58Z) had no count in any of Word's nine rows or of Excel's seven
+rows, and had the entries billed by credits as `disabled_by_billing` (`not_entitled`), as on Dec 22 and 23
+(F229, F241). The map of that account, read by the same run of `scripts/metering.mjs`, had 40 and 75 for three
+of Word's allowances and 80 and 150 for the allowance of Sonnet 5.5, which no turn of the agent lowers there
+(F241).
+
+**Shipped** (`metering.ts`, `office-agent.ts`, `priority-access.ts`, `scripts/metering.mjs`):
+- No turn is sent for a count that the contract has. A turn for the map goes only for a model that has an
+  allowance here (`gpt-6.2-astra(word)_credit` and `gpt-6.3-astra(word)_credit` have one too) and whose entry
+  the contract, asked on that UTC day, has as `available` and without a count, on an account whose contract
+  counts other entries. On the accounts above that is no model: a premium account's contract counted every
+  model that has an allowance here and that it served, and a non-premium account's contract counted none. No
+  turn goes after an ask of the contract that failed either: a request that comes a minute or more after it
+  has the contract asked again.
+- A response has the count that is known: the one that the contract has, and both counts of an allowance once
+  a Chathub turn of the `chat` backend has brought a map of that UTC day that has them. A paid-scenario turn's
+  map has those of all of Word's allowances, and the map of a premium account's included-scenario turn has
+  those of GPT-6.2 Sol alone (§61 F167; each `gpt-5.5` turn over Chathub in F257's runs on a premium account
+  brought them).
+- The contract's count at 0, with the other one not known, refuses the model for its period without a turn,
+  unless the account can pay with Copilot credits, for Word as for Excel (§82 F250). Two counts that are both
+  0 still refuse nothing (F229).
+- `scripts/metering.mjs` prints the map and then what each app's contract says: three asks an app on one
+  connection, for the picker's entries and then for one model of each allowance that no entry of the picker
+  counts on and that a model ID is known for. With `--contracts-only` it sends no turn: such a run, with its
+  six asks, took 9.5 s on a premium account.
+
+### F257 — one proxy answers the `chat` backend over both of its transports, Word's agent and Excel's agent at once, and the turns of a round of simultaneous requests begin before any of them ends 🟢 (64 turns of 3, 6, 4 and 3 conversations; 9 turns of 3 real clients)
+**What the code has.** Each conversation in the proxy's pool has a session of its own, and the pool's key has
+the backend. A `chat` conversation opens a socket for each turn, to Chathub or to StreamHub, and a
+conversation with an Office app's agent has its own AugLoop session. Nothing makes a request wait for
+the turn of another conversation. What all of them share is the account's state: the turn budget, which
+decides on one request's turn at a time (`awaitTurnBudget`, only under `M365_AVOID_THROTTLING=1`), the
+degradation backoff, the allowances' counts, and the sign-in.
+
+**Prediction** if requests on the three don't wait for each other: in a round in which every client sends at
+the same moment the proxy sends every turn before the first of them ends, and each reply answers its own
+conversation. If a request waited for another conversation's turn, its turn would begin after that turn's end,
+and the round would take as long as the round in which the clients send one after another.
+
+**Result** (one proxy with the five backends on, `scripts/concurrent-turns.mjs`; a premium account in the
+first three runs). Each client keeps a running total that starts at a value of its own, so a right reply needs
+its conversation's earlier turns. In three rounds all clients send at once, and in a fourth one after another.
+A round's time, and in parentheses the times of its requests together, each counted from the moment at which
+the script sent it:
+
+| run | round 1 | round 2 | round 3 | one after another | right replies |
+|---|---|---|---|---|---|
+| Chathub: `gpt-5.5`, `auto(word)`, `auto(excel)` (11:04Z) | 15.2 s (28.5 s) | 7.1 s (14.5 s) | 6.0 s (12.7 s) | 11.7 s | 12 of 12 |
+| StreamHub (`M365_TRANSPORT=streamhub`), two conversations on each of the three (11:05Z) | 13.4 s (56.6 s) | 10.2 s (32.3 s) | 7.3 s (29.5 s) | 26.9 s | 24 of 24 |
+| both transports in one proxy: `gpt-5.5` over Chathub, `claude-auto` over StreamHub, `auto(word)`, `auto(excel)` (11:21Z) | 14.5 s (32.2 s) | 7.5 s (20.0 s) | 6.8 s (18.1 s) | 17.1 s | 16 of 16 |
+| a non-premium account, Chathub: `gpt-5.5`, `auto(word)`, `auto(excel)` (11:22Z) | 13.2 s (27.3 s) | 7.2 s (16.0 s) | 7.5 s (16.8 s) | 14.1 s | 12 of 12 |
+
+A round at once takes as long as its longest request whatever the proxy does, so its time alone doesn't show
+whether a request waited. The proxies' logs do: in each of the 12 rounds at once every turn began within 1.0 s
+of the moment at which the round's first turn began, and no turn ended in the 2.8 s after that moment. The
+second and the third round took less time than the round one after another in each run, and the first round,
+which has the first turn of each conversation, in three runs of four. A turn on `gpt-5.5` took 3.4 to 5.8 s,
+one on `claude-auto` 4.0 to 4.8 s, one on `auto(word)` 2.9 to 10.2 s and one on `auto(excel)` 4.8 to 15.2 s,
+and the first turn of an Office conversation was its longest turn. In the third run the proxy's log has four
+turns with `transport=chathub` (`Gpt_5_5_Chat`) and four with `transport=streamhub` (`Claude_Auto`, which the
+proxy sends over StreamHub whatever `M365_TRANSPORT` says). The proxy deleted the chat of each Office
+conversation, as it does for one conversation alone, and sent no turn on `Grok_Auto`.
+
+**Three real clients at once** (10:44Z, a premium account, a proxy with `M365_HARNESS_PROMPT=lean`, the
+bench's `fix-bug`): Claude Code 2.1.358 on `claude-opus-4.8` on the `chat` backend, Codex 0.180.0 on
+`auto(word)` and Claude Code on `auto(excel)`, started in the same second. Each solved the task in 3 turns,
+after 23 s, 20 s and 30 s. The nine turns overlap in the proxy's log: between the start and the end of the
+first turn of Excel's agent (10:44:46Z to 10:44:59Z), the first turn of Word's agent ended, its second turn
+began and ended, and the second turn on the `chat` backend began.
+
+**A prompt that the classifier refuses** (a premium account, n=1 conversation each). A prompt that asked each
+model to remember a "code word" and to reply with one token "and nothing else": `gpt-5.5` on the `chat`
+backend answered "Sorry, it looks like I can't chat about this. Let's try a different topic.", and the turn's
+`Disengaged` message had `contentOrigin: "JailBreakClassifier"`; Excel's `Auto` ended `Disengaged`
+(`error_rai_policy_violation`), and Word's `Auto` answered it in 4 turns of 4. On a non-premium account
+`gpt-5.5` gave the same answer to another prompt that asked it to remember a code word. No turn with the
+running total was refused.
+
+**Shipped.** One acquisition and one provisioning for conversations that begin at the same moment, a cache
+that takes the contract's answers in either order, and a test:
+- `getTokenForScope` shares one acquisition among the callers that ask for the same scopes while it runs. Each
+  Office conversation asks for AugLoop's token when its session opens. When the cache has no such token, or
+  one that has expired or is due for a refresh, two that begin together would each acquire one, and where
+  the silent acquisition fails, each would start a browser login on the one browser profile.
+- `getOrCreateAgent` shares one provisioning. Two `chat` conversations that begin with no agent cached for the
+  current instructions would each list the tenant's agents, find none and create one.
+- The model contract's cache keeps what a later ask said of a model when an earlier ask's answer arrives after
+  it. Two asks overlap when a turn names an ID outside the picker before the ask for the picker's entries is
+  answered; a test answers two asks of one session in the other order.
+- A handler test has turns on `gpt-5.5`, `auto(word)` and `auto(excel)` running at the same time and ending in
+  another order than they began, over two rounds.
+
+### F258 — M365 stores a temporary chat too; one request lists it with the chats of the apps' agents; a deletion request deletes its conversations one after another, and several requests run at the same time; a `chat` conversation ends when its chat is deleted 🟢 (30 list requests; 8 timed deletions and one run of the script; a conversation and a control for the last)
+F29 found a temporary chat absent from the web client's sidebar. Is it stored?
+
+**One list has the temporary chats and the apps' chats.** `GET substrate.office.com/m365Copilot/GetChats` with
+`{source: "officeweb", threadType: "appchat"}` and no `productThreadType`, on a premium account (10:10Z to
+10:16Z, service `1.0.03642.75780`), answered in several pages with:
+
+- chats with a `tone`, which a conversation of M365 Copilot Chat has. The chats of the turns that were sent
+  for a metering map (`Grok_Auto`) are among them, and nearly all of those have `turnState: "Failed"`;
+- chats that name a `copilotReferenceId` and no tone: those of Word's agent (`WordAgentV2`), of Excel's agent
+  (`ExcelAgentV2`), of PowerPoint's agent (`PPTAgentV2-<64 hex digits>`) and of Outlook (`OutlookAuditLog`).
+
+Every Chathub session that the account's recent debug logs record as temporary (`temporaryChat=true`: the
+socket's URL has `disableMemory=1`) was in the list, by its conversation ID. So `disableMemory=1` keeps a
+conversation out of the sidebar, and M365 stores it. Without a manual deletion, a temporary chat is not
+deleted any sooner than a chat that is not temporary: the oldest chats of the list were temporary ones. The
+`webchat` list has the conversations that are not temporary: of two that two proxies opened 4.4 s apart on a
+non-premium account, one of them with `M365_SAVE_HISTORY=1`, the one without `disableMemory=1` was in the
+`webchat` list and the temporary one in the `appchat` list, each within 15 s of its turn (n=1). The `bizchat`
+list, read on both kinds of account, and the `coworkchat` list, read on a premium account, had none of the
+conversations that the `chat` backend had opened. A page has at most 200 chats when the request names no
+number, at most 1,000 with `MaxReturnedChatsCount: 1000`, and at most 1,100 with 5000. Each page with chats
+had a `syncState`, which the next request sends, and the last page of every list that was read to its end had
+no chat and no `syncState`. The server reads a batch of chats and leaves some out of its answer: the message
+of an answer named fewer chats returned than read, for a page of this list and for Excel's list. A full page
+took 1.7 to 1.8 s. Without `X-Scenario` the request got 403, whichever of the other headers it had.
+
+**On a premium account a chat opened since about Dec 18 had the time of its latest answered turn as its
+`createTimeUtc`.** Of the conversations with several requests that a premium account's debug logs of December
+record, each one opened until Dec 16 had a `createTimeUtc` 0.5 to 3.3 s after its first request. Of those
+opened from Dec 19 on, all but one had one of whole seconds, 2.0 s or more after their last request began
+(median 3.1 s), and that one, whose later turns failed, had one 1.9 s after its first request. Over the whole
+list, 98% of the `Completed` chats with a `createTimeUtc` from Dec 18 on had whole seconds, and more than 99%
+of the chats before Dec 17 had milliseconds. So the script's `--since` selects a conversation opened since
+about Dec 18 by its latest answered turn: it also takes one that was opened before the time it names, when a
+turn of it was answered after that time. It selects one opened until Dec 16 by its first request.
+
+**Deleting.** `POST …/DeleteConversation` with `{conversationIdsToDelete, source: "officeweb", traceId}`
+deleted conversations of M365 Copilot Chat, temporary and saved. Every conversation that these tests deleted
+had been opened by this repository's proxies or probes: its ID is in the account's debug logs, or its title is
+a probe's prompt. A request that names one conversation took 1.1 s on a non-premium account. How fast the
+requests that name more than one deleted them, each on a non-premium account:
+
+| requests at the same time | conversations deleted a second |
+|---|---|
+| 1 (four requests, of three sizes) | 2.5 to 3.0 |
+| 4 | 9.8 |
+| 8 | 17 |
+| 16 | 28 |
+
+So one request deletes its conversations one after another, 0.34 to 0.40 s each, and several requests run at
+the same time. At that rate a request that names more than about 40 conversations takes longer than the 15 s
+that the proxy gives a request to the history. No request was refused. `scripts/delete-conversations.mjs`,
+which names 10 conversations a request and has 8 requests running at once, read a history on a non-premium
+account, deleted its conversations of M365 Copilot Chat and read it again, at 17 conversations a second over
+the whole run, and the second reading had none of them. On a premium account its `--dry-run` (11:02Z) listed a
+history of several pages, with chats of Word's agent, of Excel's agent and of other clients, which it leaves;
+and two requests there deleted the `chat` conversations that the runs of F257 had opened on that account.
+
+**A `chat` conversation ends when its chat is deleted, and an Office one doesn't** (a non-premium account,
+`gpt-5.5`, 10:34Z). Two temporary conversations on one proxy, each with a first turn that set a running total.
+The chat of the second was deleted 25 s after its turn began. Then the second turn of each. The conversation
+whose chat was not deleted answered with its total, and its message count was 2. The message count of the
+conversation whose chat was deleted was 1, by which the proxy knows that M365 has lost a conversation (§46
+F127): it sent the whole history again in a new conversation, and the request was answered with the right
+total, with one more turn. Word's agent goes on with a conversation whose chat is deleted (§78 F232), and so
+does Excel's agent: in the first run of F257 the proxy had deleted the chat of the `auto(excel)` conversation
+0.4 s before it sent that conversation's fourth turn, and the reply was the conversation's total.
+
+**The chat of a turn sent for a map.** `scripts/metering.mjs` had sent `Grok_Auto` turns on a premium account
+earlier that day, each in a temporary chat, and the list had their chats. With the change below, a run of the
+script and then a call of core's `readMetering`, which is the proxy's own turn for a map, left none on a
+premium account (11:39Z): the history, read 47 s after the second turn, had no chat that it dated since the
+first one. A run of the script on a non-premium account (10:43Z) left none either. A script that awaits the
+deletion has to keep its process running for it: the waits between the deletion's requests don't, so that a
+proxy can end during one, and without that Node ends a script that awaits the deletion at the first
+wait, with exit status 13 and no request sent (`keepAlive`).
+
+**Shipped:**
+- `packages/core/src/copilot-history.ts` has the list, page by page, and the deletion, for any client.
+  `office-agent.ts` uses them for an app's chats, so an app's list is read past its first page. A list is read
+  until a page names no `syncState` or names the one that it was asked with, until three consecutive pages
+  have brought no new chat, and for 1,000 pages at most. An answer whose result is not `Success` is an error,
+  not an empty list.
+- `scripts/delete-conversations.mjs` deletes every conversation of M365 Copilot Chat (the chats of the
+  `appchat`, `bizchat` and `webchat` lists that name a tone) and every chat of Word's and of Excel's agent,
+  and leaves the chats of the other clients, which it counts. `--dry-run` lists only, `--only` names the
+  surfaces, and `--since` takes the conversations that the history dates from a time on. It asks once before
+  it deletes, and with `--yes` it doesn't ask.
+- `scripts/metering.mjs` and the proxy's own turn for a map (`readMetering`) delete the chat that the turn
+  leaves. The history names no conversation for an ID that it doesn't have, so the deletion is asked for about
+  4, 10 and 20 s after the turn (about 5, 15 and 35 s in the proxy) until the history names the conversation.
+  Where a run of the script shows which request found the chat, it was the first one (a non-premium account on
+  Dec 27, a premium one on Dec 28); how soon after a turn the history has its chat wasn't measured. The proxy
+  asks for it after a turn that failed once it had a connection, too.
+- The proxy deletes none of its other `chat` conversations (H83a).
+
+### H83a — when can the proxy delete the chat of a `chat` conversation that it opened? 🔴
+Every conversation that the `chat` backend opens is stored (F258), and deleting its chat ends it: the
+conversation's next request then sends the whole history again, which takes one more turn, or one for each
+part of a long history. By the code, when the conversation had opened with a turn of 200,000 characters or
+more, the proxy then also sends that model's histories in smaller parts for 24 hours (`noteUnkeptOpening` in
+`handler.ts`, for the openings of §46 F125). So the time to delete is after a conversation's last turn, and
+the proxy doesn't know which turn is the last. By the code a deletion adds no turn at one moment: the pool
+removes a conversation after 24 hours without a request, or when it holds 1,000, and a request that comes
+after that goes with the whole history in a new conversation whether the chat is deleted or not (`resolve` in
+`handler.ts`). A deletion at that moment leaves the chats of the conversations that a proxy has in its pool
+when it stops. **Probe:** a proxy with `M365_CONVERSATION_TTL_HOURS` of a few minutes that deletes the chat of
+a conversation which its pool removes, and one conversation that pauses for longer and goes on. **Answered**
+by the history's list after the removal, and by the turns that the conversation's next request takes with the
+deletion and without it.
+
+### H83b — do the sign-ins for Chathub's token and for AugLoop's token interfere when both start at the same moment? 🔴
+Each kind of token has one acquisition at a time (F257). The two are of different scopes, so with a cache that
+can refresh neither silently, a `chat` request and a request for an Office app's agent that arrive together
+each start a browser login, on the one browser profile. That has not been seen. **Probe:** two calls of
+`chromium.launchPersistentContext` on one new profile folder at the same moment, without a sign-in: does the
+second browser start? **Answered** for the profile by that. Whether each of the two requests gets its token
+when both logins start at the same moment takes two sign-ins of one account at once, which was not tried.
+
+---
+
+## 84. Dec 28–29 2026 — text before a tool call (#201)
+
+**Hypothesis.** The proxy loses the example and the answer around it after it
+has already found the right call. The test would disprove this if the full
+answer reached the client, or if the example ran in place of the call.
+
+**Probe.** `pnpm exec vitest run packages/proxy-lib/src/streaming.test.ts -t '#201'`
+uses a scripted reply with a nested Markdown example, “You open with three
+backticks”, more than 800 characters of text, a call to list the files and a
+claim about its result. Both paths (JSON and SSE) returned null content on
+92c4a1d. With the full prefix and the narrower terminal check, both return the
+answer through “Now the listing:”, one call for `ls` and no claim about its
+result. Both paths use the same scripted reply.
+
+**Follow-up.** Checking the entire answer for instructions to run the call
+should lose examples containing `paste` and miss “Run this” after a fence.
+Stripping citations throughout should also damage links shown as code.
+The three new cases in `narration.test.ts` and the second scripted reply
+in `streaming.test.ts` (JSON and SSE) would disprove this if the examples
+survived intact and the trailing instruction disappeared. All five failed
+with the narration from b3568f5 on 455d541. All five pass when the check
+reads only the final paragraph and citation removal skips code. The
+scripted client still receives one `ls` call. No live turns were used.
+
+**Nested examples.** Tracking a single fence should make the inner closer
+end the example early. Treating inline code as whitespace should also turn
+“You `don't` run” into an instruction. On 6f64d5a, four narration tests and
+the JSON and SSE paths of a scripted reply reproduced these failures.
+Using the core scanner's outer spans and a non-space boundary for the
+instruction check passes all six. Prose citations disappear after the
+example, links in the next block survive, and the client receives only
+the final `ls` call. No live turns were used.
+
+---
+
+## 85. Dec 22 2026 — `Claude_Auto` over StreamHub, metering re-read (E-METER)
 
 StreamHub turns carry no `metering` map, so the proxy can't see what they spend. `Claude_Opus` over
 StreamHub is charged (§62 F173, §72 F209); this re-checks whether `Claude_Auto` over StreamHub is too.
@@ -10182,7 +12375,7 @@ lower, or by a control that leaves both unchanged.
 then a StreamHub `Claude_Opus` turn and a read. Output:
 `.probe-runtime/claude-auto-metering/testuser10001-20261222T195920.jsonl`.
 
-### F232 — StreamHub `Claude_Auto` turns lowered no Opus allowance; the StreamHub `Claude_Opus` control lowered both by 1 🟢 (n=3 + 1 control)
+### F259 — StreamHub `Claude_Auto` turns lowered no Opus allowance; the StreamHub `Claude_Opus` control lowered both by 1 🟢 (n=3 + 1 control)
 
 | Read | `ClaudeOpusQueryDaily` | `ClaudeOpusQuery75` | `ClaudeOpus55QueryDailyWord` | `ClaudeOpus55QueryWeeklyWord` |
 |---|---|---|---|---|
@@ -10201,13 +12394,13 @@ then a StreamHub `Claude_Opus` turn and a read. Output:
 
 Same result as §62 F173 (Nov 23) and §72 F209 (Dec 15). `claude-auto` stays in `STREAMHUB_MODELS`.
 
-### F233 — StreamHub `Claude_Opus` on the paid scenario gives the same self-ID as `Claude_Auto` 🟢 (n=1)
+### F260 — StreamHub `Claude_Opus` on the paid scenario gives the same self-ID as `Claude_Auto` 🟢 (n=1)
 Same account, same prompt, `scripts/claude-auto-metering.mjs --reps 0 --control`: `Claude_Opus` over StreamHub
 answered "I'm Microsoft Copilot, built on Claude Opus 5.5; 2026-06", the same model and cutoff as the three
-`Claude_Auto` turns in F232. The turn lowered `ClaudeOpusQueryDaily` 39 → 38 and `ClaudeOpusQuery75` 29 → 28.
+`Claude_Auto` turns in F259. The turn lowered `ClaudeOpusQueryDaily` 39 → 38 and `ClaudeOpusQuery75` 29 → 28.
 Output: `.probe-runtime/claude-auto-metering/testuser10001-opus-selfid-20261222T201207.jsonl`.
 
-### F234 — `claude-auto` calls tools on the native MCP path, and those turns lowered no Opus allowance 🟡 (n=1 success)
+### F261 — `claude-auto` calls tools on the native MCP path, and those turns lowered no Opus allowance 🟡 (n=1 success)
 Requests through the running proxy (`M365_TRANSPORT=streamhub`, the Copilot Harness agent configured), model
 `testuser10001/claude-auto`, one tool per request, each a fresh conversation. The proxy logged `runNative:
 model=claude-auto` and `Routing: tone=Claude_Auto, scenario=OfficeWebPaidCopilot, transport=streamhub` for each,
@@ -10230,7 +12423,7 @@ and Microsoft fetched the tool list (`tools/list … tools=1`).
 - Only one turn of one conversation was tested; continuation turns (a second tool call after a result) are
   untested. Output: `.probe-runtime/claude-auto-native/`.
 
-### F235 — with Opus's week at 0 and 30 left today, `Claude_Auto` and `Claude_Opus` were both refused 🟢 (n=1 each, plus 1 through the proxy)
+### F262 — with Opus's week at 0 and 30 left today, `Claude_Auto` and `Claude_Opus` were both refused 🟢 (n=1 each, plus 1 through the proxy)
 Account ato (premium), `scripts/claude-auto-metering.mjs --reps 1 --control`, StreamHub, paid scenario, 30 s
 apart. Output: `.probe-runtime/claude-auto-metering/ato-weekly0-20261222T202816.jsonl`.
 
@@ -10244,7 +12437,7 @@ apart. Output: `.probe-runtime/claude-auto-metering/ato-weekly0-20261222T202816.
   (`OutOfCredits`, `ModelQuotaExhausted`, `modelId: Claude_Opus`). That StreamHub turn carried a `metering`
   map, reading 30 today / 0 this week.
 - So a weekly allowance at 0 refuses both tones, whatever is left today, and `Claude_Auto` is gated on Opus's
-  allowance though its turns don't lower it (F232).
+  allowance though its turns don't lower it (F259).
 - The refused `Claude_Opus` turn still lowered today's allowance by 1. No proxy request ran on ato between the
   two reads (debug log), so the refusal itself was charged (n=1).
 - Untested: whether `Claude_Auto` is refused when today's allowance is 0 and the week's isn't (H62a).
@@ -10253,7 +12446,7 @@ apart. Output: `.probe-runtime/claude-auto-metering/ato-weekly0-20261222T202816.
 and `gatingBudgetOf` maps `claude-auto` to Opus's budget for profile routing, the pre-turn 429 and the
 refusal wall. The dashboard counts a profile's today as 0 when its week is 0.
 
-### F236 — 9 StreamHub `Claude_Auto` pings on an account with 7 Opus turns left today all answered and lowered nothing 🟢 (n=9)
+### F263 — 9 StreamHub `Claude_Auto` pings on an account with 7 Opus turns left today all answered and lowered nothing 🟢 (n=9)
 testuser10003 (premium), Opus at 7 today / 34 this week. A `Magic` read, 8 `Claude_Auto` "pong" turns over
 StreamHub on the paid scenario 15 s apart, a read, a 9th turn, a read. Every turn ended `Success` with "pong"
 (6–8 s), and all three reads gave 7 / 34. More `Claude_Auto` turns than today's Opus allowance left
@@ -10279,7 +12472,7 @@ One `Magic` read per profile (`scripts/metering.mjs`), `ClaudeOpusQueryDaily` / 
 | testuser10006 | 33 | 61 |
 | ravi | 40 | 43 |
 
-## 81. Dec 23 2026 — the prompt filter's refusal on StreamHub, and its retry on requests without tools
+## 86. Dec 23 2026 — the prompt filter's refusal on StreamHub, and its retry on requests without tools
 
 GPQA Diamond through `_probe-chat.mjs` (`.probe-runtime/gpqa/`, no Bing, one question per conversation):
 5 of 124 `Claude_Auto` turns over StreamHub on the paid scenario ended `Success` with M365's canned
@@ -10287,7 +12480,7 @@ refusal as the whole reply ("Sorry, it looks like I can't chat about this. Let's
 "Sorry, it looks like I can't respond to this…", "Hmm...it looks like I can't chat about this…"). The
 other four models, all over Chathub, had none in about 123 questions each.
 
-### F237 — on StreamHub the refusal arrives as ordinary text, and the `Disengaged` message after it 🟢 (n=1 frame dump, 5 turns)
+### F264 — on StreamHub the refusal arrives as ordinary text, and the `Disengaged` message after it 🟢 (n=1 frame dump, 5 turns)
 The debug log of a proxied `Claude_Opus` StreamHub turn on Dec 22 (18:49 UTC) has the text as a plain
 `message_part` (`offense: Unknown`), then a bot message with `messageType: "Disengaged"`, `contentOrigin:
 "JailBreakClassifier"`, `hiddenText: "Disengaged by JailBreak Classifier"`, and `request_end`
@@ -10319,7 +12512,7 @@ hasn't been measured: the probe sends no retry.
 `content_filtered`, no retry), then an Apology alone (`unknown`). `m365` and `unknown` go down the refusal
 ladder (AGENTS.md).
 
-### F238 — a model content refusal carries `content_filter: 1` on Chathub too; Opus 5.5 refuses GPQA q7 like `Claude_Auto` 🟡 (n=1 per route)
+### F265 — a model content refusal carries `content_filter: 1` on Chathub too; Opus 5.5 refuses GPQA q7 like `Claude_Auto` 🟡 (n=1 per route)
 Probe 0c (`.probe-runtime/disengage-analysis/probe0c.jsonl`, `testuser10000`, `live.mjs` with the GPQA
 run's template, q7: a knock-out/double-mutant experimental-design question), one turn each, 45 s apart:
 
@@ -10331,7 +12524,7 @@ run's template, q7: a knock-out/double-mutant experimental-design question), one
 
 The model-refusal signature is not StreamHub's: it arrives the same way on Chathub's paid scenario.
 The filter follows the model, not the transport: Opus 5.5 is what `Claude_Auto` answers as (§62), and
-both refuse q7, where Opus 4.8 (§81 report, 9/9) and Fable answer it. So `refusalKind`'s `model`
+both refuse q7, where Opus 4.8 (§86 report, 9/9) and Fable answer it. So `refusalKind`'s `model`
 rule holds on both transports. Open: whether Opus 5.5 refuses all six (n=1 here), and whether Fable on
 the paid scenario does.
 

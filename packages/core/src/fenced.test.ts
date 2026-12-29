@@ -4,6 +4,7 @@ import {
   renderFencedCall,
   parseFencedToolCalls,
   findFirstToolFence,
+  fencedExampleSpans,
   unreadableToolFence,
   buildSpecMap,
   formatFencedToolDefinitions,
@@ -30,6 +31,15 @@ import {
   type LeftOutBlock,
 } from "./fenced.js";
 import type { ToolDef } from "./tools.js";
+
+describe("fencedExampleSpans", () => {
+  it("keeps nested examples whole and includes an unfinished last block", () => {
+    const first = "```markdown\r\n```sh\r\necho hello\r\n```\r\n```";
+    const last = "~~~text\r\n[1](https://example.com)";
+    const text = "First:\r\n" + first + "\r\nNext:\r\n" + last;
+    expect(fencedExampleSpans(text).map(({ start, end }) => text.slice(start, end))).toEqual([first, last]);
+  });
+});
 
 const bash: ToolDef = {
   type: "function",
@@ -102,7 +112,25 @@ describe("deriveFencedSpec", () => {
   it("recognizes a named body param and keeps the rest as headers", () => {
     const s = deriveFencedSpec(writeFile);
     expect(s.bodyParam).toBe("content");
+    expect(s.bodyRequired).toBe(true);
     expect(s.headerParams).toEqual(["path"]);
+  });
+
+  it("leaves bodyRequired unset when the body parameter is optional", () => {
+    const optionalWrite: ToolDef = {
+      type: "function",
+      function: {
+        name: "note",
+        parameters: {
+          type: "object",
+          properties: { path: { type: "string" }, content: { type: "string" } },
+          required: ["path"],
+        },
+      },
+    };
+    const s = deriveFencedSpec(optionalWrite);
+    expect(s.bodyParam).toBe("content");
+    expect(s.bodyRequired).toBeUndefined();
   });
 
   it("detects an old/new pair as a SEARCH/REPLACE edit", () => {
@@ -326,6 +354,34 @@ describe("fence shapes the models write", () => {
     expect(cmds("```bash\ncat <<<'x' > a\n```Then I will check the file contents.")).toEqual([{ command: "cat <<<'x' > a" }]);
   });
 
+  // #196: a bare fence inside an open heredoc belongs to the heredoc text, not
+  // to the outer tool fence.
+  it("keeps a bare fence inside an open heredoc from cutting off the tool call (#196)", () => {
+    for (const innerFence of ["```", "````"]) {
+      const command = [
+        "cat > SAMPLE.md <<'EOF'",
+        "# Sample",
+        innerFence,
+        "wordcount notes.txt",
+        innerFence,
+        "After the block.",
+        "EOF",
+        "head -3 SAMPLE.md",
+      ].join("\n");
+      const text = `I will create the file.\n\n\`\`\`bash\n${command}\n\`\`\``;
+      expect(cmds(text)).toEqual([{ command }]);
+    }
+    // Truncated heredoc with no closing delimiter must stay unclosed and ask again.
+    const truncated = "```bash\ncat > README.md <<'EOF'\n# Title\n```\nwordcount notes.txt";
+    expect(cmds(truncated)).toEqual([]);
+    expect(unreadableToolFence(truncated, specs)?.name).toBe("bash");
+    // Indented <<-EOF heredoc with a bare fence inside closes cleanly after \tEOF.
+    const dashed = "cat > a.md <<-EOF\n\t# Title\n\t```\n\tline\n\t```\n\tEOF\necho done";
+    expect(cmds(`\`\`\`bash\n${dashed}\n\`\`\``)).toEqual([{ command: dashed }]);
+    // Non-tool blocks still close at a bare fence even if their text contains <<EOF.
+    expect(cmds("```markdown\n<<'EOF'\n```\n```bash\nls\n```")).toEqual([{ command: "ls" }]);
+  });
+
   it("doesn't take a line that reads as prose for an opener, unless it names a tool", () => {
     expect(cmds("```Here is the plan for you\n1. List the files\n```bash\nls -la\n```")).toEqual([{ command: "ls -la" }]);
     expect(cmds("```bash run this one first\nls -la\n```")).toEqual([{ command: "ls -la" }]);
@@ -374,6 +430,39 @@ describe("fence shapes the models write", () => {
     expect(unreadableToolFence(text, specs)).toEqual({ name: "write_file", reason: "its closing ``` never came on a line of its own" });
   });
 
+  it("scans a glued repeat consistently and keeps a distinct next command", () => {
+    const command = "ls -la";
+    const first = `\`\`\`bash\n${command}\n`;
+    const glued = `${first}\`\`\`\`\`\`bash\n${command}\n\`\`\``;
+    expect(cmds(glued)).toEqual([{ command }]);
+    expect(fencedCallNames(glued, specs)).toEqual(["bash"]);
+    expect(findFirstToolFence(glued, specs)).toEqual({ start: 0, end: glued.length });
+
+    expect(cmds(`${first}\`\`\`\`\`\`bash\n${command}\n\`\`\`\`\`\``)).toEqual([{ command }]);
+    expect(cmds(`${first}\`\`\`\`\`\`bash\n${command}\n`)).toEqual([{ command }]);
+    expect(cmds(`\`\`\`bash\n${command}\n\`\`\`\n\`\`\`bash\n${command}\n\`\`\``)).toEqual([
+      { command },
+      { command },
+    ]);
+
+    const different = `${first}\`\`\`\`\`\`bash\ncat notes.txt\n\`\`\``;
+    expect(cmds(different)).toEqual([{ command: "ls -la" }, { command: "cat notes.txt" }]);
+    expect(cmds(`\`\`\`bash\n${command}\n\`\`\`\n\`\`\`bash\ncat notes.txt\n\`\`\``)).toEqual([
+      { command: "ls -la" },
+      { command: "cat notes.txt" },
+    ]);
+    expect(cmds(`\`\`\`bash\nls -la</bash>\n\`\`\`\`\`\`bash\n${command}\n\`\`\``)).toEqual([{ command }]);
+  });
+
+  it("does not split an empty shell block or a glued-looking line inside a heredoc", () => {
+    const empty = "```bash\n``````bash\nls -la\n```";
+    expect(cmds(empty)).toEqual([]);
+
+    const cut = "```bash\ncat > README.md <<'EOF'\n# Usage\n```python\nprint(1)\n``````bash\nnpm test\n```\nEOF\n```";
+    expect(cmds(cut)).toEqual([]);
+    expect(unreadableToolFence(cut, specs)?.name).toBe("bash");
+  });
+
   it("reads a lone longer tool opener inside a call as body, unless its run holds a closer and an opener", () => {
     // Nested, the ````bash line left the call open, and the re-ask's reason didn't fit: the call's ``` did come.
     const command = "cat >> notes.md <<'EOF'\n````bash\nEOF";
@@ -406,6 +495,24 @@ describe("fence shapes the models write", () => {
     // Without that end marker the call may be cut short: asked about (below), not run.
     expect(cmds("```python\nx=1\n```bash\nrm -rf bui")).toEqual([]);
   });
+});
+
+describe("a sample fence with a zero-width character after the backticks (#195)", () => {
+  for (const [name, z] of [["U+200B", "\u200B"], ["U+200C", "\u200C"], ["U+200D", "\u200D"], ["U+2060", "\u2060"], ["U+FEFF", "\uFEFF"]]) {
+    const sample = `\`\`\`${z}bash\necho hi\n\`\`\`${z}`;
+
+    it(`closes on ${name}, so a later tool block is a call`, () => {
+      const reply = `Type this:\n${sample}\n\n\`\`\`bash\nls\n\`\`\``;
+      const { calls } = parseFencedToolCalls(reply, specs);
+      expect(calls.map((c) => JSON.parse(c.function.arguments))).toEqual([{ command: "ls" }]);
+    });
+
+    it(`leaves no block open after a second sample (${name})`, () => {
+      const reply = `Type this:\n${sample}\n\n~~~markdown\n\`\`\`bash\nls\n\`\`\`\n~~~`;
+      expect(parseFencedToolCalls(reply, specs).calls).toHaveLength(0);
+      expect(unreadableToolFence(reply, specs)).toBeFalsy();
+    });
+  }
 });
 
 describe("unreadableToolFence", () => {
@@ -470,6 +577,77 @@ describe("unreadableToolFence", () => {
       name: "bash",
       reason: "it was inside a ```text block that was never closed",
     });
+  });
+
+  // #200: a tool block whose required body parameter is empty must not run with "".
+  it("rejects and names a tool block whose required body parameter is empty (#200)", () => {
+    const piWrite: ToolDef = {
+      type: "function",
+      function: {
+        name: "write",
+        parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] },
+      },
+    };
+    const claudeWrite: ToolDef = {
+      type: "function",
+      function: {
+        name: "Write",
+        parameters: { type: "object", properties: { file_path: { type: "string" }, content: { type: "string" } }, required: ["file_path", "content"] },
+      },
+    };
+    const optionalBody: ToolDef = {
+      type: "function",
+      function: {
+        name: "touch",
+        parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path"] },
+      },
+    };
+    const piSpecs = buildSpecMap([bash, readFile, piWrite, claudeWrite, optionalBody]);
+
+    for (const emptyWrite of [
+      "I'll create the file.\n\n```write\npath: README.md\n```",
+      "```write\npath: README.md\n\n```",
+      "```write\npath: README.md\n\n   \t\n```",
+    ]) {
+      expect(parseFencedToolCalls(emptyWrite, piSpecs).calls).toEqual([]);
+      expect(unreadableToolFence(emptyWrite, piSpecs)).toEqual({ name: "write", reason: "its content is empty" });
+    }
+    const leadIn = "I'll create the file.\n\n";
+    expect(unreadableToolFenceAt(`${leadIn}\`\`\`write\npath: README.md\n\`\`\``, piSpecs)).toBe(leadIn.length);
+
+    // Claude Code's Write (file_path + required content), empty bash, and empty read_file.
+    const emptyClaudeWrite = "```Write\nfile_path: /repo/README.md\n```";
+    expect(parseFencedToolCalls(emptyClaudeWrite, piSpecs).calls).toEqual([]);
+    expect(unreadableToolFence(emptyClaudeWrite, piSpecs)).toEqual({ name: "Write", reason: "its content is empty" });
+
+    expect(parseFencedToolCalls("```bash\n```", piSpecs).calls).toEqual([]);
+    expect(unreadableToolFence("```bash\n```", piSpecs)).toEqual({ name: "bash", reason: "its command is empty" });
+
+    expect(parseFencedToolCalls("```read_file\n```", piSpecs).calls).toEqual([]);
+    expect(unreadableToolFence("```read_file\n```", piSpecs)).toEqual({ name: "read_file", reason: "its path is empty" });
+
+    // Live #200 shape: an empty write block retracted before a valid bash block is skipped so bash runs alone.
+    const retracted = [
+      "```write",
+      "path: SAMPLE.MD",
+      "```",
+      "",
+      "Wait — let me do this correctly in one shot:",
+      "",
+      "```bash",
+      "printf 'hello\\n' > SAMPLE.md",
+      "```",
+    ].join("\n");
+    const parsed = parseFencedToolCalls(retracted, piSpecs);
+    expect(parsed.calls).toHaveLength(1);
+    expect(parsed.calls[0].function.name).toBe("bash");
+    expect(JSON.parse(parsed.calls[0].function.arguments)).toEqual({ command: "printf 'hello\\n' > SAMPLE.md" });
+    expect(unreadableToolFence(retracted, piSpecs)).toBeNull();
+
+    // A tool whose body parameter is optional still parses with an empty body.
+    const opt = parseFencedToolCalls("```touch\npath: empty.txt\n```", piSpecs);
+    expect(opt.calls).toHaveLength(1);
+    expect(JSON.parse(opt.calls[0].function.arguments)).toEqual({ path: "empty.txt", content: "" });
   });
 });
 
@@ -926,6 +1104,68 @@ describe("defaultFramingForTone", () => {
     expect(transcriptStyleForVariant("relay_batch").framingTag).toBeNull();
   });
 
+  it("makes the block the answer to each message in relay_answer, with relay_batch's batching and user voice (§78 F240)", () => {
+    const out = formatFencedToolDefinitions([bash, readFile], "relay_answer");
+    expect(out).toContain("Your answer to each of my messages is just a single ```bash block (or one of the other tool blocks below): what I should run next.");
+    expect(out).toContain("put as much as you can into one block");
+    expect(out).toContain("Once the output shows that the task is complete, your answer is one sentence that says so, with no block.");
+    expect(out).toContain("when I only ask you for words (an explanation, an opinion, a text, a command that I only want to read), your answer is just those words, with no block.");
+    expect(out).not.toContain("Each time you want something run");
+    expect(transcriptStyleForVariant("relay_answer")).toEqual(transcriptStyleForVariant("relay_batch"));
+    expect(formatFencedToolDefinitions([readFile], "relay_answer")).toBe(formatFencedToolDefinitions([readFile], "relay"));
+  });
+
+  it("adds registered-skill guidance to relay only when the skill tool is present", () => {
+    const skill: ToolDef = {
+      type: "function",
+      function: {
+        name: "skill",
+        description: "Load an available skill by ID.",
+        parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+      },
+    };
+    const out = formatFencedToolDefinitions([bash, skill], "relay_skill");
+
+    expect(out).toContain("use the provided `skill` tool with that skill's ID");
+    expect(out).toContain("```skill\n<id>\n```");
+    expect(out).toContain("Please don't use your own sandbox tools");
+    expect(out).not.toContain("put as much as you can into one block");
+    expect(transcriptStyleForVariant("relay_skill").framingTag).toBeNull();
+    expect(formatFencedToolDefinitions([bash], "relay_skill")).toBe(formatFencedToolDefinitions([bash], "relay"));
+  });
+
+  it("prioritizes explicitly mentioned and attached skills", () => {
+    const skill: ToolDef = {
+      type: "function",
+      function: {
+        name: "skill",
+        description: "Load a registered skill.",
+        parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+      },
+    };
+    const output = formatFencedToolDefinitions([bash, skill], "relay_skill_explicit");
+    expect(output).toContain("registered skill in natural language");
+    expect(output).toContain("@skill-id");
+    expect(output).toContain("$skill-id");
+    expect(output).toContain("$HOME or $PATH");
+    expect(output).toContain("already supplied complete instructions");
+    expect(output).toContain("client-provided skill loader");
+    expect(output).toContain("terminal relay applies to shell execution");
+    expect(output).toContain("Use client-provided tools directly");
+    expect(output).toContain("web search, repository search, and skill loading");
+    expect(output).toContain("Do not substitute shell commands or scripts");
+    expect(output).toContain("prerequisites, required inputs, and execution constraints");
+    expect(output).not.toContain("issue number");
+    expect(output).not.toContain("owner/repository");
+    expect(output).toContain("Please don't use your own sandbox tools");
+    expect(output).toContain("```skill\n<id>\n```");
+    expect(output).toContain("If a requested skill is unavailable");
+    expect(formatFencedToolDefinitions([bash], "relay_skill_explicit")).toBe(
+      formatFencedToolDefinitions([bash], "relay"),
+    );
+    expect(transcriptStyleForVariant("relay_skill_explicit").framingTag).toBeNull();
+  });
+
   it("asks for batching only when there's a shell to batch in — otherwise it is relay (§25 H25b)", () => {
     // Shell-less, "a script can look at the files…" read as a request only its
     // own sandbox could meet: Sonnet 4.6 3/7 vs relay 6/6.
@@ -949,6 +1189,7 @@ describe("defaultFramingForTone", () => {
       expect(formatFencedToolDefinitions([bash], "relay")).toContain("reply with one short sentence in the first person about your next step (\"I'll …\"), then the command in a single ```bash block");
       process.env.M365_NARRATE = "comment";
       expect(formatFencedToolDefinitions([bash], "relay_batch")).toContain("opening it with a one-line # comment that says what it does. I'll run it");
+      expect(formatFencedToolDefinitions([bash], "relay_answer")).toContain("Your answer to each of my messages is just a single ```bash block (or one of the other tool blocks below), opening it with a one-line # comment that says what it does: what I should run next.");
     });
 
     it("asks nothing extra of a shell-less toolset", () => {
@@ -1031,6 +1272,12 @@ describe("defaultFramingForModel", () => {
 
   it("gives Sonnet 5.5 relay, not its tone's relay_batch — it has Sonnet 5's sandbox (§26)", () => {
     for (const id of ["claude-sonnet-5.5", "claude-sonnet-5-5-20261001"]) {
+      expect(defaultFramingForModel(id)).toBe("relay");
+    }
+  });
+
+  it("gives claude-sonnet-5.6, the paid Claude_Sonnet like claude-sonnet-5.5, Sonnet 5.5's relay (§80)", () => {
+    for (const id of ["claude-sonnet-5.6", "claude-sonnet-5-6-20261222"]) {
       expect(defaultFramingForModel(id)).toBe("relay");
     }
   });
@@ -1865,5 +2112,90 @@ describe("unreadableToolFenceAt: where the block that unreadableToolFence names 
     expect(at("  ```bash ls -la```")).toBe(2);
     expect(at("```bash\nls\n```")).toBe(-1);
     expect(at("Nothing to run.")).toBe(-1);
+  });
+});
+
+describe("a tool whose only param is an array or object", () => {
+  // OpenWebUI's tool search exposes `call_tool` with one param, the `calls`
+  // array. As the body it reached OpenWebUI as a JSON string, which answered
+  // "call_tool requires a non-empty calls array" (live, Opus 5.5, 2026-12-21).
+  const callTool: ToolDef = {
+    type: "function",
+    function: {
+      name: "call_tool",
+      description: "Call tools found by search_tools",
+      parameters: {
+        type: "object",
+        properties: {
+          calls: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { tool_name: { type: "string" }, params: { type: "string" } },
+              required: ["tool_name", "params"],
+            },
+          },
+        },
+        required: ["calls"],
+      },
+    },
+  };
+  const setFilter: ToolDef = {
+    type: "function",
+    function: {
+      name: "set_filter",
+      parameters: { type: "object", properties: { filter: { type: "object" } }, required: ["filter"] },
+    },
+  };
+  const m = buildSpecMap([callTool, setFilter]);
+  const argsOf = (text: string) => {
+    const { calls } = parseFencedToolCalls(text, m);
+    return calls[0] ? JSON.parse(calls[0].function.arguments) : null;
+  };
+  const expected = [{ tool_name: "search_code", params: '{"query": "abacus"}' }];
+
+  it("keeps it out of the body, as a header", () => {
+    const s = deriveFencedSpec(callTool);
+    expect(s.bodyParam).toBeUndefined();
+    expect(s.headerParams).toEqual(["calls"]);
+  });
+
+  it("still makes a lone text param the body", () => {
+    expect(deriveFencedSpec(readFile).bodyParam).toBe("path");
+  });
+
+  it("reads `calls: [...]` as an array", () => {
+    const args = argsOf('```call_tool\ncalls: [{"tool_name": "search_code", "params": "{\\"query\\": \\"abacus\\"}"}]\n```');
+    expect(args).toEqual({ calls: expected });
+  });
+
+  it("reads a YAML block list under `calls:` as an array", () => {
+    const args = argsOf("```call_tool\ncalls:\n  - tool_name: search_code\n    params: '{\"query\": \"abacus\"}'\n```");
+    expect(args).toEqual({ calls: expected });
+  });
+
+  it("reads an inline JSON object for a lone object param", () => {
+    expect(argsOf('```set_filter\nfilter: {"project": "P29"}\n```')).toEqual({ filter: { project: "P29" } });
+  });
+});
+
+describe("FENCE_OPEN_MIDLINE backtracking (#199)", () => {
+  it("scans a long run of backticks after prose in linear time", () => {
+    const line = `a${"`".repeat(80_000)} a`;
+    const reply = `Text.\n${line}\nMore text.`;
+    const start = performance.now();
+    const parsed = parseFencedToolCalls(reply, specs);
+    const elapsedMs = performance.now() - start;
+
+    expect(parsed.calls).toEqual([]);
+    expect(elapsedMs).toBeLessThan(500);
+  });
+
+  it("still matches mid-line openers with 3 or more backticks", () => {
+    for (const fence of ["```", "````", "`````"]) {
+      const reply = `Running it: ${fence}bash\nls\n${fence}`;
+      const parsed = parseFencedToolCalls(reply, specs);
+      expect(parsed.calls.map((call) => JSON.parse(call.function.arguments).command)).toEqual(["ls"]);
+    }
   });
 });

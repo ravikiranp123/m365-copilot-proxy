@@ -73,7 +73,6 @@ export {
   resetWebSearchOverflow,
   meteredBudgetOf,
   gatingBudgetOf,
-  priorityAccessFallbackModel,
   PRIORITY_ACCESS_FALLBACK_ENV,
   noteAgentRouteDead,
   noteAgentRouteAlive,
@@ -85,7 +84,9 @@ export {
   PAID_SCENARIO_TONES,
   PAID_SCENARIO_MODELS,
   INCLUDED_SCENARIO_MODELS,
+  METERING_ROUTE,
   type ScenarioRouting,
+  type TurnRoute,
   type CopilotStream,
   type CapturedImage,
 } from "./copilot.js";
@@ -98,6 +99,7 @@ export {
   meteredAllowance,
   meteredCapacity,
   METERED_BUDGETS,
+  exhaustionOfAllowance,
   priorityAccessExhaustionOf,
   notePriorityAccessExhausted,
   activePriorityAccessExhaustion,
@@ -105,10 +107,20 @@ export {
   noteMeteringReading,
   DAILY_TURN_LIMIT_KEY,
   type MeteredBudget,
+  type MeteredBudgetKeys,
   type PriorityAccessExhaustion,
   type PriorityAccessWindow,
 } from "./priority-access.js";
 export { readLedger, activeWalls, type BudgetLedger } from "./budget-ledger.js";
+
+export {
+  allowancesLeft,
+  noteAllowanceCount,
+  noteMeteredTurn,
+  noteMetering,
+  refreshAllowances,
+  resetMetering,
+} from "./metering.js";
 
 export {
   currentFramingVariant,
@@ -122,12 +134,14 @@ export {
   strippedTypeMember,
   findRecognizedShellTool,
   toolsBlock,
+  fencedExampleSpans,
   type TranscriptStyle,
 } from "./fenced.js";
 
 export {
   CopilotSession,
   ChainOfThoughtComposer,
+  readMetering,
   type CopilotSessionOptions,
   type ChatTurnOptions,
   type NativeActionConfig,
@@ -172,17 +186,101 @@ export {
 export { DEFAULT_LEDGER_DIR, RuntimeLedger, type LedgerEntry } from "./runtime-ledger.js";
 
 export {
+  AugLoopConnection,
+  AUGLOOP_SCOPE,
+  apologyReason,
+  frameForLog,
+  redactFrame,
+  tokenRefreshDelay,
+  typeHeader,
+  type AugLoopClient,
+  type AugLoopOpenOptions,
+} from "./augloop.js";
+
+export {
+  deleteChatConversationWhenStored,
+  deleteChatConversations,
+  deleteCopilotChats,
+  listCopilotChats,
+  readCopilotHistory,
+  type CopilotHistory,
+  type HistoryList,
+} from "./copilot-history.js";
+
+export {
+  OfficeAgentSession,
+  OFFICE_AGENT_ANNOTATIONS,
+  OFFICE_AGENT_APOLOGIES,
+  OFFICE_AGENT_LONG_TURN_CHARS,
+  OFFICE_AGENT_USER_THROTTLED,
+  DEFAULT_OFFICE_AGENT_LEDGER_DIR,
+  ChatDeleter,
+  adjustmentResult,
+  contractResult,
+  deleteOfficeAgentChats,
+  listOfficeAgentChats,
+  noteOfficeAgentUsedUp,
+  officeAgentChatDeletionsSettled,
+  officeAgentChatSignal,
+  officeAgentContractSignal,
+  officeAgentEffort,
+  officeAgentHistoryList,
+  officeAgentModelFor,
+  officeAgentRefuses,
+  officeAgentUsedUp,
+  parseThought,
+  readOfficeAgentContract,
+  refreshOfficeAgentAllowance,
+  resetOfficeAgentChatTracking,
+  resetOfficeAgentContracts,
+  resetOfficeAgentEfforts,
+  restOfMessage,
+  resultOfStatus,
+  trackOfficeAgentChats,
+  type OfficeAgentApp,
+  type OfficeAgentContractEntry,
+  type OfficeAgentModel,
+  type OfficeAgentSessionOptions,
+} from "./office-agent.js";
+
+export {
+  EXCEL_AGENT,
+  EXCEL_CLIENT,
+  EXCEL_EMPTY_WORKBOOK,
+  EXCEL_MODELS,
+  EXCEL_NO_FINANCE_TOOLS,
+  EXCEL_NO_WORKBOOK,
+  excelScriptResult,
+} from "./excel-agent.js";
+
+export { EXCEL_FLIGHTS } from "./excel-flights.js";
+
+export {
+  WORD_AGENT,
+  WORD_CLIENT,
+  WORD_EMPTY_DOCUMENT_HTML,
+  WORD_FLIGHTS,
+  WORD_MODELS,
+} from "./word-agent.js";
+
+export {
   BACKENDS,
   defaultBackend,
   enabledBackends,
+  enabledOfficeAgents,
   formatModelId,
   formatWindow,
+  isRuntimeBackend,
   listModelEntries,
+  officeAgentFor,
+  priorityAccessFallbackModel,
   resolveModelRoute,
   runtimeModelFor,
   type Backend,
   type ModelEntry,
   type ModelRoute,
+  type OfficeBackend,
+  type RuntimeBackend,
 } from "./backends.js";
 
 export {

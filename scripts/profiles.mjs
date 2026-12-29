@@ -199,7 +199,7 @@ export async function cmdSetDefault(name, opts = {}) {
 export async function cmdUsage({ profilesFile, names: wanted = ["all"] } = {}) {
   const path = profilesFile ?? (await resolveProfilesFile());
   const { loadProfilesConfig } = await proxyLib();
-  const { profileAccount, readMetering, METERED_BUDGETS, meteredAllowance } = await core();
+  const { profileAccount, readMeteringSnapshot, METERED_BUDGETS, meteredAllowance } = await core();
   const config = loadProfilesConfig(path);
   const all = Object.keys(config.profiles);
   if (all.length === 0) return ["No profiles configured."];
@@ -217,7 +217,7 @@ export async function cmdUsage({ profilesFile, names: wanted = ["all"] } = {}) {
       const label = METERED_BUDGETS[budget]?.label ?? budget;
       lines.push(`${name}: ${label} used by this proxy: ${u.dayUsed} on ${u.day}, ${u.weekUsed} since ${u.week}`);
     }
-    const snap = readMetering(scope);
+    const snap = readMeteringSnapshot(scope);
     if (!snap) {
       lines.push(`${name}: no metering recorded yet (run a paid-scenario turn).`);
       continue;

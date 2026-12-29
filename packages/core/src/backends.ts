@@ -1,4 +1,9 @@
+import { meteredBudgetOf, PRIORITY_ACCESS_FALLBACK_ENV } from "./copilot.js";
 import { createLogger } from "./log.js";
+import type { MeteredBudget } from "./priority-access.js";
+import { officeAgentModelFor, type OfficeAgentApp } from "./office-agent.js";
+import { EXCEL_AGENT } from "./excel-agent.js";
+import { WORD_AGENT } from "./word-agent.js";
 
 const log = createLogger("backends");
 
@@ -10,17 +15,45 @@ const log = createLogger("backends");
 // longer turn than Chat does (GPT-6.2 Sol answered about 885k tokens in one
 // turn, Chat's GPT-6.x about 272k) and isn't under Chat's per-user throttle,
 // but every turn is charged to the account's Copilot credits (docs/hypotheses.md
-// §48).
+// §48). `word` is Word for the web's Copilot pane, whose agent runs on AugLoop's
+// OfficeAgent workflow (office-agent.ts, word-agent.ts): a premium account's
+// turns on its Opus 5.5, Opus 5, Opus 4.8, Sonnet 5.5 and GPT-6.2 Sol count on
+// allowances of Word's own, apart from the `chat` backend's (docs/hypotheses.md
+// §78). `excel` is Excel for the web's pane, on the same workflow
+// (excel-agent.ts), with Excel's own picker and allowances (§82).
 //
 // A model ID names its backend in parentheses, then the tokens one turn has been
 // seen to carry and whether turns cost credits: `gpt-6.2-sol(chat)_272k`,
-// `gpt-6.2-sol(cowork)_885k_credit`. Only the parentheses route; the rest is
+// `gpt-6.2-sol(cowork)_885k_credit`. An Office app's ID doesn't name the tokens,
+// because an ID is permanent and that number can change: `claude-opus-5.5(word)`,
+// `claude-fable-5.2(excel)_credit`. Only the parentheses route; the rest is
 // information, so a client may send `gpt-6.2-sol(cowork)` or an ID with stale
 // suffixes. An ID without parentheses is a Chat model, as before, unless
 // M365_DEFAULT_BACKEND moves it.
 
-export type Backend = "chat" | "cowork" | "code";
-export const BACKENDS: readonly Backend[] = ["chat", "cowork", "code"];
+/** The backends that are an Office app's Copilot agent (office-agent.ts). */
+export type OfficeBackend = "word" | "excel";
+export type Backend = "chat" | "cowork" | "code" | OfficeBackend;
+export const BACKENDS: readonly Backend[] = ["chat", "cowork", "code", "word", "excel"];
+
+/** The backends that run on the Copilot agent runtime (aether.ts). */
+export type RuntimeBackend = "cowork" | "code";
+export function isRuntimeBackend(backend: Backend): backend is RuntimeBackend {
+  return backend === "cowork" || backend === "code";
+}
+
+/** Each Office app's backend, and what its pane sends that is the app's own. */
+const OFFICE_AGENTS: ReadonlyMap<string, OfficeAgentApp> = new Map([WORD_AGENT, EXCEL_AGENT].map((app) => [app.backend, app]));
+
+/** The Office app behind a backend, when the backend is an app's Copilot agent. */
+export function officeAgentFor(backend: string): OfficeAgentApp | undefined {
+  return OFFICE_AGENTS.get(backend);
+}
+
+/** The Office apps whose backends M365_BACKENDS enables. */
+export function enabledOfficeAgents(): OfficeAgentApp[] {
+  return enabledBackends().map(officeAgentFor).filter((app): app is OfficeAgentApp => app !== undefined);
+}
 
 function isBackend(name: string): name is Backend {
   return (BACKENDS as readonly string[]).includes(name);
@@ -28,10 +61,10 @@ function isBackend(name: string): name is Backend {
 
 /**
  * The backends whose models `/v1/models` lists (M365_BACKENDS, a comma list;
- * default all three). A request may name `cowork` or `code` only when it's
- * listed: `M365_BACKENDS=chat` keeps a proxy off the credit-charged runtime.
- * Chat requests are always served, and an ID without a backend stays on Chat
- * unless M365_DEFAULT_BACKEND moves it (defaultBackend).
+ * default all of them). A request may name `cowork`, `code`, `word` or `excel`
+ * only when it's listed: `M365_BACKENDS=chat` keeps a proxy off the credit-charged
+ * runtime and off Word's and Excel's allowances. Chat requests are always served, and an ID without
+ * a backend stays on Chat unless M365_DEFAULT_BACKEND moves it (defaultBackend).
  */
 export function enabledBackends(): Backend[] {
   const raw = process.env.M365_BACKENDS?.trim();
@@ -68,7 +101,7 @@ export function defaultBackend(): Backend {
 
 /** One model on one backend, as `/v1/models` lists it. */
 export interface ModelEntry {
-  /** The proxy's model ID, without suffixes: a Chat model ID, or the Chat name of an agent-runtime model. */
+  /** The proxy's model ID, without suffixes: a Chat model ID, the Chat name of an agent-runtime model, or an Office app's model ID (word-agent.ts, excel-agent.ts). */
   base: string;
   backend: Backend;
   /** Tokens (o200k) one turn has been seen to carry; absent when not measured. */
@@ -77,6 +110,8 @@ export interface ModelEntry {
   credits: boolean;
   /** The agent runtime's ID for the model (`cowork` and `code`). */
   runtimeModel?: string;
+  /** The ID an Office app's agent takes for the model, its turn's `selectedModel` (`word`, `excel`). */
+  officeModel?: string;
 }
 
 // Chat models, one per model rather than per alias. Windows from docs/
@@ -84,8 +119,8 @@ export interface ModelEntry {
 // ~291k (its standard 272k window); GPT-6 Think Deeper 81k and not 97k; the
 // Claude models 2M characters (~645k tokens, Sonnet 5 refused 2.6M; Sonnet 5.5
 // and Fable refused ~806k tokens); GPT-6.3 Astra read ~1M tokens in one turn
-// but kept ~272k across turns (§73 F213). Opus 5.5, Sonnet 4.6 and GPT-6.2
-// weren't measured and take their family's number; GPT-5.x has none.
+// but kept ~272k across turns (§73 F213). Opus 5.5, Sonnet 4.6, Sonnet 5.6 and
+// GPT-6.2 weren't measured and take their family's number; GPT-5.x has none.
 // "Uses credits" is the web picker's mark, and StreamHub bills those turns (§45
 // F122). The picker listed GPT-6.3 Astra with it on 2026-12-15 (§73), and its
 // GPT-6.2 item carries none in the selector's reply (§71 F201).
@@ -104,6 +139,7 @@ const CHAT_MODELS: ReadonlyArray<{ base: string; window?: number; credits?: bool
   { base: "gpt-5.5" },
   { base: "claude-opus-5.5", window: 640_000 },
   { base: "claude-opus-4.8", window: 640_000 },
+  { base: "claude-sonnet-5.6", window: 640_000 },
   { base: "claude-sonnet-5.5", window: 640_000 },
   { base: "claude-sonnet-5", window: 640_000 },
   { base: "claude-sonnet-4.6", window: 640_000 },
@@ -121,7 +157,10 @@ const CHAT_MODELS: ReadonlyArray<{ base: string; window?: number; credits?: bool
 // Fast refused 891,591 too, so every GPT model takes 885k. Opus 5.5 and Sonnet
 // 5.5 answered 1.6M characters (~645k), and Sonnet 5.5 refused 2.0M. The Fast
 // variants serve the same models faster and take their numbers. Code is the
-// same runtime.
+// same runtime. On 2026-12-22 the catalog listed Opus 5.6 and Sonnet 5.6, with
+// no Fast variant, and no longer Sonnet 5.5, which it still serves (§80 F244).
+// Their windows aren't measured, so they carry the 5.5 models' 640k (H80a): with
+// none, `/v1/models` would advertise 1,000,000 tokens.
 const RUNTIME_MODELS: ReadonlyArray<{ base: string; runtimeModel: string; window?: number }> = [
   { base: "gpt-6.2-sol", runtimeModel: "gpt-6.2-sol", window: 885_000 },
   { base: "gpt-6.2-sol-substrate", runtimeModel: "gpt-6.2-sol-substrate", window: 885_000 },
@@ -129,8 +168,10 @@ const RUNTIME_MODELS: ReadonlyArray<{ base: string; runtimeModel: string; window
   { base: "gpt-6.2-astra", runtimeModel: "gpt-6.2-astra", window: 885_000 },
   { base: "gpt-6.1-sol", runtimeModel: "gpt-6.1-sol-substrate", window: 885_000 },
   { base: "gpt-5.5", runtimeModel: "gpt-5.5", window: 885_000 },
+  { base: "claude-opus-5.6", runtimeModel: "opus-5.6", window: 640_000 },
   { base: "claude-opus-5.5", runtimeModel: "opus-5.5", window: 640_000 },
   { base: "claude-opus-5.5-fast", runtimeModel: "opus-5.5-fast", window: 640_000 },
+  { base: "claude-sonnet-5.6", runtimeModel: "sonnet-5.6", window: 640_000 },
   { base: "claude-sonnet-5.5", runtimeModel: "sonnet-5.5", window: 640_000 },
 ];
 
@@ -145,14 +186,23 @@ export function runtimeModelFor(model: string): string {
   return runtimeEntry(model)?.runtimeModel ?? model.trim();
 }
 
+// An Office app's models are those of its own table (word-agent.ts WORD_MODELS,
+// excel-agent.ts EXCEL_MODELS), named as the models of the `chat` backend are:
+// the name doesn't say which model answers. The ones billed by Copilot credits
+// carry `_credit`, and the app's model contract says whether the account may
+// use them (docs/hypotheses.md §78).
+
 /** `272k`, `640k`, `1m`. */
 export function formatWindow(tokens: number): string {
   return tokens >= 1_000_000 && tokens % 1_000_000 === 0 ? `${tokens / 1_000_000}m` : `${Math.round(tokens / 1000)}k`;
 }
 
-/** The ID `/v1/models` lists for an entry: `<base>(<backend>)[_<window>][_credit]`. */
+/**
+ * The ID `/v1/models` lists for an entry: `<base>(<backend>)[_<window>][_credit]`,
+ * an Office app's without the window (see the notes at the top of this file).
+ */
 export function formatModelId(entry: ModelEntry): string {
-  const window = entry.window ? `_${formatWindow(entry.window)}` : "";
+  const window = entry.window && !officeAgentFor(entry.backend) ? `_${formatWindow(entry.window)}` : "";
   return `${entry.base}(${entry.backend})${window}${entry.credits ? "_credit" : ""}`;
 }
 
@@ -173,6 +223,8 @@ export function listModelEntries(backends: readonly Backend[] = enabledBackends(
   for (const backend of backends) {
     if (backend === "chat") {
       for (const m of CHAT_MODELS) out.push({ base: m.base, backend, window: m.window, credits: !!m.credits });
+    } else if (officeAgentFor(backend)) {
+      for (const m of officeAgentFor(backend)!.models) out.push({ base: m.base, backend, window: m.window, credits: !!m.credits, officeModel: m.selectedModel });
     } else {
       for (const m of runtime) out.push({ base: m.base, backend, window: m.window, credits: true, runtimeModel: m.runtimeModel });
     }
@@ -187,9 +239,9 @@ export interface ModelRoute {
   backend: Backend;
   /**
    * The model behind the suffixes. On Chat, a model ID as getToneForModel and
-   * the rest of the Chat routing take it; on the agent runtime, the model's
-   * Chat name when the table knows it (framing defaults key on it), else the ID
-   * as sent.
+   * the rest of the Chat routing take it; on the agent runtime, the model's Chat
+   * name when the table knows it (framing defaults key on it); on an Office app,
+   * its name in the app's table; else the ID as sent.
    */
   model: string;
   /** The agent runtime's model ID (`cowork` and `code`). */
@@ -199,7 +251,13 @@ export interface ModelRoute {
 }
 
 // `<base>(<backend>)` and any `_<tag>` suffixes after it.
-const SUFFIXED_ID = /^(.+?)\((chat|cowork|code)\)((?:_[a-z0-9.]+)*)$/i;
+const SUFFIXED_ID = new RegExp(`^(.+?)\\((${BACKENDS.join("|")})\\)((?:_[a-z0-9.]+)*)$`, "i");
+
+/** What a backend's turns spend, for the refusal of one that isn't enabled. */
+function backendCost(backend: Backend): string {
+  const app = officeAgentFor(backend);
+  return app ? `its turns can count on the allowances of ${app.name}'s Copilot agent` : "its turns spend Copilot credits";
+}
 
 /**
  * Route a requested model ID to its backend (see the notes at the top of this file).
@@ -211,7 +269,10 @@ export function resolveModelRoute(requested: string, fallback?: Backend): ModelR
   const m = SUFFIXED_ID.exec(id);
   if (!m) {
     const bare = fallback ?? defaultBackend();
-    if (bare !== "chat" && runtimeEntry(id)) return runtimeRoute(requested, bare, id);
+    const app = officeAgentFor(bare);
+    if (app) {
+      if (app.models.some((m) => m.base === id.toLowerCase())) return officeRoute(requested, bare, app, id);
+    } else if (bare !== "chat" && runtimeEntry(id)) return runtimeRoute(requested, bare, id);
     return { requested, backend: "chat", model: id };
   }
   const backend = m[2].toLowerCase() as Backend;
@@ -222,13 +283,48 @@ export function resolveModelRoute(requested: string, fallback?: Backend): ModelR
       requested,
       backend,
       model: base,
-      error: `The ${backend} backend isn't enabled, so ${requested} can't be served: its turns spend Copilot credits. Add it to M365_BACKENDS (now "${enabledBackends().join(",")}").`,
+      error: `The ${backend} backend isn't enabled, so ${requested} can't be served: ${backendCost(backend)}. Add it to M365_BACKENDS (now "${enabledBackends().join(",")}").`,
     };
   }
-  return runtimeRoute(requested, backend, base);
+  const app = officeAgentFor(backend);
+  return app ? officeRoute(requested, backend, app, base) : runtimeRoute(requested, backend, base);
 }
 
 function runtimeRoute(requested: string, backend: Backend, base: string): ModelRoute {
   const entry = runtimeEntry(base);
   return { requested, backend, model: entry?.base ?? base, runtimeModel: entry?.runtimeModel ?? base };
+}
+
+/** An Office app's route for a model: its name in the app's table, or the ID as sent for one the table doesn't know. */
+function officeRoute(requested: string, backend: Backend, app: OfficeAgentApp, base: string): ModelRoute {
+  return { requested, backend, model: officeAgentModelFor(app, base).base };
+}
+
+/**
+ * The model to serve a metered request with once its priority-access budget is
+ * used up, instead of a 429: `M365_OPUS_FALLBACK_MODEL` for Opus 5.5 (typically
+ * `claude-opus-4.8`), `M365_SONNET_FALLBACK_MODEL` for the paid Sonnet (typically
+ * `claude-sonnet-5`). Opt-in, because it swaps the model: the response's
+ * `model` field then names the one that answered. Ignored when it names a
+ * metered model itself or a different backend. Lives here and not in copilot.ts:
+ * copilot.ts importing backends.ts closes a cycle through office-agent.ts.
+ * Null for a budget with no such variable.
+ */
+export function priorityAccessFallbackModel(budget: MeteredBudget): string | null {
+  const name = PRIORITY_ACCESS_FALLBACK_ENV[budget];
+  const v = name ? process.env[name]?.trim() : undefined;
+  if (!v) return null;
+  // A fallback reuses the Chat session, even when bare requests default elsewhere.
+  const route = resolveModelRoute(v, "chat");
+  if (route.backend !== "chat") {
+    log.info(`${name} ignored: priority-access fallback requires Chat, got ${route.backend}`);
+    return null;
+  }
+  // Known tags were stripped by resolveModelRoute. A typo left on a GPT
+  // model would silently select the default tone instead.
+  if (/\([^()]+\)(?:_[a-z0-9.]+)*$/i.test(route.model)) {
+    log.info(`${name} ignored: unrecognized fallback backend`);
+    return null;
+  }
+  return meteredBudgetOf(route.model) ? null : route.model;
 }

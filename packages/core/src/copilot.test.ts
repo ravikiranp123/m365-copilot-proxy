@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach } from "vitest";
+import { describe, expect, it, afterEach, vi } from "vitest";
 import {
   AGENT_CLAUDE_TONES,
   AGENTLESS_TOOL_TONES,
@@ -15,7 +15,6 @@ import {
   meteredBudgetOf,
   gatingBudgetOf,
   PRIORITY_ACCESS_FALLBACK_ENV,
-  priorityAccessFallbackModel,
   isSonnet5Model,
   isSonnet55Model,
   isAgentRouteAlive,
@@ -32,6 +31,7 @@ import {
   toneUsesToolAgent,
   toolRequestUsesAgent,
 } from "./copilot.js";
+import { priorityAccessFallbackModel } from "./backends.js";
 
 const INCLUDED = { scenario: "OfficeWebIncludedCopilot", licenseType: "Starter" };
 const PAID = { scenario: "OfficeWebPaidCopilot", licenseType: "Premium" };
@@ -76,6 +76,17 @@ describe("Sonnet routing — one tone, two models", () => {
       expect(isSonnet5Model(id)).toBe(false);
       expect(getScenarioForModel(id)).toEqual(PAID);
     }
+  });
+
+  it("sends claude-sonnet-5.6 and the strings a client may send for it to the paid Claude_Sonnet, not 4.6 or 5 (§80)", () => {
+    // Since 2026-12-22 the paid scenario's Claude_Sonnet self-IDs as Sonnet 5.6 on some premium accounts (§80 F246).
+    for (const id of ["claude-sonnet-5.6", "claude-sonnet-5.6[1m]", "claude-sonnet-5-6-20261222", "Claude-Sonnet-5.6"]) {
+      expect(getToneForModel(id)).toBe("Claude_Sonnet");
+      expect(isSonnet55Model(id)).toBe(true);
+      expect(isSonnet5Model(id)).toBe(false);
+      expect(getScenarioForModel(id)).toEqual(PAID);
+    }
+    expect(getAvailableModels()).toContain("claude-sonnet-5.6");
   });
 
   it("routes unmapped Sonnet 5 strings a client may send to Sonnet 5, not 4.6 or 5.5", () => {
@@ -473,6 +484,42 @@ describe("MAI Flash (§76)", () => {
   });
 });
 
+describe("priority-access fallback IDs", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("uses the Chat model behind the backend and window tags for both budgets", () => {
+    vi.stubEnv("M365_OPUS_FALLBACK_MODEL", "gpt-6.2-sol(chat)_272k");
+    vi.stubEnv("M365_SONNET_FALLBACK_MODEL", "mai-flash(chat)");
+    expect(priorityAccessFallbackModel("opus")).toBe("gpt-6.2-sol");
+    expect(priorityAccessFallbackModel("sonnet-5.5")).toBe("mai-flash");
+  });
+
+  it("keeps bare fallbacks on Chat and checks the resolved model's budget", () => {
+    vi.stubEnv("M365_DEFAULT_BACKEND", "cowork");
+    vi.stubEnv("M365_OPUS_FALLBACK_MODEL", "gpt-6.2-sol");
+    expect(priorityAccessFallbackModel("opus")).toBe("gpt-6.2-sol");
+    vi.stubEnv("M365_OPUS_FALLBACK_MODEL", "claude-sonnet-5.5(chat)_640k");
+    expect(priorityAccessFallbackModel("opus")).toBeNull();
+  });
+
+  it("does not send an unknown backend tag as a literal Chat model", () => {
+    vi.stubEnv("M365_OPUS_FALLBACK_MODEL", "gpt-6.2-sol(foo)");
+    vi.stubEnv("M365_SONNET_FALLBACK_MODEL", "gpt-6.2-sol(foo)_272k");
+    expect(priorityAccessFallbackModel("opus")).toBeNull();
+    expect(priorityAccessFallbackModel("sonnet-5.5")).toBeNull();
+  });
+
+  it.each(["chat", "chat,cowork,code,word"])("declines non-Chat fallbacks with %s enabled", (backends) => {
+    vi.stubEnv("M365_BACKENDS", backends);
+    vi.stubEnv("M365_OPUS_FALLBACK_MODEL", "gpt-6.2-sol(cowork)_800k_credit");
+    vi.stubEnv("M365_SONNET_FALLBACK_MODEL", "gpt-6.2-sol(code)");
+    expect(priorityAccessFallbackModel("opus")).toBeNull();
+    expect(priorityAccessFallbackModel("sonnet-5.5")).toBeNull();
+    vi.stubEnv("M365_OPUS_FALLBACK_MODEL", "gpt-5.6(word)");
+    expect(priorityAccessFallbackModel("opus")).toBeNull();
+  });
+});
+
 describe("Opus routing", () => {
   afterEach(() => {
     delete process.env.M365_SCENARIO;
@@ -552,6 +599,8 @@ describe("Opus routing", () => {
   it("knows which turns are metered — Opus 5.5's and Sonnet 5.5's, not Opus 4.8's or Sonnet 5's", () => {
     for (const id of ["claude-opus", "claude-opus-5", "claude-opus-5.5", "claude-opus-5[1m]"]) expect(meteredBudgetOf(id)).toBe("opus");
     for (const id of ["claude-sonnet-5.5", "claude-sonnet-5-5-20261001"]) expect(meteredBudgetOf(id)).toBe("sonnet-5.5");
+    // Sonnet 5.6 turns lower the same ClaudeSonnet55Query* keys (§80).
+    for (const id of ["claude-sonnet-5.6", "claude-sonnet-5-6-20261222"]) expect(meteredBudgetOf(id)).toBe("sonnet-5.5");
     for (const id of ["claude-opus-4.8", "claude-opus-4.5", "claude-opus-4-5-20251101", "claude-sonnet-5", "claude-sonnet", "gpt-6-think-deeper"]) {
       expect(meteredBudgetOf(id)).toBeNull();
     }
@@ -561,6 +610,15 @@ describe("Opus routing", () => {
     process.env.M365_SCENARIO = "OfficeWebPaidCopilot";
     expect(meteredBudgetOf("claude-sonnet")).toBe("sonnet-5.5");
     delete process.env.M365_SCENARIO;
+  });
+
+  it.each(["gpt-6.2", "mai-flash"])("accepts %s as the Opus fallback", (model) => {
+    vi.stubEnv("M365_OPUS_FALLBACK_MODEL", model);
+    try {
+      expect(priorityAccessFallbackModel("opus")).toBe(model);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("reads each budget's fallback env var, and refuses a metered model as the fallback", () => {

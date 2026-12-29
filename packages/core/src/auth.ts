@@ -217,7 +217,7 @@ export const browserProfileDir = () => currentAccount().browserProfileDir;
 // ask a Linux browser for it (the device shows as "Unregistered" on Linux, and a policy
 // that requires a registered device refuses the sign-in), so that sign-in needs a macOS
 // or Windows M365_LOGIN_UA.
-const LOGIN_USER_AGENT =
+export const LOGIN_USER_AGENT =
   process.env.M365_LOGIN_UA ??
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
 
@@ -922,7 +922,25 @@ export function loadSecrets(): {
   return null;
 }
 
-export async function getTokenForScope(scopes: string[]): Promise<string | null> {
+// One acquisition per set of scopes at a time: concurrent callers share it. Each
+// conversation with an Office app's agent asks for AugLoop's token when its session
+// opens. When the cache has no such token, or one that has expired or is due for a
+// refresh, several that begin at once would otherwise each acquire one, or, where
+// the silent acquisition fails, each start a browser login on the one browser
+// profile.
+const inflightForScopes = new Map<string, Promise<string | null>>();
+
+export function getTokenForScope(scopes: string[]): Promise<string | null> {
+  const key = [...scopes].sort().join(" ");
+  let inflight = inflightForScopes.get(key);
+  if (!inflight) {
+    inflight = acquireTokenForScope(scopes).finally(() => { inflightForScopes.delete(key); });
+    inflightForScopes.set(key, inflight);
+  }
+  return inflight;
+}
+
+async function acquireTokenForScope(scopes: string[]): Promise<string | null> {
   if (useWam()) {
     return wamAuth().getToken(scopes, interactiveApprovalEnabled() && interactiveAllowed());
   }

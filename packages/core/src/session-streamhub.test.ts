@@ -46,7 +46,8 @@ const fake = vi.hoisted(() => {
 });
 vi.mock("ws", () => ({ default: fake.FakeWs }));
 
-import { CopilotSession } from "./session.js";
+import { allowancesLeft, resetMetering } from "./metering.js";
+import { CopilotSession, readMetering } from "./session.js";
 import { resetNativeModelsCache } from "./native-models.js";
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -539,6 +540,82 @@ describe("native MCP StreamHub variants (F71.24/F71.25)", () => {
     } finally {
       if (prev === undefined) delete process.env.M365_STREAMHUB_STREAMING_MODE;
       else process.env.M365_STREAMHUB_STREAMING_MODE = prev;
+    }
+  });
+});
+
+describe("the metering map (§78 F237)", () => {
+  afterEach(() => {
+    fake.state.sockets.length = 0;
+    resetMetering();
+    for (const name of ["M365_TRANSPORT", "M365_SCENARIO", "M365_LICENSE_TYPE", "M365_SAVE_HISTORY"]) delete process.env[name];
+  });
+
+  const word = { ClaudeOpus55QueryDailyWord: 38, ClaudeOpus55QueryWeeklyWord: 44 };
+  const metering = { ClaudeOpusQueryDaily: { remainingAllowance: 40 }, ClaudeOpus55QueryDailyWord: { remainingAllowance: 38 }, ClaudeOpus55QueryWeeklyWord: { remainingAllowance: 44 } };
+  const throttling = { numUserMessagesInConversation: 1, maxNumUserMessagesInConversation: 600, metering };
+
+  it("readMetering sends one turn on the paid scenario over Chathub, in a temporary chat, whatever the environment says", async () => {
+    Object.assign(process.env, { M365_TRANSPORT: "streamhub", M365_SCENARIO: "OfficeWebIncludedCopilot", M365_LICENSE_TYPE: "Starter", M365_SAVE_HISTORY: "1" });
+    // As M365 answered it on 2026-12-22: no model's reply, and the map in the final item.
+    fake.state.script = [{
+      type: 2,
+      item: {
+        result: { value: "InvalidRequest", errorCode: "InputTokenLimitExceeded", message: "Sorry, I wasn't able to respond to that." },
+        turnState: "Failed", throttling,
+        messages: [{ author: "bot", text: "Sorry, I wasn't able to respond to that.", messageId: "m1", contentOrigin: "BotConnection" }],
+      },
+    }];
+    const deleteChat = vi.fn(async () => true);
+    expect(await readMetering(TOKEN, deleteChat)).toEqual({ ClaudeOpusQueryDaily: 40, ...word });
+    expect(fake.state.sockets).toHaveLength(1);
+    const [ws] = fake.state.sockets;
+    // M365 stores a temporary chat too: the turn's own chat is deleted afterwards, by the ID that its
+    // connection named.
+    expect(deleteChat).toHaveBeenCalledTimes(1);
+    expect(deleteChat).toHaveBeenCalledWith(new URL(ws.url).searchParams.get("ConversationId"));
+    expect(new URL(ws.url).searchParams.get("ConversationId")).toMatch(/^[0-9a-f-]{36}$/);
+    const url = new URL(ws.url);
+    expect(url.pathname).toContain("/m365Copilot/Chathub/");
+    expect(Object.fromEntries(["scenario", "licenseType", "disableMemory"].map((k) => [k, url.searchParams.get(k)]))).toEqual({ scenario: "OfficeWebPaidCopilot", licenseType: "Premium", disableMemory: "1" });
+    expect(ws.sent.find((f: any) => f.target === "chat").arguments[0].tone).toBe("Grok_Auto");
+    expect(allowancesLeft("word")).toEqual(word);
+  });
+
+  it("readMetering has the turn's chat deleted when the turn fails once it had a connection: M365 can have stored it", async () => {
+    fake.state.script = [];
+    const deleteChat = vi.fn(async () => true);
+    const reading = readMetering(TOKEN, deleteChat);
+    reading.catch(() => {});
+    await vi.waitFor(() => expect(fake.state.sockets[0]?.sent.some((f: any) => f.target === "chat")).toBe(true));
+    const [ws] = fake.state.sockets;
+    ws.emit("error", new Error("read ECONNRESET"));
+    await expect(reading).rejects.toThrow("WebSocket error: read ECONNRESET");
+    expect(deleteChat).toHaveBeenCalledTimes(1);
+    expect(deleteChat).toHaveBeenCalledWith(new URL(ws.url).searchParams.get("ConversationId"));
+  });
+
+  it("is taken from any turn that carries one", async () => {
+    fake.state.script = [{ type: 2, item: { result: { value: "Success" }, throttling, messages: [{ author: "bot", text: "pong", messageId: "m1" }] } }];
+    const stream = await new CopilotSession().chat(TOKEN, "hi", "claude-opus");
+    for await (const _ of stream) { /* drain */ }
+    expect(stream.metering).toEqual({ ClaudeOpusQueryDaily: 40, ...word });
+    expect(allowancesLeft("word")).toEqual(word);
+  });
+
+  // §78 F239: a map asked for as a turn ended came 2.2 s later without that turn.
+  it("counts as of the time its turn was sent", async () => {
+    fake.state.script = [{ type: 2, item: { result: { value: "Success" }, throttling, messages: [{ author: "bot", text: "pong", messageId: "m1" }] } }];
+    const sent = Date.parse("2026-12-23T23:59:59Z");
+    vi.useFakeTimers({ toFake: ["Date"], now: sent });
+    try {
+      const stream = await new CopilotSession().chat(TOKEN, "hi", "claude-opus");
+      vi.setSystemTime(sent + 2000); // the final item comes on the next UTC day
+      for await (const _ of stream) { /* drain */ }
+      expect(allowancesLeft("word", sent)).toEqual(word);
+      expect(allowancesLeft("word")).toBeNull();
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

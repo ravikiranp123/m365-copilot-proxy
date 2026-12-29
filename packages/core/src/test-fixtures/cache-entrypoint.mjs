@@ -4,7 +4,9 @@ const core = `import { CachePersistenceError } from ${JSON.stringify(storage)};
 export async function getToken() { throw new CachePersistenceError(Object.assign(new Error("secret-token /private/cache"), { code: process.argv[3], syscall: "rename" })); }
 export function createLogger() { return { info() {}, error() {} }; }
 export function enabledBackends() { return ["chat"]; }
+export function enabledOfficeAgents() { return []; }
 export async function trackRuntimeConversations() { return 0; }
+export async function trackOfficeAgentChats() { return 0; }
 export function validateNativeModels() {}
 export function runInAccount(scope, fn) { return fn(); }`;
 const proxyLib = `export function isNativeMcpEnabled() { return false; }

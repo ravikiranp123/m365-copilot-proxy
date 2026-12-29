@@ -41,7 +41,7 @@ export function recordMetering(metering: Record<string, number> | null | undefin
 }
 
 /** Read a scope's last metering snapshot, or null when it has none. */
-export function readMetering(scope: AccountScope): MeteringSnapshot | null {
+export function readMeteringSnapshot(scope: AccountScope): MeteringSnapshot | null {
   const file = meteringFile(scope);
   if (!existsSync(file)) return null;
   try {

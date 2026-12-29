@@ -19,4 +19,4 @@ export {
   type AccountScope,
 } from "../account-scope.js";
 
-export { recordMetering, readMetering, type MeteringSnapshot } from "../metering-store.js";
+export { recordMetering, readMeteringSnapshot, type MeteringSnapshot } from "../metering-store.js";

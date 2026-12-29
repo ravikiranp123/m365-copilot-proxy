@@ -25,11 +25,14 @@ import {
 import {
   decodeJwt,
   getToneForModel,
+  getTurnRouting,
+  METERING_ROUTE,
   thinkingLevelFor,
   toneUsesWebSearch,
   workIqEnabled,
   type CopilotStream,
   type CapturedImage,
+  type TurnRoute,
 } from "./copilot.js";
 import {
   parseActionConfirmation,
@@ -39,6 +42,8 @@ import {
 } from "./native-actions.js";
 import { createLogger, trunc, FRAME_DIR } from "./log.js";
 import { recordThrottle, recordTurn } from "./turn-budget.js";
+import { deleteChatConversationWhenStored } from "./copilot-history.js";
+import { noteMetering } from "./metering.js";
 import { parseMetering, meteredAllowance, noteMeteringReading, METERED_BUDGETS, type MeteredBudget } from "./priority-access.js";
 import { recordMetering } from "./metering-store.js";
 import { isToolFrame, noteToolFrame } from "./tool-frames.js";
@@ -469,10 +474,9 @@ export interface ChatTurnOptions {
   /** The request's `reasoning_effort`, sent as the turn's `thinkingLevel` when
    *  the tone takes one (copilot.ts `thinkingLevelFor`). */
   reasoningEffort?: string;
-  /** Send this turn on this transport and scenario, agent-less, instead of the
-   *  model's own routing. The metering warmup uses it: only a Chathub turn under
-   *  the paid scenario carries `throttling.metering` (scripts/metering.mjs). */
-  route?: { transport: "chathub" | "streamhub"; scenario: string; licenseType: string };
+  /** Send the turn on this route, agent-less, whatever the model and the environment say
+   *  (`readMetering`, the profiles' metering warmup). */
+  route?: TurnRoute;
 }
 
 export interface CopilotSessionOptions {
@@ -646,6 +650,7 @@ export class CopilotSession {
 
     log.info(`Chat turn ${this._turnCount - 1}: model=${model}, isFirst=${isFirst}, text=${JSON.stringify(trunc(text, 200))}`);
     recordTurn(); // the throttle-avoidance bucket counts what that line counts (turn-budget.ts)
+    const sent = Date.now();
 
     const claims = decodeJwt(token);
     const requestId = crypto.randomUUID();
@@ -657,12 +662,12 @@ export class CopilotSession {
     // 4.8 (premium only) and Opus 5.5, and some tones (`Gpt_6_Reasoning`) serve on
     // the paid one only.
     // See getScenarioForModel / docs §5.
-    const tone = getToneForModel(model);
+    const tone = opts?.route?.tone ?? getToneForModel(model);
     const thinkingLevel = thinkingLevelFor(tone, opts?.reasoningEffort);
     // Native MCP shapes routing and the StreamHub request (native-request.ts);
-    // agent-less turns are unchanged.
+    // agent-less turns are unchanged. A forced route is always agent-less.
     const { nativeMcpAgent, transport, scenario, licenseType, extraVariants } = opts?.route
-      ? { ...opts.route, nativeMcpAgent: false, extraVariants: [] }
+      ? { ...opts.route, nativeMcpAgent: false, extraVariants: [] as string[] }
       : nativeTurnRouting(model, this.agentId, this.nativeMcp);
     const streamHub = transport === "streamhub";
     log.info(`Routing: tone=${tone}${thinkingLevel ? `, thinkingLevel=${thinkingLevel}` : ""}, scenario=${scenario}, licenseType=${licenseType}, transport=${transport}`);
@@ -1324,10 +1329,15 @@ export class CopilotSession {
         metering = parseMetering(t.metering);
         recordMetering(metering);
         noteMeteringReading(metering);
-        for (const [budget, { label }] of Object.entries(METERED_BUDGETS)) {
+        noteMetering(metering, sent);
+        const ofApps: string[] = [];
+        for (const [budget, { label, app }] of Object.entries(METERED_BUDGETS)) {
           const left = meteredAllowance(metering, budget as MeteredBudget);
-          if (left) log.info(`${label} priority access left: ${left.daily ?? "?"} today, ${left.weekly ?? "?"} this week`);
+          if (!left) continue;
+          if (app) ofApps.push(`${label}: ${left.daily ?? "?"}, ${left.weekly ?? "?"}`);
+          else log.info(`${label} priority access left: ${left.daily ?? "?"} today, ${left.weekly ?? "?"} this week`);
         }
+        if (ofApps.length) log.info(`Left of the Office apps' allowances, today and this week: ${ofApps.join("; ")}`);
       };
 
       // A chain-of-thought snapshot (an update's, or the final item's restatement).
@@ -1563,4 +1573,34 @@ export class CopilotSession {
       }
     });
   }
+}
+
+/** How long a turn sent for its metering map may take. One takes 2 to 3 s (docs/hypotheses.md §78 F237). */
+const READING_MS = 60_000;
+
+/**
+ * Send one turn for its metering map, which reaches metering.ts as every turn's
+ * does. It goes on METERING_ROUTE, where M365 refuses it itself, in a temporary
+ * chat, and counts as a turn of the account's like any other. Null when it ends,
+ * is stopped after READING_MS, or loses its connection, without a map. Rejects
+ * when it gets no connection, or when an error ends the turn. M365 stores a
+ * temporary chat too (docs/hypotheses.md §83 F258), so the turn's chat is
+ * deleted from the user's history afterwards, also when the turn failed once it
+ * had a connection: `deleteChat` does that, and nothing waits for it.
+ */
+export async function readMetering(
+  token: string,
+  deleteChat: (conversationId: string) => Promise<unknown> = (conversationId) => deleteChatConversationWhenStored(async () => token, conversationId),
+): Promise<Record<string, number> | null> {
+  const conversationId = crypto.randomUUID();
+  const stream = await new CopilotSession({ conversationId }).chat(token, "Reply with exactly the single word: pong", METERING_ROUTE.tone, AbortSignal.timeout(READING_MS), { route: METERING_ROUTE });
+  try {
+    for await (const _ of stream) { /* the refusal */ }
+  } finally {
+    void deleteChat(conversationId).then(
+      (gone) => { if (gone === false) log.info(`The history didn't name conversation ${conversationId}, of the turn sent for the allowances, as deleted: a chat of it may stay in Copilot history`); },
+      (err: Error) => log.info(`The chat of the turn sent for the allowances may stay in Copilot history: ${err?.message ?? err}`),
+    );
+  }
+  return stream.metering ?? null;
 }

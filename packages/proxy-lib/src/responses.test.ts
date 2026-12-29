@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { formatMessages, parseToolCalls } from "@m365-copilot/core";
 import { CODEX_BRIEF, ResponsesRequest, codexCatalog, isCodexClient, responsesEvents, responsesToChat } from "./responses.js";
 
 // The chat handler's stream, as handleChatCompletion sends it: a role chunk, deltas, the finish chunk with usage.
@@ -108,6 +109,58 @@ describe("responsesToChat", () => {
       { role: "user", content: "<permissions instructions>network on</permissions instructions>" },
       { role: "user", content: "Now test it." },
     ]);
+  });
+
+  it("preserves OpenCode's registered-skill catalog and skill tool in the M365 prompt", () => {
+    const skillCatalog = [
+      "<available_skills>",
+      "skill: pdf — Read, create, and edit PDF files.",
+      "skill: m365-proxy — Manage the local M365 proxy.",
+      "</available_skills>",
+      "When a registered skill applies, load it with the skill tool.",
+    ].join("\n");
+    const skillTool = {
+      type: "function",
+      name: "skill",
+      description: "Load the instructions and resources for an available skill.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string" } },
+        required: ["id"],
+      },
+    };
+    const { chat } = responsesToChat(ResponsesRequest.parse({
+      model: "gpt-6.2-sol",
+      instructions: skillCatalog,
+      input: [{ type: "message", role: "user", content: "Inspect this PDF." }],
+      tools: [skillTool],
+    }));
+
+    expect(chat.messages[0]).toEqual({ role: "system", content: skillCatalog });
+    expect(chat.tools).toEqual([{
+      type: "function",
+      function: {
+        name: "skill",
+        description: skillTool.description,
+        parameters: skillTool.parameters,
+      },
+    }]);
+
+    const prompt = formatMessages(chat.messages, chat.tools, undefined, undefined, "relay");
+    expect(prompt).toContain(skillCatalog);
+    expect(prompt).toContain("```skill\n<id>\n```");
+    expect(prompt).toContain("<harness_system_prompt>");
+    expect(prompt).toContain("I'd like you to guide me through this from my terminal");
+
+    const skillPrompt = formatMessages(chat.messages, chat.tools, undefined, undefined, "relay_skill");
+    expect(skillPrompt).toContain(skillCatalog);
+    expect(skillPrompt).toContain("use the provided `skill` tool");
+    expect(skillPrompt).toContain("guide me through this from my terminal");
+
+    const parsed = parseToolCalls("```skill\nm365-proxy\n```", chat.tools);
+    expect(parsed.toolCalls).toHaveLength(1);
+    expect(parsed.toolCalls[0].function.name).toBe("skill");
+    expect(JSON.parse(parsed.toolCalls[0].function.arguments)).toEqual({ id: "m365-proxy" });
   });
 
   it("passes an image a tool returned on as an image part", () => {
@@ -262,6 +315,51 @@ describe("Codex catalog", () => {
     const efforts = (m: Record<string, unknown>) => (m.supported_reasoning_levels as { effort: string }[]).map((l) => l.effort);
     expect(efforts(models[0])).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(models.map((m) => m.input_modalities)).toEqual([["text", "image"], ["text"], ["text"], ["text", "image"]]);
+  });
+
+  it("gives a Word model a window at which Codex compacts before Word's agent puts a summary in the conversation's place, at most the one measured for one turn (§78 F234)", () => {
+    delete process.env.M365_CODEX_CONTEXT_WINDOW;
+    const word = (id: string, model: string, measured?: number) => ({ id, x_m365_backend: "word", x_m365_model: model, ...(measured ? { x_m365_measured_window: measured } : {}) });
+    const { models } = codexCatalog([
+      word("auto(word)", "auto", 620_000),
+      word("claude-opus-5.5(word)", "claude-opus-5.5", 620_000),
+      word("claude-fable-5.2(word)_credit", "claude-fable-5.2"),
+      word("gpt-6.1-sol(word)", "gpt-6.1-sol", 850_000),
+      word("gpt-6.2-sol(word)", "gpt-6.2-sol", 388_000), // no longer turn was tried on it
+    ]);
+    expect(models.map((m) => m.context_window)).toEqual([375_000, 375_000, 375_000, 650_000, 388_000]);
+    // An ID without a backend that M365_DEFAULT_BACKEND sends to Word's agent gets the same one.
+    process.env.M365_DEFAULT_BACKEND = "word";
+    expect(codexCatalog([{ id: "gpt-6.1-sol" }, { id: "gpt-6.2-sol" }]).models.map((m) => m.context_window)).toEqual([650_000, 388_000]);
+    process.env.M365_CODEX_CONTEXT_WINDOW = "300000";
+    expect(codexCatalog([word("auto(word)", "auto", 620_000)]).models[0].context_window).toBe(300_000);
+  });
+
+  it("gives an Excel model the window of its family, as a Word model, when one turn was seen to hold more", () => {
+    // Excel's Auto and Sonnet 5.5 had a summary in place of a conversation's first turns between 375,000 and 400,000 of the proxy's estimated tokens (docs/hypotheses.md §82 F254).
+    delete process.env.M365_CODEX_CONTEXT_WINDOW;
+    const excel = (id: string, model: string, measured?: number) => ({ id, x_m365_backend: "excel", x_m365_model: model, ...(measured ? { x_m365_measured_window: measured } : {}) });
+    const { models } = codexCatalog([
+      excel("auto(excel)", "auto", 620_000),
+      excel("claude-sonnet-5.5(excel)", "claude-sonnet-5.5", 620_000),
+      excel("claude-fable-5.1(excel)_credit", "claude-fable-5.1"),
+      excel("gpt-6.2-sol(excel)", "gpt-6.2-sol", 850_000),
+      excel("gpt-5.5(excel)", "gpt-5.5", 850_000),
+    ]);
+    expect(models.map((m) => m.context_window)).toEqual([375_000, 375_000, 375_000, 650_000, 650_000]);
+    process.env.M365_DEFAULT_BACKEND = "excel";
+    expect(codexCatalog([{ id: "gpt-6.2-sol" }, { id: "claude-opus-5" }]).models.map((m) => m.context_window)).toEqual([650_000, 375_000]);
+  });
+
+  it("gives a Word model the levels Word's agent takes, whatever levels the `chat` backend's model of that name has", () => {
+    const [word, chat] = codexCatalog([
+      { id: "claude-sonnet-5(word)", x_m365_backend: "word", x_m365_model: "claude-sonnet-5" },
+      { id: "claude-sonnet-5(chat)_640k", x_m365_backend: "chat", x_m365_model: "claude-sonnet-5", input_modalities: ["text", "image"] },
+    ]).models;
+    const efforts = (m: Record<string, unknown>) => (m.supported_reasoning_levels as { effort: string }[]).map((l) => l.effort);
+    expect(efforts(word)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(efforts(chat)).toEqual(["low", "medium", "high"]);
+    expect(word.input_modalities).toEqual(["text"]);
   });
 
   it("treats an ID without a backend as M365_DEFAULT_BACKEND sends it", () => {

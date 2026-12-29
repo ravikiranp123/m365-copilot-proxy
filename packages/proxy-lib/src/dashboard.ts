@@ -15,7 +15,7 @@ import {
   meteredCapacity,
   profileAccount,
   readLedger,
-  readMetering,
+  readMeteringSnapshot,
 } from "@m365-copilot/core";
 import { auxConfig, auxPool } from "./aux-pool.js";
 import { conversationsFile, loadProfilesConfig, parsePin, profilesFile } from "./profile-registry.js";
@@ -166,10 +166,10 @@ export function dashboardState(env: NodeJS.ProcessEnv = process.env, now = new D
   const profiles = Object.entries(config.profiles).map(([name, entry]) => {
     const scope = profileAccount(name);
     const ledger = readLedger(scope);
-    const snap = readMetering(scope);
+    const snap = readMeteringSnapshot(scope);
     const budgets: DashboardState["profiles"][number]["budgets"] = [];
     for (const [budget, meta] of Object.entries(METERED_BUDGETS) as Array<[Budget, (typeof METERED_BUDGETS)[Budget]]>) {
-      if (credit.has(budget)) continue;
+      if (credit.has(budget) || meta.app) continue; // an Office app's counters aren't Chat's budgets
       const left = meteredAllowance(snap?.metering, budget);
       const cap = meteredCapacity(snap?.metering, budget);
       const used = ledger.usage[meta.usageKey] ?? ledger.usage[budget];

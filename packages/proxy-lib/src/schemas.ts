@@ -62,6 +62,9 @@ export const ChatCompletionRequest = z.object({
   stream_options: z.object({ include_usage: z.boolean().optional() }).optional(),
   temperature: z.number().optional(),
   max_tokens: z.number().optional(),
+  // The newer name of max_tokens (pi sends this one; OpenAI's spec allows null). M365 has
+  // no output setting; a "length" answer reports it as reached (handler.ts, usage).
+  max_completion_tokens: z.number().nullish(),
   tools: z.array(ToolDefinition).optional(),
   tool_choice: z.union([
     z.enum(["auto", "none", "required"]),
@@ -76,8 +79,9 @@ export const ChatCompletionRequest = z.object({
   // message apart (see SessionPool).
   prompt_cache_key: z.string().optional(),
   user: z.string().optional(),
-  // OpenAI's reasoning effort. The agent runtime (Cowork, Code) takes it as the
-  // model's effort; Chat as the `thinkingLevel` of a tone that has levels
-  // (core's `thinkingLevelFor`), and ignores it for the other tones.
+  // OpenAI's reasoning effort. The agent runtime (Cowork, Code) and an Office
+  // app's agent take it as the model's effort; Chat as the `thinkingLevel` of a
+  // tone that has levels (core's `thinkingLevelFor`), and ignores it for the
+  // other tones.
   reasoning_effort: z.string().optional(),
 });
