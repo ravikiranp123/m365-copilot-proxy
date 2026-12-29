@@ -1961,7 +1961,7 @@ with `financeAgentClientTools: {tools: []}` there. The proxy answers it with `{"
 `appMetadata.excel.financeAgentClientTools.tools` as `{name, description, inputSchema}` (or returned from
 `discover_capabilities` as `{tools: […]}`) are offered to the model, and each call comes to the client as an
 `InvokeFunction` with `namespace: "finance_agent_client"`, the tool's name as `functionName` and its arguments as
-`argumentsJson`, one call at a time. The client answers with an MCP `CallToolResult`, `contentType:
+`argumentsJson`, mostly one call at a time (two or three at once seen in harness turns, §87 F271). The client answers with an MCP `CallToolResult`, `contentType:
 "application/json"`, `{"content": [{"type": "text", "text": …}], "isError": false}`; any other shape reaches the
 model as an error or as `{}`. A call has 60 s (`timeoutMs: 60000`, which the tool's definition doesn't change). An
 OpenAI-shaped list (`{type: "function", function}`) isn't read. Six calls in one turn ran a coding task on `Auto`,

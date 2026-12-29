@@ -23,7 +23,7 @@ profile's account, and each profile's Excel allowances are counted apart.
 
 | model | route with the setting on | why |
 |---|---|---|
-| `auto(excel)`, `claude-sonnet-5.5(excel)`, `claude-opus-5.5(excel)`, `claude-opus-5(excel)` | native | called pi's tools and fixed the test (9 of 9 runs on accounts that serve the model) |
+| `auto(excel)`, `claude-sonnet-5.5(excel)`, `claude-opus-5.5(excel)`, `claude-opus-5(excel)` | native | called the harness's tools and fixed the test: pi 9 of 9, omp 2 of 2, Claude Code 2 of 2 (on accounts that serve the model) |
 | `gpt-5.5(excel)`, `gpt-5.6(excel)`, `gpt-6.1-sol(excel)`, `gpt-6.2-sol(excel)` | prompt | with a harness's system prompt they called none of the listed tools (0 of 24), and said they can't reach the user's machine |
 | every `(word)` model | prompt | Word's agent reads no tool list |
 
@@ -46,7 +46,7 @@ sequenceDiagram
   C->>A: ExecutionCorrelatedClientResponse: CallToolResult
   A->>C: InvokeFunction finance_agent_client.read_file {"path":"notes.txt"}
   C->>A: CallToolResult
-  Note over C,A: one call at a time, each after the answer to the one before
+  Note over C,A: often one call at a time; sometimes two or three at once (the proxy hands them to the client in turn)
   A->>C: the reply (OfficeAgentAnnotation, messageType Chat)
 ```
 
@@ -128,7 +128,9 @@ its only native-tool route to Sonnet 5.5.
   The proxy doesn't work around it: a harness that backgrounds long commands (omp) answers in time.
 - **No call cap.** One turn made 200 sequential calls.
 - **Excel only.** Word's agent ignored the same list under `appMetadata.excel` and `appMetadata.word`.
-- **One call at a time.** Each call comes after the answer to the one before; there are no parallel calls.
+- **Calls in turn.** Most calls come after the answer to the one before. In every omp and Claude Code run the agent also sent
+  two or three at once (two `read`s; an `edit` and the test run); the proxy holds both and returns them to the client one
+  response at a time, in the order they came.
 - **Each answered turn counts once** on the model's Excel allowance (API doc §15), however many calls it makes.
 
 ## Reasoning effort

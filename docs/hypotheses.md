@@ -12562,7 +12562,7 @@ whose file holds a made-up word. The protocol is in the API doc, §15 (Excel, *C
 | `{type: "function", function: {…}}` | `finance_agent_client.discover_capabilities`, and no tool | that it has no such tool |
 | none, and `discover_capabilities` answered with the first shape | `discover_capabilities`, then `read_file` | the word |
 
-The calls come one at a time, each after the answer to the one before, in the namespace
+The calls came one at a time in these turns, each after the answer to the one before (F271 has two at once), in the namespace
 `finance_agent_client` and under the tool's own name. Only an MCP `CallToolResult` as JSON reached the model as
 the tool's text: as plain text the model called the tool's answer an internal error (3 turns of 3), and as
 `{result}`, a JSON string or `{output, success}` it read `{}` (3 of 3).
@@ -12618,7 +12618,7 @@ prompt in the probe (3 of 3), and they and `ClaudeSlot6` through pi (4 of 4).
 
 **Shipped:** a GPT entry's tool requests keep the prompt route, where `GPT56` fixed the test through pi (1 of 1).
 
-### F271 — through pi, the Claude entries fixed the test with the client's tools, on both kinds of account and with profiles on 🟢 (n=11)
+### F271 — through pi, omp and Claude Code, the Claude entries fixed the test with the client's tools, on both kinds of account and with profiles on 🟢 (n=15)
 
 The proxy holds each call, pi runs it and sends the result, and the agent's turn goes on with it: three to
 five calls (`ls`/`cat`, `edit`, the test), one Excel turn, 25 to 41 s, and the test passed. On a premium
@@ -12627,6 +12627,13 @@ the Sonnet 5.5 entry (2 of 2); with `M365_PROFILES=1`, `Auto` on the default pro
 under the `h2564/` and `ravi/` prefixes (3 of 3), each turn on that profile's account. The proxy now puts the
 harness's system prompt after the conversation on these turns, with a sentence that the task's files are on
 the user's machine and the tools reach them.
+
+The same task through omp and through Claude Code (`/v1/messages`) on a premium account, each with its own
+tools: the Sonnet 5.5 entry and `Auto` fixed the test on both (4 of 4, 29 to 44 s, three to five calls). Their
+tools went in as they came (omp's `read`/`edit`/`bash`, its edit in its own patch format; Claude Code's
+`Bash`/`Edit` with `file_path`/`old_string`/`new_string`). In each of the four turns the agent sent two or three
+calls at once, 1 to 10 ms apart (two `read`s; an edit and the test run after it; two `Read`s and a test run); the proxy holds both and hands
+them to the client one response at a time, in the order they came, so the test ran after the edit.
 
 On the non-premium account `ClaudeSlot6` and `Opus5` ended every turn in the agent's generic failure
 (`AgentDisengaged`), with the client's tools and without them (5 turns): the account's Excel serves no Opus,
