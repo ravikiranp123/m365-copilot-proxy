@@ -12576,8 +12576,7 @@ Each call carries `timeoutMs: 60000`. An answer sent after 90 s reached the mode
 timeout in the tool's definition (`timeoutMs`, `timeout`, `annotations.timeoutMs`) didn't change it (1 turn
 each).
 
-**Not built:** the `excel` backend still sends an empty list and drives tools by prompt.
-docs/excel-native-tools.md has what building it takes.
+**Shipped** (F271): the native path takes these calls with `M365_EXCEL_NATIVE_TOOLS=1`.
 
 ### F267 — Word's agent read no tool list, and naming our agent as a plugin reached no MCP server 🔴 (n=5)
 
@@ -12598,6 +12597,41 @@ place of the prompt, and with an edit whose text had to come from `tools.read_fi
 1). The agent asked for the document and nothing else in each, and answered that it can't reach the project
 from Word.
 
+### F269 — a turn ran 200 calls of the client's tools, on a conversation's first turn 🟢 (n=1)
+
+`GPT55` was asked to call an `echo` tool 200 times in order, in a new conversation. The agent made 200 calls,
+`step 1` to `step 200`, each after the answer to the one before, and the reply was "200" (851 s). The `chat`
+backend's native turns stop at 20 or 100 calls (docs/native-mcp.md); nothing like that came here, so the
+proxy sets no call limit on these turns.
+
+### F270 — in a harness's coding turn the GPT entries called none of the client's tools, the Claude entries did 🟢 (n=33)
+
+pi's request to fix a failing test, its own four tools listed. Through pi the agent asked for the workbook's
+description and nothing else in 6 turns of 6 on the GPT entries (`GPT55` 3, `GPT56`, `Gpt5Slot9` and
+`Gpt5Slot6` 1 each), each answering that it can't reach files on the user's machine. With pi's prompt in the
+probe, `GPT55` called none in 18 more turns: pi's tools and the tools under other names (3 each), the probe's six (4),
+pi's system prompt renamed, cut to its first 900 characters, without its tool list, and in the user's voice
+(1 each), and `GPT56` with the request ahead of the tool sentence or after it (2 each). `GPT55` called them
+without pi's system prompt and with the request before it (1 turn each); the second arrangement got no call
+in 3 later turns with the text the proxy sent. `Opus5`, `Auto` and the Sonnet 5.5 entry called the tools with pi's whole
+prompt in the probe (3 of 3), and they and `ClaudeSlot6` through pi (4 of 4).
+
+**Shipped:** a GPT entry's tool requests keep the prompt route, where `GPT56` fixed the test through pi (1 of 1).
+
+### F271 — through pi, the Claude entries fixed the test with the client's tools, on both kinds of account and with profiles on 🟢 (n=11)
+
+The proxy holds each call, pi runs it and sends the result, and the agent's turn goes on with it: three to
+five calls (`ls`/`cat`, `edit`, the test), one Excel turn, 25 to 41 s, and the test passed. On a premium
+account `Opus5`, `Auto`, the Sonnet 5.5 entry and `ClaudeSlot6` (4 of 4); on a non-premium account `Auto` and
+the Sonnet 5.5 entry (2 of 2); with `M365_PROFILES=1`, `Auto` on the default profile and the Sonnet 5.5 entry
+under the `h2564/` and `ravi/` prefixes (3 of 3), each turn on that profile's account. The proxy now puts the
+harness's system prompt after the conversation on these turns, with a sentence that the task's files are on
+the user's machine and the tools reach them.
+
+On the non-premium account `ClaudeSlot6` and `Opus5` ended every turn in the agent's generic failure
+(`AgentDisengaged`), with the client's tools and without them (5 turns): the account's Excel serves no Opus,
+whatever the contract says.
+
 ### Open
 
 - **H87a** — a plugin in the tenant's plugin registry (GA in Word and Excel on Dec 15) reaches Word's agent as
@@ -12605,5 +12639,3 @@ from Word.
   Probe: publish the harness as a registry plugin, observe Word's pane with it on, send that entry. Falsified
   by no `/mcp` request with the pane's own entry. A headless browser couldn't observe the pane on Dec 29: the
   documents asked for a new sign-in, which stopped at a passkey page.
-- **H87b** — F266 holds through a harness: the proxy holds the agent's call, returns `tool_calls`, and answers
-  the call with the next request's tool result within the 60 s. The probe answered in-process.

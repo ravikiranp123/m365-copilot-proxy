@@ -1966,7 +1966,8 @@ with `financeAgentClientTools: {tools: []}` there. The proxy answers it with `{"
 model as an error or as `{}`. A call has 60 s (`timeoutMs: 60000`, which the tool's definition doesn't change). An
 OpenAI-shaped list (`{type: "function", function}`) isn't read. Six calls in one turn ran a coding task on `Auto`,
 `GPT56`, `ClaudeSlot6` and the Sonnet 5.5 entry, on a premium and a non-premium account. Word's agent read no
-such list (§87 F267).
+such list (§87 F267). The proxy uses this channel for native tool calls with `M365_EXCEL_NATIVE_TOOLS=1`
+([excel-native-tools.md](excel-native-tools.md)).
 
 In the 423 turns of §82 that carried a client's tools in the prompt (the fenced framing, with an empty tool list
 in the signal), the agent asked for the describing script once each and for nothing else.

@@ -4,9 +4,31 @@ Excel's Copilot agent can call a client's own tools. The client lists them in th
 asks the client to run each call over the same AugLoop connection, and the model answers with the results.
 Nothing else is needed: no declarative agent, no `/mcp` endpoint, no public tunnel, no admin install.
 
-> **Status (2026-12-29):** measured with a probe (docs/hypotheses.md §87 F266), not built into the proxy. The
-> `excel` backend still sends an empty tool list and drives tools by prompt (fenced blocks). Word's agent reads
-> no such list (§87 F267).
+> **Status (2026-12-29):** built, off by default. With `M365_EXCEL_NATIVE_TOOLS=1` a tool request on a
+> Claude-family `(excel)` model (`auto`, `claude-sonnet-5.5`, `claude-opus-5.5`, `claude-opus-5`) takes this
+> path; the GPT entries and every `(word)` model keep the prompt route (fenced blocks). Verified through pi
+> (docs/hypotheses.md §87 F269–F271). Word's agent reads no such list (§87 F267).
+
+## Turning it on
+
+```sh
+M365_EXCEL_NATIVE_TOOLS=1 m365-proxy
+```
+
+Then point the harness at an `(excel)` model, for example `claude-sonnet-5.5(excel)`. Nothing else is needed:
+no agent ID, no key file, no tunnel. With `M365_PROFILES=1`, `<profile>/claude-sonnet-5.5(excel)` runs on that
+profile's account, and each profile's Excel allowances are counted apart.
+
+### Which models
+
+| model | route with the setting on | why |
+|---|---|---|
+| `auto(excel)`, `claude-sonnet-5.5(excel)`, `claude-opus-5.5(excel)`, `claude-opus-5(excel)` | native | called pi's tools and fixed the test (9 of 9 runs on accounts that serve the model) |
+| `gpt-5.5(excel)`, `gpt-5.6(excel)`, `gpt-6.1-sol(excel)`, `gpt-6.2-sol(excel)` | prompt | with a harness's system prompt they called none of the listed tools (0 of 24), and said they can't reach the user's machine |
+| every `(word)` model | prompt | Word's agent reads no tool list |
+
+On a non-premium account `claude-opus-5.5(excel)` and `claude-opus-5(excel)` fail every turn, with tools or
+without (`AgentDisengaged`); that is the account's Excel, not this path.
 
 ## How it works
 
@@ -72,6 +94,16 @@ The client answers it as it answers `excel.executeScript` (API doc §15), with o
 | plain text (`text/plain`) | "an internal error" |
 | `{"result": ...}`, a JSON string, `{"output": ..., "success": true}` | `{}` |
 
+## How the proxy builds the turn
+
+- The request's tools go in the list above, as MCP tools.
+- The prompt is the conversation first, then one sentence saying the task's files are on the user's machine
+  and the listed tools reach them, then the harness's system prompt as context. Put first, the system prompt
+  read as an instruction to work in the agent's own workspace, and no tool was called.
+- Each call is held on the native path's bridge (`McpToolBridge`), returned to the client as `tool_calls`, and
+  answered with the next request's `role: tool` result, as on the `chat` backend's native path.
+- No call limit and no rollover: one turn ran 200 calls (§87 F269).
+
 ## What was measured
 
 The six-step task of the native-tools check (write, read, edit, list, grep, `wc -c`), with six tools listed and
@@ -93,8 +125,8 @@ its only native-tool route to Sonnet 5.5.
 
 - **60 s a call.** Every call carries `timeoutMs: 60000`. An answer sent after 90 s reached the model as an
   error; a timeout in the tool's definition (`timeoutMs`, `timeout`, `annotations.timeoutMs`) changed nothing.
-  A client tool that can take longer needs to answer within the minute (for example "still running", with a
-  second tool that fetches the result).
+  The proxy doesn't work around it: a harness that backgrounds long commands (omp) answers in time.
+- **No call cap.** One turn made 200 sequential calls.
 - **Excel only.** Word's agent ignored the same list under `appMetadata.excel` and `appMetadata.word`.
 - **One call at a time.** Each call comes after the answer to the one before; there are no parallel calls.
 - **Each answered turn counts once** on the model's Excel allowance (API doc §15), however many calls it makes.
@@ -116,16 +148,5 @@ not a server to host or a URL Microsoft must reach.
 
 MCP is only needed for the `chat` backend's native path ([native-mcp.md](native-mcp.md)), where Microsoft's
 cloud calls the proxy's `/mcp` endpoint, and possibly for a Word plugin route (hypotheses §87 H87a).
-
-## Building it into the proxy (not done)
-
-1. For an `(excel)` model with tools, send them in `financeAgentClientTools.tools` in the MCP shape, and drop the
-   fenced-tool framing for that request.
-2. When a `finance_agent_client.<tool>` call arrives, hold the AugLoop turn, return a `tool_calls` reply to the
-   client, and answer the held call with the `role: tool` result of the next request, as the native MCP path
-   parks a call on its bridge (`McpToolBridge`).
-3. Answer within 60 s, or with a "still running" result and a follow-up tool.
-4. Verify in pi with a real harness: the probe answered every call in-process, without a harness's latency
-   (§87 H87b).
 
 Probe: `.probe-runtime/office-client-tools-probe.mjs` (git-ignored, one turn per variant).
