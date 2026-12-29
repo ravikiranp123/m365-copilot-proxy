@@ -1955,8 +1955,21 @@ pane also has an error answer, `OfficeAgentInvokeFunctionErrorResponse {code, me
 additionalDataJson}` with JSON-RPC codes (`-32601` for a function that the client doesn't have), in place of
 the result one; the proxy doesn't send it. `finance_agent_client.discover_capabilities` is a second function:
 the agent asked for it without the Chat mode when the signal had no `appMetadata` (7 turns of 7), and in none
-with `financeAgentClientTools: {tools: []}` there. The proxy answers it with `{"tools": []}`. In the 423 turns
-that carried a client's tools the agent asked for the describing script once each and for nothing else.
+with `financeAgentClientTools: {tools: []}` there. The proxy answers it with `{"tools": []}`.
+
+**Client tools.** That list is a channel for the client's own tools (hypotheses §87 F266). Tools listed in
+`appMetadata.excel.financeAgentClientTools.tools` as `{name, description, inputSchema}` (or returned from
+`discover_capabilities` as `{tools: […]}`) are offered to the model, and each call comes to the client as an
+`InvokeFunction` with `namespace: "finance_agent_client"`, the tool's name as `functionName` and its arguments as
+`argumentsJson`, one call at a time. The client answers with an MCP `CallToolResult`, `contentType:
+"application/json"`, `{"content": [{"type": "text", "text": …}], "isError": false}`; any other shape reaches the
+model as an error or as `{}`. A call has 60 s (`timeoutMs: 60000`, which the tool's definition doesn't change). An
+OpenAI-shaped list (`{type: "function", function}`) isn't read. Six calls in one turn ran a coding task on `Auto`,
+`GPT56`, `ClaudeSlot6` and the Sonnet 5.5 entry, on a premium and a non-premium account. Word's agent read no
+such list (§87 F267).
+
+In the 423 turns of §82 that carried a client's tools in the prompt (the fenced framing, with an empty tool list
+in the signal), the agent asked for the describing script once each and for nothing else.
 
 **Models.** A premium account's picker on 2026-12-27, and what the contract said of each entry that day:
 

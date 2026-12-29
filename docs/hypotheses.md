@@ -12535,3 +12535,70 @@ the paid scenario does.
   21 s, 4 turns. Every step reached the client as a `[m365-proxy] …` `reasoning_content` line.
 - GPQA q7 on `claude-auto`: `kind=model` (`content_filter=1`), a 502 `content_filtered` with one status
   line, no retry. 1 turn.
+
+---
+
+## 87. Dec 29 2026 — client-declared tools on Excel's agent: native tool calling over AugLoop
+
+**Question.** Can a client's own tools reach the Word or Excel agent natively (the model calls them, the
+client runs them), as the `chat` backend's tools reach M365 through the harness agent's `/mcp` (docs/native-mcp.md)?
+
+Two levers in the signal (API doc §15): Excel's `appMetadata.excel.financeAgentClientTools: {tools}`, which the
+pane sends for Microsoft's Finance Agent add-in, and whose absence has the agent ask the client
+`finance_agent_client.discover_capabilities` (§82 F251); and `capabilities.{skills, connectors, plugins}`, where
+the pane names the tenant's plugins (the plugin registry, GA in Word and Excel on 2026-12-15).
+
+**Method.** `.probe-runtime/office-client-tools-probe.mjs` (throwaway, git-ignored): core's
+`OfficeAgentSession` with the app's function table replaced by one that logs every `InvokeFunction` and answers
+`finance_agent_client.<tool>` itself. One conversation per turn, one turn at a time, 25 s apart, on the ato
+account (premium) unless named; 2026-12-29, 11:11 to 11:40Z. Prompt: use `read_file` on notes.txt and reply
+with its contents (a sentinel), or the six-step coding task of the native-tools check (write, read, edit, list,
+grep, `wc -c` in a temp dir that the probe really works in).
+
+### F266 — Excel's agent calls tools that the client lists, and the client runs them 🟢 (n=14 turns)
+
+| variant (Excel, `Auto`) | what the agent asked the client | reply |
+|---|---|---|
+| `financeAgentClientTools: {tools: []}` (control) | `excel.executeScript` only | "no `read_file` tool is available here" |
+| tools as MCP `{name, description, inputSchema}` | `finance_agent_client.read_file {"path":"notes.txt"}` | used the result |
+| tools as `{name, description, parameters}` | the same, twice (once with `{}`) | used the result |
+| tools as OpenAI `{type: "function", function}` | `finance_agent_client.discover_capabilities`, no tool call | not used: the list wasn't read |
+| no `appMetadata`; `discover_capabilities` answered `{tools: [<MCP shape>]}` | `discover_capabilities`, then `read_file` | used the result |
+
+The namespace is always `finance_agent_client`; the function is the tool's own name; `argumentsJson` is the
+call's arguments, filled from `inputSchema`. **The answer must be an MCP `CallToolResult`**, `contentType:
+"application/json"`, `{"content": [{"type": "text", "text": …}], "isError": false}`: with it the reply was the
+sentinel, exactly. As `text/plain` the model called it "an internal error" (3 of 3); as `{result}`, a JSON
+string or `{output, success}` it read `{}` (3 of 3).
+
+**A whole coding loop runs in one turn.** With six tools listed, each model made the six calls in order, each
+with the right arguments, the client ran them, and the reply was right (4 bytes, `beta`): `Auto`, `GPT56`, the
+Sonnet 5.5 entry and `ClaudeSlot6` (Opus 5.5) on the premium account, and `Auto` and the Sonnet 5.5 entry on a
+non-premium one (h2564), 29 to 51 s a turn. Every call came as its own `InvokeFunction`, after the answer to
+the one before.
+
+**60 s a call, fixed.** Each call carries `timeoutMs: 60000`. An answer held 90 s was an "internal error" to the
+model (the turn ended at 91 s), and `timeoutMs`/`timeout`/`annotations.timeoutMs` in the tool's definition
+changed nothing (the model tried a second path, which failed the same way; 154 s).
+
+### F267 — Word's agent takes no client tool list in the signals tried 🔴 (n=5)
+
+`appMetadata.excel` (Excel's block, with the tools) and `appMetadata.word` (the same under Word's key): the agent
+asked only `word.get_active_document_html` and answered that it couldn't run the steps. `capabilities.plugins`
+naming the ato harness agent (`T_b3fd367b…`, whose remote MCP server is the dev proxy on 4241) as `{id, source:
+"MOS3"}`, `{Id, Source: "MOS3"}` or `{id, type: "DeclarativeAgent", source, enabled}`: no apology, no `/mcp`
+request on 4241, and the model said it had no such file. The shape the pane sends for a registry plugin is
+unknown (no capture of a turn with a plugin on).
+
+### Open
+
+- **H87a** — a plugin published to the tenant's plugin registry (`agentConnectors` remote MCP, or our declarative
+  agent) shows up in the Word pane's `capabilities.plugins`, and naming it there has Word's agent call its MCP
+  server. Probe: publish the dev harness as a registry plugin, capture Word's pane (`m365-gui-capture.mjs`) with
+  it on, replay the entry. Falsified by no `/mcp` request with the pane's own entry.
+- **H87b** — Word's `word.run_js_code` (asked without the Chat mode, §78 F243) is a second client-executed
+  channel: a prompt that says the client's tools are reachable as `await tools.<name>(args)` in that code gets
+  calls. Untested.
+- **H87c** — `excel` native tools survive a harness round trip: the proxy parks the call, returns a
+  `tool_calls` reply, and answers the parked `InvokeFunction` with the next request's tool result within 60 s.
+  The probe answered in-process; a real harness adds its own latency.
