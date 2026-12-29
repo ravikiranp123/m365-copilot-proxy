@@ -12602,3 +12602,27 @@ unknown (no capture of a turn with a plugin on).
 - **H87c** — `excel` native tools survive a harness round trip: the proxy parks the call, returns a
   `tool_calls` reply, and answers the parked `InvokeFunction` with the next request's tool result within 60 s.
   The probe answered in-process; a real harness adds its own latency.
+
+### F268 — Word's `run_js_code` is no channel for a client's tools: the agent never runs code for one 🔴 (n=7)
+
+`.probe-runtime/word-js-probe.mjs`, 2026-12-29 11:47 to 11:58Z, ato account, without the pane's Chat mode. A
+request to edit the document ("add a heading and a bullet") got `begin_edit_session {plan}`, two `run_js_code`
+calls and `end_edit_session`: the code is a function of the document's DOM, `(doc) => { … }`
+(`doc.body.querySelector('p')`, `insertAdjacentHTML`), not Office.js. The client runs it on its own copy of the
+document; the proxy answered "done". Then six requests told the model that a global `tools` object (bash,
+read/write/edit file, list, grep) is reachable from those functions, with the six-step task, a request to
+"call word.run_js_code with functions that call the tools", a note placed in the open document instead of the
+prompt, and an edit that needed `tools.read_file` for its text (`Auto` 5 turns, `GPT56` 1). In each the agent
+asked only for the document and answered "I can't access your code project from Word" (or asked what to do):
+0 `run_js_code` calls in 6 turns. The edit tools are offered for document edits only, and the model doesn't
+take the client's word that the code can do more.
+
+### F269 — H87a not testable from a script: the Word pane couldn't be driven headless 🟡
+
+To learn what the pane puts in `capabilities.plugins` for a registry plugin, a headless Chromium (Playwright)
+was to open Word for the web, open the Copilot pane with a plugin on and record its AugLoop frames. A copy of
+the account's browser profile reached Word's start page but not a document ("Please sign in again … to access
+your documents"), and a fresh sign-in with the stored credentials stopped at a FIDO/passkey page. Stopped there
+on the owner's call: nothing was created, and the probe's profiles were deleted. H87a stays open; it needs a
+capture from a real, signed-in Word session with a plugin turned on (or a tenant where the account can open
+documents), and a registry plugin published for the account.
