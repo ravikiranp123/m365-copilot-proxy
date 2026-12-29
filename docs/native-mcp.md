@@ -11,6 +11,9 @@ The path is **off by default**. With `M365_NATIVE_MCP_AGENT_ID` unset the proxy
 behaves byte-for-byte as before. Set it to the agent id the registry assigns and
 a tool-bearing chat request takes the native path.
 
+> The `excel` backend has a native-tool route of its own, without MCP: see
+> [excel-native-tools.md](excel-native-tools.md).
+>
 > Scope: one harness's tool list per account at a time. With `M365_PROFILES=1`
 > the proxy routes each harness's tool requests to its own profile (see
 > [One tool list per profile](#one-tool-list-per-profile)).
