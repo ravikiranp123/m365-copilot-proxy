@@ -233,6 +233,7 @@ export {
   officeAgentRefuses,
   resetOfficeAgentPermissions,
   officeAgentForbiddenCode,
+  officeAgentTakesClientTools,
   officeAgentUsedUp,
   parseThought,
   readOfficeAgentContract,

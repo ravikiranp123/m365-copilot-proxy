@@ -1,4 +1,5 @@
-import { type Backend, type ModelSessionOptions, defaultBackend, enabledBackends, formatModelId, getAvailableModels, isRuntimeBackend, listModelEntries, resolveModelRoute, runtimeCatalog } from "@m365-copilot/core";
+import { type Backend, type ModelEntry, type ModelSessionOptions, defaultBackend, enabledBackends, formatModelId, getAvailableModels, isRuntimeBackend, listModelEntries, officeAgentFor, officeAgentTakesClientTools, resolveModelRoute, runtimeCatalog } from "@m365-copilot/core";
+import { isOfficeNativeEnabled } from "./native-mcp.js";
 import { ChatCompletionRequest } from "./schemas.js";
 import { SessionPool, handleChatCompletion } from "./handler.js";
 import { ImageGenerationRequest, handleImageGeneration } from "./images.js";
@@ -65,6 +66,21 @@ export const HEALTH_PAYLOAD = { status: "ok" } as const;
 const CONTEXT_WINDOW_TOKENS = Number(process.env.M365_CONTEXT_WINDOW) || 1_000_000;
 const MAX_OUTPUT_TOKENS = Number(process.env.M365_MAX_OUTPUT_TOKENS) || 1_000_000;
 
+/**
+ * What `/v1/models` says of an Office app's entry beyond its ID: a name for a
+ * harness's model picker (`Sonnet 5.5 · Excel · native tools`), and whether its
+ * tool requests take the native path. A harness that shows `name` (pi, omp,
+ * OpenCode through proxyctl) then tells Excel's native entries from its GPT ones,
+ * which keep the prompt route, and from the ones billed by Copilot credits.
+ */
+function officeEntryFields(m: ModelEntry): Record<string, unknown> {
+  const app = officeAgentFor(m.backend);
+  if (!app) return {};
+  const native = isOfficeNativeEnabled() && officeAgentTakesClientTools(app, m.base);
+  const tags = [app.name, ...(native ? ["native tools"] : []), ...(m.credits ? ["Copilot credits"] : [])];
+  return { name: `${m.label ?? m.base} · ${tags.join(" · ")}`, x_m365_native_tools: native };
+}
+
 /** Build the OpenAI-compatible `GET /v1/models` payload: every Chat model ID, as
  *  before, then one ID per model on each enabled backend (M365_BACKENDS), named
  *  `<model>(<backend>)[_<window>][_credit]` (core backends.ts), an Office app's
@@ -105,6 +121,7 @@ export async function buildModelsPayload() {
           x_m365_model: m.base,
           x_m365_uses_credits: m.credits,
           ...(m.officeModel ? { x_m365_office_model: m.officeModel } : {}),
+          ...officeEntryFields(m),
           ...(m.window ? { x_m365_measured_window: m.window } : {}),
         }),
       ),

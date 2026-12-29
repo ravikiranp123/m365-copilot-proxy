@@ -112,6 +112,8 @@ export interface ModelEntry {
   runtimeModel?: string;
   /** The ID an Office app's agent takes for the model, its turn's `selectedModel` (`word`, `excel`). */
   officeModel?: string;
+  /** The model's name as the app's picker shows it (`Sonnet 5.5`): Office apps' models. */
+  label?: string;
 }
 
 // Chat models, one per model rather than per alias. Windows from docs/
@@ -224,7 +226,7 @@ export function listModelEntries(backends: readonly Backend[] = enabledBackends(
     if (backend === "chat") {
       for (const m of CHAT_MODELS) out.push({ base: m.base, backend, window: m.window, credits: !!m.credits });
     } else if (officeAgentFor(backend)) {
-      for (const m of officeAgentFor(backend)!.models) out.push({ base: m.base, backend, window: m.window, credits: !!m.credits, officeModel: m.selectedModel });
+      for (const m of officeAgentFor(backend)!.models) out.push({ base: m.base, backend, window: m.window, credits: !!m.credits, officeModel: m.selectedModel, label: m.label });
     } else {
       for (const m of runtime) out.push({ base: m.base, backend, window: m.window, credits: true, runtimeModel: m.runtimeModel });
     }

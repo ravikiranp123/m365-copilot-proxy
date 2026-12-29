@@ -808,6 +808,15 @@ function opusRefusal(app: OfficeAgentApp, model: OfficeAgentModel): TurnResult |
   };
 }
 
+/**
+ * Whether an app's agent calls a client's own tools on a model's turns: the app
+ * takes a tool list (Excel), and the model is of the Claude family. Excel's GPT
+ * entries called none in a harness's coding turn (docs/hypotheses.md §87 F270).
+ */
+export function officeAgentTakesClientTools(app: OfficeAgentApp, model: string): boolean {
+  return !!app.clientTools && officeAgentModelFor(app, model).family === "Claude";
+}
+
 /** The `code` of the 403 for a `Forbidden` turn: a model the account's agents don't serve, or Copilot credits it can't pay with. */
 export function officeAgentForbiddenCode(errorCode: string | undefined): string {
   return errorCode === "anthropic_data_retention_unavailable" ? "model_not_served" : "credits_unavailable";
@@ -1434,7 +1443,7 @@ export class OfficeAgentSession implements TurnSession {
    * Claude entries and `Auto` called them (4 of 4): a GPT entry's tool turns stay on the prompt route.
    */
   takesClientToolsFor(model: string): boolean {
-    return !!this.app.clientTools && officeAgentModelFor(this.app, model).family === "Claude";
+    return officeAgentTakesClientTools(this.app, model);
   }
 
   /** A turn of the native path: `turn.clientTools` carries the client's tools, whose calls the agent makes. */

@@ -15,6 +15,11 @@ Nothing else is needed: no declarative agent, no `/mcp` endpoint, no public tunn
 M365_EXCEL_NATIVE_TOOLS=1 m365-proxy
 ```
 
+`M365_BACKENDS` must include `excel` for the `(excel)` models to be listed. In `/v1/models` each Office
+entry has a `name` for a harness's model picker, `Sonnet 5.5 · Excel · native tools` or `GPT-5.6 · Excel`
+(`· Copilot credits` for the credit-billed ones), and `x_m365_native_tools` says whether its tool requests
+take this path.
+
 Then point the harness at an `(excel)` model, for example `claude-sonnet-5.5(excel)`. Nothing else is needed:
 no agent ID, no key file, no tunnel. With `M365_PROFILES=1`, `<profile>/claude-sonnet-5.5(excel)` runs on that
 profile's account, and each profile's Excel allowances are counted apart.

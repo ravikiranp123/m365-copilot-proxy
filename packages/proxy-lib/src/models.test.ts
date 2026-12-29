@@ -78,6 +78,23 @@ describe("model input capabilities", () => {
     expect(data.some((m) => /\(word\)/.test(m.id))).toBe(false);
   });
 
+  it("names Office entries for a model picker, and marks the ones whose tool requests take the native path", async () => {
+    vi.stubEnv("M365_BACKENDS", "chat,word,excel");
+    const named = async () => Object.fromEntries((await buildModelsPayload()).data.map((m) => [m.id, m as Record<string, unknown>]));
+    let data = await named();
+    expect(data["claude-sonnet-5.5(excel)"]).toMatchObject({ name: "Sonnet 5.5 · Excel", x_m365_native_tools: false });
+    vi.stubEnv("M365_EXCEL_NATIVE_TOOLS", "1");
+    data = await named();
+    expect(data["claude-sonnet-5.5(excel)"]).toMatchObject({ name: "Sonnet 5.5 · Excel · native tools", x_m365_native_tools: true });
+    expect(data["auto(excel)"]).toMatchObject({ name: "Auto · Excel · native tools", x_m365_native_tools: true });
+    // The GPT entries keep the prompt route (hypotheses §87 F270), and Word takes no tool list.
+    expect(data["gpt-5.6(excel)"]).toMatchObject({ name: "GPT-5.6 · Excel", x_m365_native_tools: false });
+    expect(data["claude-sonnet-5.5(word)"]).toMatchObject({ name: "Sonnet 5.5 · Word", x_m365_native_tools: false });
+    expect(data["claude-fable-5.2(excel)_credit"]).toMatchObject({ name: "Fable 5.2 · Excel · native tools · Copilot credits" });
+    // Chat's entries are unchanged: no name, so a harness shows the ID.
+    expect(data["claude-sonnet-5.5"]?.name).toBeUndefined();
+  });
+
   it("uses the resolved backend when an alias defaults to Cowork", async () => {
     vi.stubEnv("M365_BACKENDS", "chat,cowork,code");
     vi.stubEnv("M365_DEFAULT_BACKEND", "cowork");
