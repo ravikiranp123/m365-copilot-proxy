@@ -474,6 +474,34 @@ describe("native tools on an Office app's agent", () => {
   });
 });
 
+describe("a native turn that ends without a reply", () => {
+  const empty = (result: { value: string; errorCode?: string; message?: string }) => {
+    const stream = fakeStream([]);
+    (stream as { result?: unknown }).result = result;
+    return stream;
+  };
+  const run = (stream: CopilotStream) => handleNativeMcpCompletion(
+    { messages: [{ role: "user", content: "hi" }], tools: [], stream: false },
+    { session: { conversationId: "cid-e", turnCount: 0, runNative: async () => stream }, sentMessageCount: 0, nativeTurn: null, activeRequests: 0, lastReply: null },
+    { bridge: new McpToolBridge({ timeoutMs: 1000 }), model: "claude-opus-5.5", responseModel: "claude-opus-5.5(excel)" },
+  );
+
+  it("is answered with what its result says: a refused model is a 403, not an empty reply", async () => {
+    const res = await run(empty({ value: "Forbidden", errorCode: "anthropic_data_retention_unavailable", message: "Excel's agent doesn't serve Opus 5.5 to the signed-in account." }));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatchObject({ type: "permission_error", code: "model_not_served", param: "anthropic_data_retention_unavailable", message: expect.stringContaining("doesn't serve Opus 5.5") });
+  });
+
+  it("names the agent's failure, and a turn that says Success stays the generic empty reply", async () => {
+    const failed = await run(empty({ value: "InternalError", errorCode: "AgentDisengaged", message: "Something went wrong." }));
+    expect(failed.status).toBe(502);
+    expect((await failed.json()).error).toMatchObject({ type: "upstream_error", code: "AgentDisengaged" });
+    const silent = await run(empty({ value: "Success" }));
+    expect(silent.status).toBe(502);
+    expect((await silent.json()).error.type).toBe("upstream_empty_response");
+  });
+});
+
 describe("native MCP chain of thought", () => {
   afterEach(() => { vi.restoreAllMocks(); delete process.env.M365_NO_REASONING; });
 

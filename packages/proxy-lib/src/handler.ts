@@ -18,6 +18,7 @@ import {
   type OfficeAgentApp,
   noteOfficeAgentUsedUp,
   officeAgentRefuses,
+  officeAgentForbiddenCode,
   officeAgentUsedUp,
   refreshOfficeAgentAllowance,
   createLogger,
@@ -3294,13 +3295,14 @@ function officeAllowanceResponse(app: OfficeAgentApp, exhaustion: PriorityAccess
 
 /** A `Forbidden` result from an Office app's agent: M365 bills the turn by
  *  Copilot credits, and the signed-in account can't pay with them or has used
- *  them up (core office-agent.ts). A 403: the same request can't succeed. */
+ *  them up, or the account's agents serve it no such model (core office-agent.ts
+ *  `officeAgentForbiddenCode`). A 403: the same request can't succeed. */
 function forbiddenResponse(result: { errorCode?: string; message?: string }, route: ModelRoute): Response {
   return jsonResponse(403, {
     error: {
       message: result.message ?? `${backendName(route.backend)} doesn't serve ${route.model} to the signed-in account.`,
       type: "permission_error",
-      code: "credits_unavailable",
+      code: officeAgentForbiddenCode(result.errorCode),
       ...(result.errorCode ? { param: result.errorCode } : {}),
     },
   });

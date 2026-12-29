@@ -214,6 +214,8 @@ export function fakeOfficeAgent(
   turns: FakeTurn[],
   contract: Record<string, Json> = {},
   reads: { namespace: string; functionName: string; argumentsJson?: string } = { namespace: "testapp", functionName: "read_document" },
+  /** Flags to answer the permissions signal with, besides the defaults. */
+  permissions: Json = {},
 ) {
   const state = {
     /** The chat signals received, in order. */
@@ -235,7 +237,7 @@ export function fakeOfficeAgent(
   };
   fake.onSignal = (type, body, itemId) => {
     if (type === `${AGENT}OfficeAgentGetUserPermissionsSignal`) {
-      fake.annotate(`${AGENT}OfficeAgentUserPermissionsAnnotation`, { requestId: body.requestId, isAnthropicAvailable: true, isCopilotWebSearchEnabled: true });
+      fake.annotate(`${AGENT}OfficeAgentUserPermissionsAnnotation`, { requestId: body.requestId, isAnthropicAvailable: true, isCopilotWebSearchEnabled: true, ...permissions });
       return;
     }
     if (type === `${AGENT}OfficeAgentGetModelContractSignal`) {

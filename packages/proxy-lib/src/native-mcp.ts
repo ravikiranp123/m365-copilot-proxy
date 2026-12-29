@@ -17,7 +17,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { type ClientTools, type CopilotStream, type Message, type NativeTransport, DEFAULT_TURN_CALL_LIMIT, getTransportForModel, nativeSettings, ModelSession, OfficeAgentSession, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
+import { type ClientTools, type CopilotStream, type Message, type NativeTransport, DEFAULT_TURN_CALL_LIMIT, getTransportForModel, nativeSettings, ModelSession, OfficeAgentSession, officeAgentForbiddenCode, createLogger, clearToolFrames, toolFrameCount, envFlag } from "@m365-copilot/core";
 import { nativeToolOutcome } from "./resolve-trace.js";
 import { McpToolBridge, type BridgeEvent, type ParkedToolCall } from "./mcp-bridge.js";
 import { NATIVE_HANDOVER_PLACEHOLDER, NATIVE_HANDOVER_RESULT_PREFIX, NATIVE_MCP_PRIME_MESSAGE, formatNativeMcpPrompt, nativeHandoverNote, nativeToolNamespace, replayDiscoveryApplies } from "./mcp-prompt.js";
@@ -168,6 +168,11 @@ export class NativeTurn {
     reasoning.attach((delta) => this.push({ type: "reasoning", delta }));
     void this.consumeStream();
     void this.consumeBridge();
+  }
+
+  /** How the upstream turn ended, once it has: `Success`, or why it gave no reply. */
+  get result(): CopilotStream["result"] {
+    return this.stream.result;
   }
 
   /** Chain-of-thought blocks M365 has emitted this turn (steering rule b). */
@@ -514,6 +519,21 @@ export const ROLLOVER_PLACEHOLDER = "The result of this call is in the next mess
 const EMPTY_RESPONSE_MESSAGE =
   "M365 Copilot returned an empty response — likely a content filter, an invalid agent/session, or a transient upstream error.";
 const EMPTY_RESPONSE_TYPE = "upstream_empty_response";
+
+/**
+ * The error for a native turn that ended with no text and no tool call: what its
+ * result says, when it says more than `Success` (an Office app's agent refusing the
+ * account a model, a throttle, a used-up allowance), else the generic empty reply.
+ */
+function emptyTurnError(turn: NativeTurn): { status: number; error: { message: string; type: string; code?: string } } {
+  const r = turn.result;
+  if (!r || r.value === "Success") return { status: 502, error: { message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE } };
+  const what = `${r.value}${r.errorCode ? `, ${r.errorCode}` : ""}`;
+  const message = r.message ? `${r.message} (${what})` : `M365 Copilot ended the turn without a reply (${what}).`;
+  if (r.value === "Forbidden") return { status: 403, error: { message, type: "permission_error", code: officeAgentForbiddenCode(r.errorCode), ...(r.errorCode ? { param: r.errorCode } : {}) } };
+  if (r.value === "Throttled" || r.value === "OutOfCredits") return { status: 429, error: { message, type: "rate_limit_error", ...(r.errorCode ? { code: r.errorCode } : {}) } };
+  return { status: 502, error: { message, type: "upstream_error", ...(r.errorCode ? { code: r.errorCode } : {}) } };
+}
 
 /**
  * Find the held call's tool result anywhere in a request's messages (not only a
@@ -980,12 +1000,13 @@ function nativeSseResponse(turn: NativeTurn, conv: NativeConvState, model: strin
             // reply, like the prompt path's: surface it per streamErrors mode. Only
             // when nothing streamed on this SSE at all — an empty sub-turn after a
             // streamed answer just ends normally below.
+            const { error } = emptyTurnError(current);
             if (errorsAsText) {
-              const reason = streamErrorText({ message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE });
+              const reason = streamErrorText(error);
               send({ ...base, choices: [{ index: 0, delta: { content: reason }, finish_reason: null }] });
               send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
             } else {
-              send({ ...base, error: { message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE } });
+              send({ ...base, error });
             }
             noteReply(conv, { text });
             endNativeTurn(conv);
@@ -1066,7 +1087,8 @@ async function nativeJsonResponse(turn: NativeTurn, conv: NativeConvState, model
       endNativeTurn(conv);
       // No text, no tool call, nothing held: an empty upstream reply → 502.
       if (outcome.kind === "done" && all === "" && text === "") {
-        return jsonResponse(502, { error: { message: EMPTY_RESPONSE_MESSAGE, type: EMPTY_RESPONSE_TYPE } });
+        const { status, error } = emptyTurnError(current);
+        return jsonResponse(status, { error });
       }
       const suffix = outcome.kind === "cancel" ? `\n\n(${outcome.reason})` : outcome.kind === "error" ? `\n\n(${outcome.message})` : "";
       return jsonResponse(200, {

@@ -11,7 +11,7 @@ import { currentAccount } from "./account-scope.js";
 import { createLogger, trunc } from "./log.js";
 import { allowancesLeft, noteAllowanceCount, noteMeteredTurn, refreshAllowances } from "./metering.js";
 import type { ClientTool, ClientTools, TurnOptions, TurnSession } from "./model.js";
-import { activePriorityAccessExhaustion, exhaustionOfAllowance, forgetPriorityAccessExhaustion, meteredAllowance, notePriorityAccessExhausted, type MeteredBudget, type PriorityAccessExhaustion } from "./priority-access.js";
+import { METERED_BUDGETS, activePriorityAccessExhaustion, exhaustionOfAllowance, forgetPriorityAccessExhaustion, meteredAllowance, notePriorityAccessExhausted, type MeteredBudget, type PriorityAccessExhaustion } from "./priority-access.js";
 import { RuntimeLedger, type LedgerEntry } from "./runtime-ledger.js";
 import { readMetering } from "./session.js";
 import { awaitTurnBudget, recordThrottle, recordTurn } from "./turn-budget.js";
@@ -766,12 +766,57 @@ function contractEntryFor(app: OfficeAgentApp, c: AugLoopConnection, model: Offi
 
 /**
  * Whether a turn on a model would end unsent, by what the contract last said of the
- * model this UTC day (contractResult). Such a turn takes nothing from the account's
- * turn budget, so a caller has it wait for none.
+ * model this UTC day (contractResult), or because the account's agents serve it no
+ * Opus (opusRefusal). Such a turn takes nothing from the account's turn budget, so a
+ * caller has it wait for none.
  */
 export function officeAgentRefuses(app: OfficeAgentApp, model: string): boolean {
-  const { selectedModel } = officeAgentModelFor(app, model);
-  return contractResult(app, todays(contracts.get(scoped(app.backend))?.get(selectedModel))?.entry) !== null;
+  const m = officeAgentModelFor(app, model);
+  return opusRefusal(app, m) !== null || contractResult(app, todays(contracts.get(scoped(app.backend))?.get(m.selectedModel))?.entry) !== null;
+}
+
+// --- What the account may use ------------------------------------------------------------
+
+/** The account's permissions, as the agent last answered them, by scoped(PERMISSIONS_KEY): the same for every app. */
+const PERMISSIONS_KEY = "permissions";
+const permissions = new Map<string, Json>();
+/** The ask for them that a session has sent, by the same key, settled when it is answered or gone. */
+const permissionsAsked = new Map<string, Promise<void>>();
+/** How long a turn on an Opus model waits for the account's permissions before it goes without them. */
+const PERMISSIONS_WAIT_MS = 8_000;
+
+/** Whether a model is one of the agents' Opus models: it counts on an Opus allowance. */
+function isOpus(model: OfficeAgentModel): boolean {
+  return !!model.budget && /\bOpus\b/.test(METERED_BUDGETS[model.budget].label);
+}
+
+/**
+ * A turn on an Opus model, for an account whose permissions have
+ * `isAnthropicDataRetentionAvailable: false`: Word's and Excel's agents answered every
+ * such turn with their generic failure (`AgentDisengaged`) on the one account seen with
+ * that flag, on every Opus ID, in either mode, with tools and without, while its Sonnet
+ * and `Auto` answered, and Opus answered on every account with the flag on
+ * (docs/hypotheses.md §87 F272). The model contract still says `available`. Null when
+ * the turn may go: another model, or the flag on or not known yet.
+ */
+function opusRefusal(app: OfficeAgentApp, model: OfficeAgentModel): TurnResult | null {
+  if (!isOpus(model) || permissions.get(scoped(PERMISSIONS_KEY))?.isAnthropicDataRetentionAvailable !== false) return null;
+  return {
+    value: "Forbidden",
+    errorCode: "anthropic_data_retention_unavailable",
+    message: `${app.name}'s agent doesn't serve ${model.label} to the signed-in account: its permissions have isAnthropicDataRetentionAvailable=false, and on such an account every Opus turn fails. Its Sonnet and Auto are served.`,
+  };
+}
+
+/** The `code` of the 403 for a `Forbidden` turn: a model the account's agents don't serve, or Copilot credits it can't pay with. */
+export function officeAgentForbiddenCode(errorCode: string | undefined): string {
+  return errorCode === "anthropic_data_retention_unavailable" ? "model_not_served" : "credits_unavailable";
+}
+
+/** Forget the accounts' permissions (tests). */
+export function resetOfficeAgentPermissions(): void {
+  permissions.clear();
+  permissionsAsked.clear();
 }
 
 /** Whether the account may use a model billed by Copilot credits, by what the contract last said of those. Null when it has said nothing of them. */
@@ -1437,21 +1482,28 @@ export class OfficeAgentSession implements TurnSession {
     return opened;
   }
 
-  /** Ask what the account may use, as the pane does when it opens. The answer goes to the log, where it can explain a refusal. */
+  /** Ask what the account may use, as the pane does when it opens. The answer goes to the log, where it can explain a
+   *  refusal, and is kept for the account (opusRefusal). */
   private askPermissions(c: AugLoopConnection): void {
     const requestId = randomUUID();
+    const key = scoped(PERMISSIONS_KEY);
+    let settle!: () => void;
+    permissionsAsked.set(key, new Promise<void>((resolve) => { settle = resolve; }));
     const unlisten = c.listen((m) => {
       if (m.annotationType !== PERMISSIONS) return;
       const body = itemBodies(m).find((b) => b.requestId === requestId);
       if (!body) return;
       unlisten();
+      permissions.set(key, body);
+      settle();
       const flags = Object.entries(body).filter(([k, v]) => typeof v === "boolean" && k.startsWith("is")).map(([k, v]) => `${k}=${v}`).join(", ");
       log.info(`${this.app.name}'s agent, the account's permissions: ${flags || "none named"}`);
-    }, () => unlisten());
+    }, () => { unlisten(); settle(); });
     try {
       c.signal(PERMISSIONS_SIGNAL, SIGNAL_BASES, { requestId, xMetadata: { agentId: this.app.name } }, requestId);
     } catch {
       unlisten();
+      settle();
     }
   }
 
@@ -1502,7 +1554,12 @@ export class OfficeAgentSession implements TurnSession {
       deleter?.turnEnded(""); // no turn went out: the deletion that this one put off is due again
       throw err;
     }
-    const unsent = contractResult(app, contractEntryFor(app, c, model));
+    // An Opus turn waits for the account's permissions, which the session asked for on connecting.
+    if (isOpus(model) && !permissions.has(scoped(PERMISSIONS_KEY))) {
+      const asked = permissionsAsked.get(scoped(PERMISSIONS_KEY));
+      if (asked) await Promise.race([asked, new Promise<void>((r) => setTimeout(r, PERMISSIONS_WAIT_MS).unref?.())]);
+    }
+    const unsent = opusRefusal(app, model) ?? contractResult(app, contractEntryFor(app, c, model));
     if (unsent) {
       log.info(`Not sending the turn: ${unsent.message}`);
       deleter?.turnEnded("");

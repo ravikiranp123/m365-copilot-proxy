@@ -3,7 +3,7 @@ import type { ClientToolCall, ClientToolResult } from "./model.js";
 import { fakeAugLoop, fakeOfficeAgent, type FakeAugLoop } from "./augloop-server.fixture.js";
 import { EXCEL_AGENT, EXCEL_CLIENT, EXCEL_EMPTY_WORKBOOK, EXCEL_MODELS, EXCEL_NO_FINANCE_TOOLS, EXCEL_NO_WORKBOOK, excelScriptResult } from "./excel-agent.js";
 import { EXCEL_FLIGHTS } from "./excel-flights.js";
-import { OfficeAgentSession, officeAgentChatSignal, officeAgentContractSignal, officeAgentEffort, officeAgentModelFor, resetOfficeAgentContracts } from "./office-agent.js";
+import { OfficeAgentSession, officeAgentChatSignal, officeAgentContractSignal, officeAgentEffort, officeAgentModelFor, officeAgentRefuses, resetOfficeAgentContracts, resetOfficeAgentPermissions } from "./office-agent.js";
 import { METERED_BUDGETS, type MeteredBudget } from "./priority-access.js";
 
 const excelModelFor = (model: string) => officeAgentModelFor(EXCEL_AGENT, model);
@@ -217,6 +217,7 @@ describe("Excel's turns", () => {
       fake = await fakeAugLoop();
       process.env.M365_AUGLOOP_URL = fake.url;
       resetOfficeAgentContracts();
+      resetOfficeAgentPermissions();
       session = new OfficeAgentSession(EXCEL_AGENT, { getToken: async () => "entra-token", saveHistory: true });
     });
     // M365_AUGLOOP_URL stays: nothing that a test leaves running may reach the real service.
@@ -287,6 +288,29 @@ describe("Excel's turns", () => {
       for await (const _ of stream) { /* drain */ }
       expect(call).not.toHaveBeenCalled();
       expect(JSON.parse(state.functionResults[0].content.items[0].content)).toEqual({ content: [{ type: "text", text: "There is no tool named delete_all." }], isError: true });
+    });
+
+    it("send no Opus turn for an account without Anthropic data retention, and still send its Sonnet", async () => {
+      const state = fakeOfficeAgent(fake, [{ pieces: ["ok"] }], {}, undefined, { isAnthropicDataRetentionAvailable: false });
+      const opus = await session.run("hi", "claude-opus-5.5");
+      for await (const _ of opus) { /* drain */ }
+      expect(opus.result).toMatchObject({ value: "Forbidden", errorCode: "anthropic_data_retention_unavailable" });
+      expect(state.chats).toHaveLength(0);
+      expect(officeAgentRefuses(EXCEL_AGENT, "claude-opus-5")).toBe(true);
+      expect(officeAgentRefuses(EXCEL_AGENT, "claude-sonnet-5.5")).toBe(false);
+      const sonnet = await session.run("hi", "claude-sonnet-5.5");
+      let text = "";
+      for await (const delta of sonnet) text += delta;
+      expect(text).toBe("ok");
+      expect(state.chats).toHaveLength(1);
+    });
+
+    it("send an Opus turn for an account with Anthropic data retention", async () => {
+      const state = fakeOfficeAgent(fake, [{ pieces: ["ok"] }], {}, undefined, { isAnthropicDataRetentionAvailable: true });
+      const opus = await session.run("hi", "claude-opus-5.5");
+      for await (const _ of opus) { /* drain */ }
+      expect(opus.result?.value).toBe("Success");
+      expect(state.chats).toHaveLength(1);
     });
 
     it("answer a function the table doesn't have by saying that no document is open", async () => {

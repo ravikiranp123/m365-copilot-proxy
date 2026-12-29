@@ -231,6 +231,8 @@ export {
   officeAgentHistoryList,
   officeAgentModelFor,
   officeAgentRefuses,
+  resetOfficeAgentPermissions,
+  officeAgentForbiddenCode,
   officeAgentUsedUp,
   parseThought,
   readOfficeAgentContract,
